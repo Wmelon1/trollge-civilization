@@ -1,6 +1,7 @@
-"""Start picture of the game: SourceArt/Splash/background.png + title -> Content/Splash/Splash.bmp
+"""Start picture of the game: SourceArt/Splash/background.png + title -> SourceArt/Splash/Splash.bmp and Splash_NVIDIA.bmp
 
-"NVIDIA RTX" in the lower right corner is required by NVIDIA's licence as long as the game contains DLSS (see README).
+NVIDIA's licence requires "NVIDIA RTX" on the splash screen of a game with DLSS (see README), and a game without DLSS must not show it.
+TrollgeCivilization.Build.cs copies the right one to Content/Splash.
 """
 import os
 from PIL import Image, ImageDraw, ImageFont
@@ -33,10 +34,11 @@ bg.paste(Image.new('RGB', (W, H), (6, 8, 10)), (0, 0), shade)
 d = ImageDraw.Draw(bg)
 d.text((46, 172), 'TROLLGE', font=font('Roboto-Black', 92), fill=(255, 255, 255))
 spaced(d, (51, 270), 'CIVILIZATION', font('Roboto-Regular', 31), (26, 219, 206), 12)
+out = os.path.join(ROOT, 'SourceArt', 'Splash')
+bg.save(os.path.join(out, 'Splash.bmp'))
 f, s = font('Roboto-Bold', 21), font('Roboto-Regular', 13)
 mark, small = 'NVIDIA RTX\u2122', 'DLSS Super Resolution, DLSS Frame Generation, NVIDIA Reflex'
 d.text((W - 24 - d.textlength(mark, font=f), H - 58), mark, font=f, fill=(255, 255, 255))
 d.text((W - 24 - d.textlength(small, font=s), H - 31), small, font=s, fill=(196, 204, 206))
-out = os.path.join(ROOT, 'Content', 'Splash', 'Splash.bmp')
-bg.save(out)
+bg.save(os.path.join(out, 'Splash_NVIDIA.bmp'))
 print(out, bg.size)

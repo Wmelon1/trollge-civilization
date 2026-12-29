@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using UnrealBuildTool;
 
@@ -20,6 +21,16 @@ public class TrollgeCivilization : ModuleRules
 		bool bNvidia = Target.Platform == UnrealTargetPlatform.Win64 && Target.ProjectFile != null
 			&& Directory.Exists(Path.Combine(Target.ProjectFile.Directory.FullName, "Plugins", "NVIDIA", "StreamlineDLSSG"));
 		PrivateDefinitions.Add("TC_NVIDIA=" + (bNvidia ? "1" : "0"));
+		// a game with DLSS must show NVIDIA's name on the splash screen, a game without must not
+		if (Target.ProjectFile != null)
+		{
+			string Root = Target.ProjectFile.Directory.FullName, From = Path.Combine(Root, "SourceArt", "Splash", bNvidia ? "Splash_NVIDIA.bmp" : "Splash.bmp"), To = Path.Combine(Root, "Content", "Splash", "Splash.bmp");
+			if (File.Exists(From) && (!File.Exists(To) || !File.ReadAllBytes(From).AsSpan().SequenceEqual(File.ReadAllBytes(To))))
+			{
+				Directory.CreateDirectory(Path.GetDirectoryName(To));
+				File.Copy(From, To, true);
+			}
+		}
 		if (bNvidia)
 		{
 			PrivateDependencyModuleNames.AddRange(new string[] { "DLSSBlueprint", "StreamlineBlueprint", "StreamlineDLSSGBlueprint", "StreamlineReflexBlueprint" });

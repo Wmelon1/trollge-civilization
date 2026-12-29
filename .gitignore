@@ -24,3 +24,7 @@
 __pycache__/
 # NVIDIA's plugins: their licence forbids publishing them, install with Plugins/Install-NVIDIA.ps1
 /Plugins/NVIDIA/
+# Epic's template characters: not to be published as editable files, install with SourceArt/Scripts/Install-Mannequins.ps1
+/Content/Characters/Mannequins/
+# chosen by the build, see TrollgeCivilization.Build.cs
+/Content/Splash/

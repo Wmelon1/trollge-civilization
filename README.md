@@ -258,7 +258,7 @@ All keys can be changed in the settings.
 
 Everything solid is Nanite. Lighting is Lumen with virtual shadow maps. If the game is slow, lower *Quality* first; the highest Trollge population can be lowered when you create a world.
 
-With an NVIDIA RTX card the settings also offer:
+**The download on the Releases page has no DLSS and no Frame Generation**, because NVIDIA's plugin for Unreal 5.9 is still a beta that is not meant for released games. If you [build the game yourself](#building-from-source) with the plugin, the settings also offer, on an NVIDIA RTX card:
 
 | | |
 |---|---|
@@ -290,8 +290,9 @@ For fighting, *High* with Frame Generation on *Auto* is the better mix on such a
 You need Unreal Engine 5.9, Visual Studio 2022 with the C++ tools (MSVC 14.44) and [Git LFS](https://git-lfs.com), because the world map is stored there.
 
 1. `git lfs install`, then clone this repository.
-2. Optional: install NVIDIA's plugins, see [NVIDIA RTX](#nvidia-rtx). Without them the game builds without DLSS.
-3. Open `TrollgeCivilization.uproject` and let Unreal compile it.
+2. Copy Epic's template characters from your Unreal installation into the project: `powershell -ExecutionPolicy Bypass -File SourceArt\Scripts\Install-Mannequins.ps1`. Everybody in the game walks with their animations, but they may not be published here.
+3. Optional: install NVIDIA's plugins, see [NVIDIA RTX](#nvidia-rtx). Without them the game builds without DLSS.
+4. Open `TrollgeCivilization.uproject` and let Unreal compile it.
 
 How to package and test it is described in `Docs/DEV_NOTES.md`.
 
@@ -312,6 +313,6 @@ Third-party material: Poly Haven textures and Blender's Human Base Meshes (both 
 DLSS, DLAA, Ray Reconstruction, Frame Generation and Reflex come from NVIDIA's plugins for Unreal Engine, © NVIDIA Corporation, used under the NVIDIA RTX SDKs License. What that means for this project:
 
 - The plugins are not part of the repository and must not be published in one. On a new computer download the package for Unreal 5.9 from <https://developer.nvidia.com/rtx/dlss> and run `powershell -ExecutionPolicy Bypass -File Plugins\Install-NVIDIA.ps1 -Zip <the zip>`. Without them the game builds and runs, just without these settings.
-- The finished game may contain them. It must show the name NVIDIA RTX™ on the splash screen and in the credits (it does).
+- A finished game may contain them. It must then show the name NVIDIA RTX™ on the splash screen and in the credits (the build takes care of both).
 - Before a commercial release NVIDIA must be told: <https://developer.nvidia.com/sw-notification>.
-- The version used here (8.9.1) is a beta that NVIDIA made for a preview of Unreal 5.9 and does not recommend for released games. Replace it when the final one is out.
+- The version used here (8.9.1) is a beta that NVIDIA made for a preview of Unreal 5.9 and does not recommend for released games. Therefore the download on the Releases page is built without it. Replace it when the final one is out.

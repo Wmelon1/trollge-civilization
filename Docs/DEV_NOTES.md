@@ -84,7 +84,12 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - The plugins may not fetch newer AI models by themselves (`bAllowOTAUpdate=False` in `DefaultEngine.ini`): the game stays as tested and never goes online.
 - Tests: `tc.dlss <mode> [ray reconstruction]`, `tc.framegen <0|1|2-6> [reflex]`, `tc.vsync`, `tc.quality`, `tc.picture`, `tc.stats 1 1` (numbers the drawn frames), `tc.turn`. `-graphicsadapter=1` starts on the second graphics chip.
 - Generated frames do not appear in desktop recordings: the graphics chip spaces them out itself and a recorder gets one picture per group. To see them, start with `-slbinaries=development`, put `{ "runWhenNoFocus": true, "useFlipMetering": false }` as `sl.dlss_g.json` next to NVIDIA's development DLLs, use `tc.focus 1` and photograph the window with `PrintWindow`.
-- Splash screen: `SourceArt/Scripts/make_splash.py`.
+- Splash screen: `SourceArt/Scripts/make_splash.py` makes one with and one without NVIDIA's name, `TrollgeCivilization.Build.cs` picks.
+
+## What may not go to GitHub
+- `Plugins/NVIDIA` and `Content/Characters/Mannequins` (Epic's template characters): both ignored, both with an install script.
+- Personal data. Unreal writes the full path of every imported file into the asset, Blender into the .blend, the compiler into the .exe. Run `python SourceArt/Scripts/remove_names.py --check` before every commit with new assets, and without `--check` to clean them.
+- Public downloads are built from a fresh clone without NVIDIA's plugins.
 
 ## How a raid works
 Recruits assemble at a rally point (80 % present or 330 s), march, storm at 95 m. In the assault they sense people up to 260 m, except in a bunker whose blast doors hold (`ATCOffice::IsSheltered`): then only the one who was chasing keeps hammering for 25 s. Without prey they use `WayOut` through an entrance; after 22 s without any target the group turns into a migration. Blast doors stay shut while a hostile is within 7.5 m and take a quarter of the damage from claws. The rally point is the richest of nine random ones; migrating herds are swept up; from day 5 a raid turns a few reformed ones into Tangled ones (a reformed one that is killed becomes phase 4, whoever kills it).
