@@ -52,6 +52,24 @@ class Tailor:
         ang = [2 * PI * i / n for i in range(n)]
         return [V3((math.sin(a) * r, cy - math.cos(a) * r, z)) for a, r in zip(ang, out)]
 
+    def inner_ring(self, tr, z, n, off):
+        """Outline of a garment at height z seen from inside: arms hanging beside it do not count."""
+        out = np.zeros(n)
+        c = Vector((0, 0, z))
+        for i in range(n):
+            a = 2 * PI * i / n
+            h = tr.ray_cast(c, Vector((math.sin(a), -math.cos(a), 0)), .32)
+            out[i] = (h[0] - c).length + off if h[0] else 0
+        for _ in range(n):                                   # the open front borrows from its neighbours
+            gap = out == 0
+            if not gap.any():
+                break
+            out = np.where(gap, np.maximum(np.roll(out, 1), np.roll(out, -1)), out)
+        for _ in range(3):
+            out = np.maximum(out, (np.roll(out, 1) + np.roll(out, -1)) / 2)
+        ang = [2 * PI * i / n for i in range(n)]
+        return [V3((math.sin(a) * r, -math.cos(a) * r, z)) for a, r in zip(ang, out)]
+
     def front(self, x, z, off=.004, bvh=None, side=-1):
         h = (bvh or self.bvh).ray_cast(Vector((x, side * .8, z)), Vector((0, -side, 0)), 1.6)
         if h[0] is None:
@@ -141,14 +159,26 @@ class Tailor:
         self.add(ob)
 
     # ------------------------------------------------ hair
-    def scalp(self, low=0.0):
+    def scalp(self, low=0.0, inner=0.0):
         P, ez, k = self.V, self.eye[2], self.k
         x, y, z = P[:, 0], P[:, 1], P[:, 2]
         ax = np.clip((np.abs(x) - .034) / .036, 0, 1)
         fl = ez + .070 - .040 * ax * ax * (3 - 2 * ax)
         line = np.where(y < -.055, fl, np.where(y < .0, np.minimum(fl, ez + .040 + (y + .055) / .055 * -.023), np.where(y < .03, ez + .017 - (y / .03) * .035, ez - .055 - low)))
         ear = (np.abs(x) > .070) & (z < ez + .026) & (y > -.03) & (y < .035)
-        return (z > line) & (self.whead > .35) & ~ear
+        return (z > line + inner) & (self.whead > .35) & ~ear
+
+    def bare(self, inner):
+        """Take away the skin below the hair, so it can never show through; a margin stays along the hairline."""
+        gone = {tuple(np.round(p, 5)) for p in self.V[self.scalp(inner=inner)]}
+        for ob in self.parts:
+            if not ob.name.startswith('skin'):
+                continue
+            bm = bmesh.new()
+            bm.from_mesh(ob.data)
+            bmesh.ops.delete(bm, geom=[f for f in bm.faces if all(tuple(np.round(V3(v.co), 5)) in gone for v in f.verts)], context='FACES')
+            bm.to_mesh(ob.data)
+            bm.free()
 
     def hair(self, style='short', clumps=230):
         if style == 'bald':
@@ -161,6 +191,7 @@ class Tailor:
         s0 = Vector((self.seed * 1.7, 3, 1))
         set_coords(cap, P + N * np.array([.0016 * noise.noise(Vector(p) * 160 + s0) for p in P])[:, None])
         self.add(cap)
+        self.bare(.012)
         if style == 'buzz':
             return
         V, whole = self.V, BVHTree.FromPolygons([Vector(p) for p in self.V], [f for f in self.B.F if all(self.warm[i] < .3 for i in f)])
@@ -190,6 +221,10 @@ class Tailor:
                 if hfrac > .55:
                     flow = Vector((1.0 if q.x > -.028 else -1.0, .22, -.10))
                     L, lift, w = .085, .017, .011
+                elif q.y > .02:                              # neatly cut back of the head
+                    nape = min(1, max(0, (ez + .015 - q.z) / .055))
+                    flow = Vector((q.x * .5, .12, -1))
+                    L, lift, w = .040 - .020 * nape, .0062 - .0030 * nape, .0082 - .0030 * nape
                 else:
                     L, lift = .036, .006
             elif style == 'slick':
@@ -459,8 +494,8 @@ class Tailor:
             self.cover.append((self.wh[s] > .45))
 
     # ------------------------------------------------ details
-    def collar(self, m, spread=.6, h=.034, stand=.022):
-        """Turned-down shirt collar."""
+    def collar(self, m, spread=.6, h=.034, stand=.022, grow=0.0):
+        """Turned-down shirt collar. grow = how much wider than the neck, for a coat over a shirt."""
         z0 = 1.523 * self.k
         nk = BVHTree.FromPolygons([Vector(p) for p in self.V], [f for f in self.B.F if all(self.warm[i] < .2 for i in f)])
         v, f = [], []
@@ -472,7 +507,7 @@ class Tailor:
             c = Vector((0, .010, z0 + .020 - .030 * fr))
             hit = nk.ray_cast(c + d * .3, -d, .3)
             r = (hit[0] - c).length if hit[0] else .065
-            r = min(max(r, .055), .078) + .005
+            r = min(max(r, .055), .078) + .005 + grow
             pt = fr ** 6 * spread
             for q, (dr, dz) in enumerate(((.0, -.012), (.001, stand), (.005, stand + .004), (.011, stand - .006), (.016 + .012 * pt, -h * .55 - .012 * pt), (.013 + .012 * pt, -h * .55 - .012 * pt), (.007, stand - .010))):
                 v.append(c + d * (r + dr) + Vector((0, 0, dz)) + (Vector((d.x * .010, 0, 0)) * pt if q in (4, 5) else Vector()))
@@ -557,7 +592,7 @@ class Tailor:
                 M.box((.014, .004, .018), (0, side * (size[1] / 2 + .004), size[2] * .20), 'Plastic', bevel=.002)
         self.bone(M, bone)
 
-    def coat(self, m, length=.55, front=.05, offset=.021, folds=.006, close=None, lapel=True, sleeve=1.97, name='coat', flare=.10, smooth=20, collar=True):
+    def coat(self, m, length=.55, front=.05, offset=.021, folds=.006, close=None, lapel=True, sleeve=1.97, name='coat', flare=.10, smooth=20, collar=True, joined=True):
         """Open or buttoned coat/jacket with skirt. close = height of the top button (None = hangs open)."""
         J, k = self.J, self.k
         z0 = 1.02 * k
@@ -577,11 +612,12 @@ class Tailor:
                 bisect(up, (s * .004, 0, 0), (s, 0, 0), clear=False)
             bisect(up, (0, 0, close), (0, 0, 1), clear=False)
             drop_faces(up, lambda c: c.y < -.02 and abs(c.x) < edge(c.z) - 1e-5 and c.z > close)
+        calm_hips(up)
         tr = self.tree(up)
         # skirt
         if length < z0 - .06:
             nz, nt = 14, 72
-            R = self.ring(z0, nt, offset + .012)
+            R = self.inner_ring(tr, z0, nt, .0014) if joined else self.ring(z0, nt, offset + .012)
             rr = np.array([np.hypot(p[0], p[1]) for p in R])
             hip = np.max([[np.hypot(p[0], p[1]) for p in self.ring(z, nt, offset * .8)] for z in (.98 * k, .93 * k, .88 * k, .84 * k)], axis=0)
             v, f = [], []
@@ -615,6 +651,8 @@ class Tailor:
                 sk.vertex_groups['spine_01'].add([i], wp * max(0, .7 - t * 6), 'REPLACE')
                 sk.vertex_groups['thigh_l'].add([i], (1 - wp) * L, 'REPLACE')
                 sk.vertex_groups['thigh_r'].add([i], (1 - wp) * (1 - L), 'REPLACE')
+            if joined:
+                follow(sk, up, lambda p: 1 - min(1, max(0, (z0 - .035 - p[2]) / .16)))
             self.add(sk)
         if lapel:
             top, bot = 1.462 * k, (close if close is not None else 1.16 * k)
@@ -644,6 +682,65 @@ class Tailor:
         self.outer = tr
         self.edge = edge
         return tr
+
+    def back(self, tr, m):
+        """What a long coat shows from behind: yoke, seam, half-belt with buttons."""
+        k = self.k
+        # yoke across the shoulder blades
+        v, f = [], []
+        nx, nz = 28, 12
+        for j in range(nz + 1):
+            for i in range(nx + 1):
+                u = i / nx * 2 - 1
+                x = u * (.172 - .020 * (1 - j / nz)) * k
+                zt, zb = (1.468 - .030 * abs(u) ** 2.2) * k, (1.258 + .030 * abs(u) ** 2 - .012 * math.cos(u * PI * 1.0)) * k
+                z = zb + (zt - zb) * j / nz
+                lift = .0085 - .0035 * j / nz
+                p, n = self.front(x, z, lift, tr, 1)
+                v.append(p)
+        f = [(j * (nx + 1) + i, j * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i) for j in range(nz) for i in range(nx)]
+        ob = raw_object('yoke', v, f, m)
+        P = lap(ob, coords(ob), 3, .5)
+        set_coords(ob, P)
+        fix_normals(ob)
+        modify(ob, 'SOLIDIFY', thickness=.0045, offset=0)
+        ob['smooth'] = True
+        self.near(ob)
+        # centre seam
+        M = Model('seam')
+        for s in (-1, 1):
+            M.tube([tuple(self.front(s * .0042, z * k, .0008, tr, 1)[0]) for z in np.linspace(1.262, 1.045, 14)], .0019, m, n=5)
+        self.near(finish(M, ao=False))
+        # half-belt
+        v, f = [], []
+        n, w = 40, .046
+        for i in range(n + 1):
+            u = i / n * 2 - 1
+            a = PI + u * 1.12
+            d = Vector((math.sin(a), -math.cos(a), 0))
+            for q in range(4):
+                z = (1.022 + .004 * abs(u)) * k + (q / 3 - .5) * w * (1 - .25 * max(0, abs(u) - .94) / .06)
+                h = tr.ray_cast(Vector((0, 0, z)), d, .32)
+                r = ((h[0] - Vector((0, 0, z))).length if h[0] else .15) + .0085
+                v.append(Vector((0, 0, z)) + d * r)
+        for i in range(n):
+            for q in range(3):
+                a = i * 4 + q
+                f.append((a, a + 4, a + 5, a + 1))
+        ob = raw_object('halfbelt', v, f, m)
+        set_coords(ob, lap(ob, coords(ob), 4, .5))
+        fix_normals(ob)
+        modify(ob, 'SOLIDIFY', thickness=.0055, offset=0)
+        ob['smooth'] = True
+        follow(self.near(ob), self.last_top, lambda p: 1)
+        M = Model('beltbuttons')
+        for s in (-1, 1):
+            for x in (.074,):
+                p, nn = self.front(s * x, 1.0235 * k, .0125, tr, 1)
+                yaw = math.degrees(math.atan2(-nn[0], nn[1]))
+                with M.at(tuple(p), (0, 0, yaw)):
+                    M.cyl(.0105, .0045, (0, 0, 0), 'Brass', rot=(90, 0, 0), n=20, bevel=.0012)
+        self.near(finish(M, ao=False))
 
     # ------------------------------------------------ headgear + props
     def on_head(self, M, z=.055):
@@ -749,6 +846,48 @@ class Tailor:
     def done(self, name, ao=True):
         ob = assemble([p for p in self.parts], name, ao)
         return ob
+
+
+def calm_hips(ob):
+    """A coat hangs from the hips: when a knee comes up, its waist stays where it is instead of folding with the leg."""
+    names = {g.index: g.name for g in ob.vertex_groups}
+    pel = ob.vertex_groups.get('pelvis') or ob.vertex_groups.new(name='pelvis')
+    for v in ob.data.vertices:
+        t = [(g.group, g.weight) for g in v.groups if names[g.group].startswith(('thigh', 'calf'))]
+        if t:
+            pel.add([v.index], sum(w for _, w in t), 'ADD')
+            for g, _ in t:
+                ob.vertex_groups[g].remove([v.index])
+
+
+def follow(ob, src, amount):
+    """Blend the weights of ob towards the nearest point of src: amount(p) = 1 follows it completely, so a seam never opens."""
+    from mathutils.kdtree import KDTree
+    kd = KDTree(len(src.data.vertices))
+    for v in src.data.vertices:
+        kd.insert(v.co, v.index)
+    kd.balance()
+    sn, on = {g.index: g.name for g in src.vertex_groups}, {g.index: g.name for g in ob.vertex_groups}
+    rows = []
+    for v in ob.data.vertices:
+        a = amount(V3(v.co))
+        w = {on[g.group]: g.weight * (1 - a) for g in v.groups}
+        if a > 0:
+            near = kd.find_n(v.co, 4)
+            f = [1 / (d + .004) ** 2 for _, _, d in near]
+            for (_, i, _), k in zip(near, f):
+                gs = src.data.vertices[i].groups
+                t = sum(g.weight for g in gs) or 1
+                for g in gs:
+                    w[sn[g.group]] = w.get(sn[g.group], 0) + a * k / sum(f) * g.weight / t
+        rows.append(w)
+    for n in {n for w in rows for n in w}:
+        g = ob.vertex_groups.get(n) or ob.vertex_groups.new(name=n)
+        for i, w in enumerate(rows):
+            if w.get(n, 0) > .004:
+                g.add([i], w[n], 'REPLACE')
+            else:
+                g.remove([i])
 
 
 # ------------------------------------------------------------------ outfits
@@ -1154,9 +1293,17 @@ def director(T):
     T.pants('FabricBlack', leg=.076)
     T.belt('LeatherBlack')
     k = T.k
+    # only what the open coat shows of the clothes below it: nothing can poke through when bending or crouching
+    def hidden(c):
+        if c.z > 1.455 * k and math.hypot(c.x, c.y - .01) < .115:
+            return False                                     # around the neck
+        return c.z > .86 * k and (c.y > -.02 or abs(c.x) > .118)
+    for ob in T.parts:
+        drop_faces(ob, hidden)
     tr = T.coat('Suit', .36 * k, .060, .024, .007, None, True, 1.96, flare=.16, collar=False)
-    T.collar('Suit', .15, .062, .036)
+    T.collar('Suit', .15, .066, .038, .0085)
     T.epaulettes(tr, 'LeatherBlack', 0)
+    T.back(tr, 'Suit')
     p, n = T.front(.098, 1.36 * k, .007, tr)
     M = Model('pin')
     M.cyl(.012, .004, tuple(p), 'Gold', rot=(90, 0, 0), n=6)

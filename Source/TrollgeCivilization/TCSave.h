@@ -51,6 +51,24 @@ struct FTCSavedVehicle
 	UPROPERTY() float Hp = 1.f;
 };
 
+/** A rope between two of: a place, a saved object, a saved vehicle, an inhabitant. */
+USTRUCT()
+struct FTCSavedRope
+{
+	GENERATED_BODY()
+	/** 0 world, 1 object, 2 vehicle, 3 person. */
+	UPROPERTY() uint8 KindA = 0;
+	UPROPERTY() uint8 KindB = 0;
+	UPROPERTY() int32 A = 0;
+	UPROPERTY() int32 B = 0;
+	UPROPERTY() FVector AtA = FVector::ZeroVector;
+	UPROPERTY() FVector AtB = FVector::ZeroVector;
+	UPROPERTY() FVector OutA = FVector::UpVector;
+	UPROPERTY() FVector OutB = FVector::UpVector;
+	UPROPERTY() float Length = 500.f;
+	UPROPERTY() uint8 Style = 0;
+};
+
 USTRUCT()
 struct FTCSavedTroll
 {
@@ -110,6 +128,7 @@ class UTCSaveGame : public USaveGame
 {
 	GENERATED_BODY()
 public:
+	/** 2: ropes, and the rope gun in every bag. */
 	UPROPERTY() int32 Version = 1;
 	UPROPERTY() FDateTime When;
 	UPROPERTY() FTCRules Rules;
@@ -129,6 +148,7 @@ public:
 	UPROPERTY() TArray<FTCSavedObject> Objects;
 	UPROPERTY() TArray<FTCSavedVehicle> Vehicles;
 	UPROPERTY() TArray<FTCSavedTroll> Trolls;
+	UPROPERTY() TArray<FTCSavedRope> Ropes;
 	UPROPERTY() TArray<FTCSavedPlayer> Players;
 	UPROPERTY() TArray<FTCSquad> Squads;
 	UPROPERTY() TArray<FTCMission> Missions;

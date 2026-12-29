@@ -24,7 +24,7 @@ PALETTE = {
     'PaintRed': (.50, .035, .025, .1, .4), 'PaintYellow': (.75, .47, .03, .1, .4), 'PaintBlue': (.03, .12, .32, .1, .4), 'PaintGreen': (.05, .22, .08, .1, .45), 'PaintOrange': (.75, .20, .02, .1, .4),
     'PaintTeal': (.02, .26, .28, .1, .4), 'PaintNavy': (.02, .035, .08, .1, .45), 'Camo': (.17, .18, .10, 0, .75), 'Plastic': (.05, .05, .055, 0, .45), 'PlasticGrey': (.32, .33, .34, 0, .5),
     'PlasticWhite': (.82, .82, .80, 0, .4), 'PlasticBeige': (.58, .54, .44, 0, .5), 'PlasticRed': (.55, .03, .03, 0, .35), 'PlasticBlue': (.03, .16, .48, 0, .35), 'PlasticGreen': (.04, .32, .12, 0, .4),
-    'Rubber': (.018, .018, .019, 0, .85), 'Leather': (.13, .065, .035, 0, .5), 'LeatherBlack': (.022, .02, .02, 0, .45), 'Fabric': (.22, .26, .32, 0, .95), 'FabricGrey': (.24, .24, .25, 0, .95),
+    'Rope': (.50, .36, .19, 0, .95), 'RopeOrange': (.62, .15, .025, 0, .9), 'FabricTeal': (.04, .22, .24, 0, .95), 'Rubber': (.018, .018, .019, 0, .85), 'Leather': (.13, .065, .035, 0, .5), 'LeatherBlack': (.022, .02, .02, 0, .45), 'Fabric': (.22, .26, .32, 0, .95), 'FabricGrey': (.24, .24, .25, 0, .95),
     'FabricOlive': (.14, .15, .08, 0, .95), 'FabricTan': (.42, .35, .24, 0, .95), 'FabricRed': (.34, .05, .05, 0, .95), 'FabricWhite': (.80, .80, .78, 0, .95), 'Burlap': (.40, .32, .20, 0, .98), 'Denim': (.07, .12, .22, 0, .95),
     'Glass': (.55, .68, .70, 0, .05), 'GlassSight': (.6, .7, .7, 0, .03), 'GlassDark': (.02, .03, .035, 0, .06), 'GlassGreen': (.10, .60, .35, 0, .08), 'GlassBlue': (.12, .42, .75, 0, .08),
     'EmitWhite': (1, .95, .85, 0, .5, 4), 'EmitWarm': (1, .72, .38, 0, .5, 4), 'EmitRed': (1, .08, .04, 0, .5, 5), 'EmitGreen': (.10, 1, .30, 0, .5, 4), 'EmitBlue': (.12, .55, 1, 0, .5, 5), 'EmitCyan': (.1, .95, 1, 0, .5, 5),
@@ -625,7 +625,7 @@ def hull_box(v):
     return [ue(c, 100), [round(a.length * 100, 3) for a in e], ue(e[0].normalized()), ue(e[2].normalized())]
 
 
-def save_asset(ob, category, collision='box', sockets=None, nanite=True, foliage=False, model=None):
+def save_asset(ob, category, collision='box', sockets=None, nanite=True, foliage=False, model=None, precision=None):
     """Export one finished asset plus its import settings, and remember it for the category's preview sheet."""
     import json
     path = os.path.join(EXPORTS, category, ob.name + '.fbx')
@@ -641,7 +641,7 @@ def save_asset(ob, category, collision='box', sockets=None, nanite=True, foliage
         ucx.append(o)
         boxes.append(hull_box([v.co.copy() for v in me.vertices]))
     export_fbx(objs + ucx, path, sockets if sockets is not None else (model.sockets if model else None))
-    json.dump({'collision': 'ucx' if ucx else collision, 'nanite': nanite, 'foliage': foliage, 'boxes': boxes}, open(path[:-4] + '.json', 'w'))
+    json.dump({'collision': 'ucx' if ucx else collision, 'nanite': nanite, 'foliage': foliage, 'boxes': boxes, **({'precision': precision} if precision else {})}, open(path[:-4] + '.json', 'w'))
     for o in ucx:
         bpy.data.objects.remove(o)
     return path

@@ -1,6 +1,7 @@
 #include "TCMenu.h"
 #include "TCCatalog.h"
 #include "TCGameInstance.h"
+#include "TCNvidia.h"
 #include "TCSave.h"
 #include "TCSettings.h"
 #include "TCStyle.h"
@@ -176,6 +177,13 @@ void ATCMenuController::BeginPlay()
 	SetInputMode(M);
 }
 
+void ATCMenuController::PlayerTick(float Dt)
+{
+	Super::PlayerTick(Dt);
+	UTCSettings::Get().Watch();
+	TCNv::Tick(true);
+}
+
 void ATCMenuController::OpenPage(int32 Page) { if (Menu.IsValid()) Menu->Show(Page); }
 
 void ATCMenuController::EndPlay(const EEndPlayReason::Type Reason)
@@ -218,6 +226,7 @@ void STCMenu::Show(int32 P)
 	case 2: W = NewWorld(); break;
 	case 3: W = Join(); break;
 	case 4: W = SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)[TCSettingsPage([this] { Show(0); }, World.Get())]; break;
+	case 5: W = Credits(); break;
 	default: W = Home(); break;
 	}
 	Holder->SetContent(W);
@@ -239,6 +248,7 @@ TSharedRef<SWidget> STCMenu::Home()
 			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Host a LAN game"), [this] { bHost = true; Show(1); })]
 			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Join a LAN game"), [this] { Show(3); if (UTCGameInstance* GI = UTCGameInstance::Get(World.Get())) GI->FindGames(); })]
 			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Settings"), [this] { Show(4); })]
+			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Credits"), [this] { Show(5); })]
 			VAUTO.Padding(0, 0, 0, 26)[Big(TEXT("Quit"), [W] { UKismetSystemLibrary::QuitGame(W, W->GetFirstPlayerController(), EQuitPreference::Quit, false); })]
 			VAUTO.Padding(2, 0, 0, 5)[Text(TEXT("Your name"), 11, Dim, true)]
 			VAUTO[SNew(SEditableTextBox).Style(&Edit()).Text(FText::FromString(S->PlayerName)).OnTextChanged_Lambda([S](const FText& T) { S->PlayerName = T.ToString().Left(24); }).OnTextCommitted_Lambda([S](const FText&, ETextCommit::Type) { S->Store(); })]
@@ -299,6 +309,20 @@ TSharedRef<SWidget> STCMenu::NewWorld()
 			GI->WorldName = WorldName.IsEmpty() ? TEXT("Unnamed") : WorldName;
 			GI->StartWorld(bHost);
 		}, &Primary(), 17)]]]]];
+}
+
+TSharedRef<SWidget> STCMenu::Credits()
+{
+	TSharedRef<SVerticalBox> L = VBOX;
+	auto Part = [&](const TCHAR* Head, const TCHAR* Body) { L->AddSlot().AutoHeight().Padding(0, 0, 12, 24)[VBOX VAUTO.Padding(0, 0, 0, 5)[Text(Head, 17, White, true)] VAUTO[Text(Body, 13, Dim, false, true)]]; };
+	// NVIDIA's licence asks for its name here and on the splash screen (Content/Splash)
+	if (TCNv::Dlss() != TCNv::ECan::NoPlugin) Part(TEXT("NVIDIA RTX\x2122"), TEXT("This game uses NVIDIA DLSS Super Resolution, DLAA, DLSS Ray Reconstruction, DLSS Frame Generation and NVIDIA Reflex Low Latency.\n\x00A9 NVIDIA Corporation. All rights reserved. NVIDIA, NVIDIA RTX, GeForce RTX and DLSS are trademarks of NVIDIA Corporation in the United States and other countries."));
+	Part(TEXT("Unreal\x00AE Engine"), TEXT("Made with Unreal Engine 5.9. Unreal is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere. The character animations come from its template."));
+	Part(TEXT("Poly Haven"), TEXT("Surface textures from polyhaven.com, given to everyone under CC0."));
+	Part(TEXT("Blender"), TEXT("Models made in Blender. The people start from Blender's Human Base Meshes, CC0."));
+	return SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)[SNew(SBox).WidthOverride(820).HeightOverride(560)[SNew(SBorder).BorderImage(Box(Panel, 12.f, Line, 1.5f)).Padding(26)[VBOX
+		VAUTO.Padding(0, 0, 0, 22)[HBOX HFILL[Text(TEXT("Credits"), 24, White, true)] HAUTO[Btn(TEXT("Back"), [this] { Show(0); }, nullptr, 14)]]
+		VFILL[SNew(SScrollBox) + SScrollBox::Slot()[L]]]]];
 }
 
 TSharedRef<SWidget> STCMenu::Join()

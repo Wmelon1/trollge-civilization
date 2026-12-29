@@ -23,7 +23,7 @@ const FTCWeaponDef* ATCCharacter::Weapon() const { return Bag.IsValidIndex(Held)
 void ATCCharacter::GiveDefaultBag()
 {
 	Bag.Reset();
-	const TPair<FName, int32> L[] = {{TEXT("Rifle"), 210}, {TEXT("Pistol"), 68}, {TEXT("Crowbar"), 0}, {TEXT("Frag"), 4}, {TEXT("Medkit"), 0}, {TEXT("Scanner"), 0}, {TEXT("Designator"), 0}, {TEXT("Manipulator"), 0}};
+	const TPair<FName, int32> L[] = {{TEXT("Rifle"), 210}, {TEXT("Pistol"), 68}, {TEXT("Crowbar"), 0}, {TEXT("Frag"), 4}, {TEXT("Medkit"), 0}, {TEXT("Scanner"), 0}, {TEXT("Designator"), 0}, {TEXT("Manipulator"), 0}, {TEXT("RopeGun"), 0}};
 	for (const auto& I : L)
 	{
 		FTCSlot& S = Bag.AddDefaulted_GetRef();
@@ -94,6 +94,11 @@ void ATCCharacter::ShowWeapon()
 	GunTP->SetStaticMesh(M);
 	const ETCStance St = W && (W->bPistolPose || W->Kind == ETCWeaponKind::Melee) ? ETCStance::Pistol : ETCStance::Rifle;
 	GunTP->SetRelativeTransform(TCGrip::WeaponInHand(St));
+	{
+		UStaticMesh* Hook = W && W->Kind == ETCWeaponKind::Rope ? TCCat::Mesh(TEXT("Weapons/SM_Prj_RopeHook")) : nullptr;
+		const UStaticMeshSocket* S = M && Hook ? M->FindSocket(TEXT("Muzzle")) : nullptr;
+		for (UStaticMeshComponent* H : {HookFP.Get(), HookTP.Get()}) { H->SetStaticMesh(Hook); if (S) H->SetRelativeLocation(S->RelativeLocation); H->SetVisibility(Hook != nullptr); }
+	}
 	if (UTCAnim* A = Cast<UTCAnim>(GetMesh()->GetAnimInstance()))
 	{
 		const UStaticMeshSocket* L = M ? M->FindSocket(TEXT("Left")) : nullptr;
@@ -137,6 +142,7 @@ void ATCCharacter::Reload()
 	ReloadLeft = ReloadMax = W->Reload;
 	bAim = false;
 	if (UTCFx* Fx = UTCFx::Get(this)) Fx->Play2D(TEXT("Reload"), .5f, FMath::Clamp(2.1f / W->Reload, .6f, 1.6f));
+	BodyGesture(0);
 	if (!HasAuthority()) ServerReload();
 	else MulticastGesture(0);
 }
@@ -149,10 +155,12 @@ void ATCCharacter::ServerReload_Implementation()
 	MulticastGesture(0);
 }
 
-void ATCCharacter::MulticastGesture_Implementation(uint8 Kind)
+void ATCCharacter::MulticastGesture_Implementation(uint8 Kind) { if (!IsLocallyControlled()) BodyGesture(Kind); }
+
+void ATCCharacter::BodyGesture(uint8 Kind)
 {
-	if (IsLocallyControlled()) return;
 	const FTCWeaponDef* W = Weapon();
+	StayReady(Kind == 0 && W ? W->Reload : .9f);
 	if (UTCAnim* A = Cast<UTCAnim>(GetMesh()->GetAnimInstance()))
 	{
 		if (Kind == 0) A->PlayShot(W && W->bPistolPose ? TEXT("Pistol_Reload") : TEXT("Rifle_Reload"), true, W ? 2.2f / FMath::Max(.5f, W->Reload) : 1.f);
@@ -182,6 +190,7 @@ void ATCCharacter::SetTrigger(bool b)
 				if (!HasAuthority()) --S->Mag;
 				FireWait = 60.f / W->Rpm;
 				ThrowLeft = .55f;
+				BodyGesture(1);
 				ServerLaunch(W->Id, Camera->GetComponentLocation() + Camera->GetForwardVector() * 45.f + Camera->GetRightVector() * 12.f, Camera->GetForwardVector(), FMath::Clamp(.55f + HoldTime, .55f, 1.25f));
 			}
 		}
@@ -197,7 +206,7 @@ void ATCCharacter::SetAlt(bool b)
 		if (W->Kind == ETCWeaponKind::Medkit && FireWait <= 0.f) { FireWait = 1.f; ServerMedkit(this); }
 	}
 	bAlt = b;
-	bAim = b && (!W || W->Kind != ETCWeaponKind::Manipulator);
+	bAim = b && (!W || !TCIsTool(W->Kind));
 }
 
 float ATCCharacter::SpreadNow() const
@@ -212,9 +221,11 @@ FVector ATCCharacter::MuzzleFP() const
 {
 	const FTCWeaponDef* W = Weapon();
 	const FVector M = GunFP->DoesSocketExist(TEXT("Muzzle")) ? GunFP->GetSocketLocation(TEXT("Muzzle")) : GunFP->GetComponentTransform().TransformPosition(FVector(W ? W->Muzzle * 100 : 50, 0, 8));
-	// first person geometry is drawn closer than it is: use the drawn position
-	const FVector C = Camera->GetComponentLocation();
-	return C + (M - C) * .42f + Camera->GetForwardVector() * 12.f;
+	// first person geometry is drawn closer than it is and with a narrower lens: this is the world point behind the drawn muzzle
+	const FVector L = Camera->GetComponentTransform().InverseTransformPositionNoScale(M);
+	if (L.X < 1.0) return M;
+	const double X = L.X * .42 + 12.0, Lens = FMath::Tan(FMath::DegreesToRadians(FovNow * .5)) / FMath::Tan(FMath::DegreesToRadians(Camera->FirstPersonFieldOfView * .5));
+	return Camera->GetComponentTransform().TransformPositionNoScale(FVector(X, L.Y / L.X * X * Lens, L.Z / L.X * X * Lens));
 }
 
 FVector ATCCharacter::MuzzleTP() const { return GunTP->DoesSocketExist(TEXT("Muzzle")) ? GunTP->GetSocketLocation(TEXT("Muzzle")) : GetActorLocation() + FVector(0, 0, 55) + GetActorForwardVector() * 60; }
@@ -225,6 +236,7 @@ void ATCCharacter::Melee()
 	MeleeLeft = .52f;
 	FireWait = .6f;
 	++ShotCount;
+	BodyGesture(1);
 	const FTCWeaponDef* W = Weapon();
 	const bool bBar = W && W->Kind == ETCWeaponKind::Melee;
 	ATCTrollgeManager* TM = ATCTrollgeManager::Get(this);
@@ -294,8 +306,8 @@ void ATCCharacter::TickWeapon(float Dt)
 	{
 		ATCTrollgeManager* TM = ATCTrollgeManager::Get(this);
 		FTCTrollHit H;
-		const FVector A = Camera->GetComponentLocation();
-		const bool b = bTrigger && !bUi && TM && TM->RayCast(A, A + Camera->GetForwardVector() * W->Range * 100, 70.f, H);
+		const FVector A = AimFrom();
+		const bool b = bTrigger && !bUi && TM && TM->RayCast(A, A + AimDir() * W->Range * 100, 70.f, H);
 		const uint32 Id = b ? TM->Trolls[H.Index].Id : 0;
 		if (Id && Scanned.Contains(Id)) { if (GetWorld()->GetTimeSeconds() - NoteTime > 1.5f) ClientNote_Implementation(TEXT("Already scanned this one."), 0); ScanT = 0; ScanId = 0; }
 		else if (Id)
@@ -306,7 +318,7 @@ void ATCCharacter::TickWeapon(float Dt)
 			if (UTCFx* Fx = UTCFx::Get(this))
 			{
 				if (int32(Was * 8) != int32(ScanT * 8)) Fx->Play2D(TEXT("Scan"), .3f, .8f + ScanT * .6f);
-				Fx->Beam(MuzzleFP(), H.Point, FLinearColor(.1f, 1.f, .85f) * .5f, .8f, .02f);
+				Fx->Beam(Muzzle(), H.Point, FLinearColor(.1f, 1.f, .85f) * .5f, .8f, .02f);
 			}
 			if (ScanT >= 1.f) { Scanned.Add(Id, 1.f); ServerScan(Id); ScanT = 0.f; ScanId = 0; }
 		}
@@ -322,7 +334,7 @@ void ATCCharacter::TickWeapon(float Dt)
 	if (FireWait > 0.f || (!W->bAuto && !bFresh)) return;
 	switch (W->Kind)
 	{
-	case ETCWeaponKind::Manipulator: case ETCWeaponKind::Scanner: case ETCWeaponKind::Throw: return;
+	case ETCWeaponKind::Manipulator: case ETCWeaponKind::Rope: case ETCWeaponKind::Scanner: case ETCWeaponKind::Throw: return;
 	case ETCWeaponKind::Melee: FireWait = 0; Melee(); return;
 	case ETCWeaponKind::Medkit:
 	{
@@ -345,7 +357,7 @@ void ATCCharacter::TickWeapon(float Dt)
 			if (const FTCSquad* Sq = C->CurrentSquad()) C->ServerSquad(Sq->Id, O[Designate], T, (T - GetActorLocation()).Rotation().Yaw);
 			else ClientNote_Implementation(TEXT("No squad. Gather soldiers first."), 1);
 		}
-		if (UTCFx* Fx = UTCFx::Get(this)) { Fx->Ring(T + FVector(0, 0, 15), 260.f, .7f, FLinearColor(1.f, .25f, .08f) * 4.f); Fx->Beam(MuzzleFP(), T, FLinearColor(1.f, .1f, .05f), 1.5f, .15f); Fx->Play2D(TEXT("Beep"), .4f); }
+		if (UTCFx* Fx = UTCFx::Get(this)) { Fx->Ring(T + FVector(0, 0, 15), 260.f, .7f, FLinearColor(1.f, .25f, .08f) * 4.f); Fx->Beam(Muzzle(), T, FLinearColor(1.f, .1f, .05f), 1.5f, .15f); Fx->Play2D(TEXT("Beep"), .4f); }
 		return;
 	}
 	default: break;
@@ -370,9 +382,11 @@ void ATCCharacter::FireShots(const FTCWeaponDef& W)
 	if (!HasAuthority()) S->Mag = int16(FMath::Max(0, S->Mag - Rounds));
 	++ShotCount;
 	ATCTrollgeManager* TM = ATCTrollgeManager::Get(this);
-	const FVector A = Camera->GetComponentLocation(), F = Camera->GetForwardVector();
+	const FVector A = AimFrom(), F = AimDir();
 
 	// feel
+	StayReady(1.6f);
+	if (UTCAnim* An = Cast<UTCAnim>(GetMesh()->GetAnimInstance())) An->Kick(FMath::Min(1.5f, W.Recoil * .6f));
 	const float R = W.Recoil * (bIsCrouched ? .75f : 1.f) * FMath::Lerp(1.f, .72f, AimT);
 	KickLeft += FVector2D(TC::Rnd(-.32f, .32f) * R, .62f * R);
 	RecoilV += FVector(-46.f * FMath::Min(R, 3.f), TC::Rnd(-5, 5) * R, 9.f * R);
@@ -382,10 +396,10 @@ void ATCCharacter::FireShots(const FTCWeaponDef& W)
 	if (W.Kind == ETCWeaponKind::Projectile || W.Kind == ETCWeaponKind::Capture)
 	{
 		const FVector T = LookPoint(80000.f);
-		const FVector M = A + F * 60.f + Camera->GetRightVector() * 14.f - Camera->GetUpVector() * 12.f;
+		const FVector M = Camera->GetComponentLocation() + F * 60.f + Camera->GetRightVector() * 14.f - Camera->GetUpVector() * 12.f;
 		const FVector D = (FVector::DistSquared(T, A) > 90000 ? (T - M) : F).GetSafeNormal();
 		ServerLaunch(W.Id, M, (D + FMath::VRand() * FMath::DegreesToRadians(SpreadNow()) * .4f).GetSafeNormal(), 1.f);
-		if (UTCFx* Fx = UTCFx::Get(this)) { Fx->Muzzle(MuzzleFP(), F, 1.4f, W.Tracer); Fx->Play2D(W.Sound, .8f, TC::Rnd(.96f, 1.04f)); }
+		if (UTCFx* Fx = UTCFx::Get(this)) { Fx->Muzzle(Muzzle(), F, 1.4f, W.Tracer); Fx->Play2D(W.Sound, .8f, TC::Rnd(.96f, 1.04f)); }
 		return;
 	}
 	TArray<FTCShotHit> Hits;
@@ -442,7 +456,7 @@ void ATCCharacter::FireShots(const FTCWeaponDef& W)
 	}
 	TArray<FVector_NetQuantize> Ends;
 	for (const FTCShotHit& H : Hits) Ends.Add(H.End);
-	ShotFx(W, MuzzleFP(), Ends, true);
+	ShotFx(W, Muzzle(), Ends, true);
 	if (UTCFx* Fx = UTCFx::Get(this))
 	{
 		for (const FTCShotHit& H : Hits)
@@ -494,11 +508,12 @@ void ATCCharacter::MulticastShots_Implementation(FName Id, const TArray<FVector_
 	if (IsLocallyControlled()) return;
 	const FTCWeaponDef* W = TCCat::Weapon(Id);
 	if (!W) return;
+	StayReady(1.6f);
 	ShotFx(*W, MuzzleTP(), Ends, false);
 	if (UTCAnim* A = Cast<UTCAnim>(GetMesh()->GetAnimInstance()))
 	{
 		A->Kick(FMath::Min(1.5f, W->Recoil * .6f));
-		if (W->Kind == ETCWeaponKind::Melee) A->PlayShot(*FString::Printf(TEXT("Melee_%d"), FMath::RandRange(0, 2)), true, 1.5f);
+		if (W->Kind == ETCWeaponKind::Melee || W->Kind == ETCWeaponKind::Throw) A->PlayShot(*FString::Printf(TEXT("Melee_%d"), FMath::RandRange(0, 2)), true, 1.5f);
 	}
 }
 

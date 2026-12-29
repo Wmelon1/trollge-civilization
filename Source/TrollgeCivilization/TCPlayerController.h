@@ -27,6 +27,7 @@ public:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void PlayerTick(float Dt) override;
+	virtual void UpdateCameraManager(float Dt) override;
 	virtual void PawnLeavingGame() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	ATCCharacter* Me() const;
@@ -94,11 +95,16 @@ public:
 	int32 ActiveSquad = 0;
 	FTCSquad* CurrentSquad() const;
 	bool bStats = false;
+	/** Where the eye was in the last picture, to notice jumps. */
+	FVector LastEye = FVector::ZeroVector;
+	FRotator LastGaze = FRotator::ZeroRotator;
 
 private:
 	void ReadInput(float Dt);
 	void ApplyMode();
 	TSharedPtr<STCRoot> Root;
 	float PeopleWait = 0.f;
+	/** Last press of the jump key, for double taps. */
+	double JumpTap = 0.0;
 	int32 LastSlot = 0;
 };

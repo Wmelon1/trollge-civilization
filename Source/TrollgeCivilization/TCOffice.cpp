@@ -1282,10 +1282,10 @@ void ATCOffice::RemoteLife(float H)
 		if (bAlarm && bKnown && Near == 0) GS->Alert(ETCAlert::Radio, FString::Printf(TEXT("%s held the line. %d people are still standing."), *OfficeName, int32(Pop)), GetActorLocation());
 		bAlarm = Near > 0;
 		const bool bStruggle = Type == ETCOfficeType::Struggling;
-		const float Good = bStruggle ? .86f : Type == ETCOfficeType::Military ? .97f : 1.09f;
-		Stock[ETCRes::Food] += Pop * .12f * (Good * (Specialty == TEXT("Farming") ? 1.35f : 1.f) - 1.f) * H;
-		Stock[ETCRes::Water] += Pop * .14f * (Good - 1.f) * H;
-		Stock[ETCRes::Money] += Pop * (Specialty == TEXT("Trade") ? .55f : .22f) * Good * H;
+		const float Thrift = bStruggle ? .86f : Type == ETCOfficeType::Military ? .97f : 1.09f;
+		Stock[ETCRes::Food] += Pop * .12f * (Thrift * (Specialty == TEXT("Farming") ? 1.35f : 1.f) - 1.f) * H;
+		Stock[ETCRes::Water] += Pop * .14f * (Thrift - 1.f) * H;
+		Stock[ETCRes::Money] += Pop * (Specialty == TEXT("Trade") ? .55f : .22f) * Thrift * H;
 		Stock[ETCRes::Materials] += Pop * (Specialty == TEXT("Trade") || Specialty == TEXT("Technology") ? .10f : .05f) * H;
 		Stock[ETCRes::Ammo] += Pop * (Type == ETCOfficeType::Military ? .55f : .08f) * H;
 		Stock[ETCRes::Medicine] += Pop * (Specialty == TEXT("Medical") ? .07f : .008f) * H;

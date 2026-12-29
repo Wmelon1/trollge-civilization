@@ -38,6 +38,7 @@ class ATCMenuController : public APlayerController
 	GENERATED_BODY()
 public:
 	virtual void BeginPlay() override;
+	virtual void PlayerTick(float Dt) override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 	void OpenPage(int32 Page);
@@ -61,6 +62,7 @@ private:
 	TSharedRef<SWidget> Worlds();
 	TSharedRef<SWidget> NewWorld();
 	TSharedRef<SWidget> Join();
+	TSharedRef<SWidget> Credits();
 	TWeakObjectPtr<UWorld> World;
 	TSharedPtr<SBox> Holder;
 	FString Ip, WorldName = TEXT("New beginning");

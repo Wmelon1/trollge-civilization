@@ -47,6 +47,11 @@ struct FTCTroll
 	bool bBurnt = false;
 	/** Standing on floors/structures instead of the terrain. */
 	bool bOffTerrain = false;
+	/** Lifted or dragged by a rope. */
+	bool bHang = false;
+	float Tight = 0.f, Calm = 0.f;
+	FVector3f HangWas = FVector3f::ZeroVector, Pull = FVector3f::UpVector;
+	FQuat4f TiltQ = FQuat4f::Identity;
 };
 
 enum class ETCGroupKind : uint8 { Migration, Hunt, Raid };
@@ -139,6 +144,8 @@ public:
 	void StartRaid(int32 Office, int32 Size, float Bearing = -1.f);
 	void AlertArea(const FVector& P, float Radius, AActor* Cause);
 	void AddSlowField(const FVector& P, float Radius, float Strength);
+	/** A rope wants it moved: it is held back, dragged or lifted. */
+	void RopePull(uint32 Id, const FVector& Delta, const FVector& Dir, float Dt);
 
 	TArray<FTCTroll> Trolls;
 	TArray<FTCGroup> Groups;
@@ -179,6 +186,8 @@ private:
 	void ThinkDocile(FTCTroll& T);
 	void Move(FTCTroll& T, int32 I, const FVector2D& Dir, float Speed, float Dt);
 	bool TryLeap(FTCTroll& T, const FVector& To, float MaxRange);
+	void Hang(FTCTroll& T, float Dt);
+	float FloorOf(const FVector& P, ETCPhase Phase) const;
 	/** Inside a building without prey: walk out through the entrance instead of scratching at the walls. */
 	bool WayOut(FTCTroll& T);
 	void Strike(FTCTroll& T, const FTargetRef* Target, AActor* Blocker, const FVector& At);

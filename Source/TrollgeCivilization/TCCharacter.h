@@ -6,6 +6,7 @@
 #include "TCAnim.h"
 #include "TCVehicle.h"
 #include "TCLayout.h"
+#include "TCRope.h"
 #include "TCCharacter.generated.h"
 
 class UCameraComponent;
@@ -170,6 +171,26 @@ public:
 	UFUNCTION(Server, Reliable) void ServerRemove(ATCBuildable* B);
 	UFUNCTION(Server, Reliable) void ServerFinish(ATCBuildable* B, uint8 Finish);
 
+	// ---- ropes
+	/** What the rope gun points at. */
+	FTCRopeLook RopeLook;
+	uint8 RopeStyle = 0;
+	/** Extra length for the next rope. */
+	float RopeSlack = 0.f;
+	/** The rope being reeled in. */
+	TWeakObjectPtr<ATCRope> Reeling;
+	FVector TiePoint() const;
+	void RopeKey(FName Action);
+	/** False when there is nothing to adjust: then the wheel changes weapons. */
+	bool RopeWheel(float V);
+	ATCRope* MyRope() const;
+	UFUNCTION(Server, Reliable) void ServerRope(FTCRopeEnd E, uint8 Style, float Slack);
+	UFUNCTION(Server, Reliable) void ServerRopeSelf(float Slack);
+	UFUNCTION(Server, Reliable) void ServerRopeDrop();
+	UFUNCTION(Server, Reliable) void ServerRopeCut(ATCRope* R);
+	UFUNCTION(Server, Reliable) void ServerRopeFree(AActor* On, uint32 Troll);
+	UFUNCTION(Server, Reliable) void ServerRopeLength(ATCRope* R, float L);
+
 	// ---- vehicles
 	UPROPERTY(ReplicatedUsing = OnRep_Vehicle) TObjectPtr<ATCVehicle> Vehicle;
 	UPROPERTY(Replicated) int8 Seat = -1;
@@ -177,9 +198,30 @@ public:
 	UFUNCTION(Server, Unreliable) void ServerGunAim(uint8 Gun, FTCGunAim In);
 	UFUNCTION(Server, Reliable) void ServerGunFire(uint8 Gun, FVector_NetQuantize Target);
 	UFUNCTION(Server, Reliable) void ServerSeat(int8 To);
+	void GoDown();
 	UFUNCTION(Server, Reliable) void ServerDeploy(bool bGuard);
 	/** Point the crosshair rests on, for guns and orders. */
 	FVector LookPoint(float Range = 150000.f, AActor** Out = nullptr) const;
+
+	// ---- views (this player's screen only)
+	/** 0 through the eyes, 1 from behind, 2 from the front. Telescopic sights are always looked through. */
+	int32 ViewMode() const;
+	void CycleView();
+	/** The ray under the crosshair: from the eye, or from beside the shoulder in third person. */
+	FVector AimFrom() const;
+	FVector AimDir() const;
+	/** The muzzle this player sees. */
+	FVector Muzzle() const { return ViewMode() ? MuzzleTP() : MuzzleFP(); }
+	/** Seconds since the mouse last moved; the chase camera then swings back behind the car. */
+	float LookIdle = 0.f;
+
+	// ---- flying (sandbox worlds)
+	bool bFly = false;
+	bool CanFly() const;
+	void SetFly(bool b);
+	UFUNCTION(Server, Reliable) void ServerFly(bool b);
+	/** -1 down .. 1 up, from the jump and crouch keys. */
+	float FlyLift = 0.f;
 	/** Raw pilot input from the controller. */
 	FTCDrive WantDrive;
 	int32 Designate = 0;
@@ -208,7 +250,8 @@ public:
 	bool bScoped = false;
 	/** Scripted tests hold buttons through these. */
 	FVector2D Climb = FVector2D::ZeroVector;                                 // recoil that will settle again
-	bool bForceAim = false, bForceFire = false, bForceDrive = false;
+	bool bForceAim = false, bForceFire = false, bForceDrive = false, bForceLift = false;
+	FVector ForceMove = FVector::ZeroVector;                                 // forward, right, sprint
 
 private:
 	UFUNCTION() void OnRep_Down();
@@ -223,13 +266,29 @@ private:
 	void FireShots(const FTCWeaponDef& W);
 	void TickWeapon(float Dt);
 	void TickView(float Dt);
+	void ThirdPerson(float Dt, int32 Mode, FMinimalViewInfo& Out);
+	void ShowBody(bool bSeen, bool bTooClose);
+	/** Reload, swing, throw on the body that others and the third person view see. */
+	void BodyGesture(uint8 Kind);
+	void TickFly();
+	void CatchFall(float Dt);
+	float FallCheck = 0.f;
+	/** Where the body hangs on the capsule while it stands. */
+	FTransform BodyAt = FTransform::Identity;
+	FTimerHandle FallTimer;
 	void TickNeeds(float Dt);
 	void TickFocus();
 	void TickBuild(float Dt);
+	void TickRope(float Dt);
+	/** Ropes hold back whoever is tied up, on his own computer and on the server alike. */
+	UFUNCTION() void OnMoved(float Dt, FVector OldLocation, FVector OldVelocity);
+	bool bAltWas = false;
+	float ReelWait = 0.f, ReelBy = 0.f, ReelTick = 0.f;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> HookFP;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> HookTP;
 	void TickVehicle(float Dt);
 	void ApplyShots(const FTCWeaponDef& W, const FVector& From, const TArray<FTCShotHit>& Hits);
 	void ShotFx(const FTCWeaponDef& W, const FVector& Muzzle, const TArray<FVector_NetQuantize>& Ends, bool bOwn);
-	void GoDown();
 	void Recover();
 	FTransform SnapGhost(const FVector& P, const FVector& N, AActor* On);
 
@@ -253,4 +312,12 @@ private:
 	FName GhostId, LoopName;
 	bool bGhostOk = true;
 	FName ShownFP;
+	// third person
+	FVector ThirdFrom = FVector::ZeroVector, ThirdDir = FVector::ForwardVector;
+	float ThirdDist = 0.f, ThirdSide = 0.f;
+	/** World time until which the weapon stays at the shoulder. */
+	float ReadyUntil = 0.f;
+	void StayReady(float Seconds);
+	bool bBodySeen = false, bBodyClose = false;
+	TWeakObjectPtr<AActor> Trees;
 };

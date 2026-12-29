@@ -233,6 +233,70 @@ def Net():
     return norm(verb(x, .4, 200, 4000, .25), .8)
 
 
+@snd()
+def RopeShot():
+    """Pressurised air, a thump, and rope whirring off the drum."""
+    s = .75
+    t = T(s)
+    puff = band(noise(s), 180, 2600) * env(s, .001, .045) * 1.5 + band(noise(s), 2500, 9000) * env(s, .004, .13) * .45
+    thump = sweep(s, 170, 52, 22) * env(s, .001, .07) * 1.5
+    whirr = band(noise(s), 700, 3800) * (.5 + .5 * np.sin(2 * np.pi * (46 * t - 9 * t * t))) ** 3 * np.exp(-((t - .22) / .15) ** 2) * .8
+    return norm(verb(sat(puff + thump, 2.2) + whirr, .5, 200, 5000, .16), .85)
+
+
+@snd()
+def RopeHit():
+    """Grapple bites into something hard."""
+    s = .9
+    x = bell((1240, 2130, 3310, 4720, 6100), s, .075) * .8 + band(noise(s), 900, 7000) * env(s, .0006, .016) * 1.2 + sweep(s, 190, 70, 30) * env(s, .001, .05) * 1.2
+    y = add(np.zeros(int(1.1 * SR)), x)
+    add(y, bell((1680, 2790, 4100), .4, .03) * .5, .07, .5)
+    add(y, band(noise(.25), 250, 1800) * env(.25, .004, .05), .10, .35)
+    return norm(verb(y, .6, 300, 6000, .2), .8)
+
+
+@snd()
+def RopeCut():
+    """Rope slipping through hands, a soft slap."""
+    s = .42
+    x = band(noise(s), 500, 4200) * env(s, .03, .06) * .7
+    add(x, band(noise(.2), 140, 1300) * env(.2, .001, .035) + sweep(.2, 150, 70, 20) * env(.2, .001, .04) * .8, .12, 1.0)
+    return norm(verb(x, .25, 250, 3500, .1), .6)
+
+
+@snd()
+def RopeSnap():
+    """Overloaded: a crack like a whip, the loose ends twang."""
+    s = 1.1
+    t = T(s)
+    x = band(noise(s), 1200, 11000) * env(s, .0004, .014) * 2 + sweep(s, 260, 55, 16) * env(s, .001, .06) * 1.4
+    x = x + np.sin(2 * np.pi * (150 * t + 60 * np.exp(-t * 9) / 9 * -1)) * env(s, .002, .20) * .5 * (1 + .4 * np.sin(2 * np.pi * 31 * t))
+    return norm(verb(sat(x, 2.4), .9, 200, 6000, .3), .9)
+
+
+@snd()
+def RopeReel():
+    """One tooth of the winch."""
+    y = np.zeros(int(.14 * SR))
+    add(y, click(1900, .006, .05), 0, 1.0)
+    add(y, click(1250, .010, .07), .032, .8)
+    add(y, band(noise(.1), 300, 1500) * env(.1, .01, .02), .01, .25)
+    return norm(y, .5)
+
+
+@snd()
+def RopeCreak():
+    """Fibres under load: stick and slip."""
+    s = 1.2
+    t = T(s)
+    f = 62 + 26 * np.sin(2 * np.pi * .9 * t + .6) + 14 * np.sin(2 * np.pi * 2.3 * t)
+    ph = np.cumsum(f) / SR
+    teeth = (ph % 1.0) ** 6
+    x = band(teeth * (.6 + .4 * R.uniform(-1, 1, len(t))), 260, 2600)
+    a = np.clip(np.sin(np.pi * t / s), 0, 1) ** .7 * (.55 + .45 * np.sin(2 * np.pi * 1.7 * t + 1))
+    return norm(verb(x * a, .3, 200, 3000, .12), .55)
+
+
 def click(f=2600, d=.010, s=.06, g=1.0):
     return (band(noise(s), f * .5, f * 1.9) * env(s, .0006, d) + tone(s, f * .42) * env(s, .0006, d * 1.4) * .5) * g
 

@@ -22,3 +22,5 @@
 /SourceArt/Textures/PolyHaven/
 *.blend1
 __pycache__/
+# NVIDIA's plugins: their licence forbids publishing them, install with Plugins/Install-NVIDIA.ps1
+/Plugins/NVIDIA/

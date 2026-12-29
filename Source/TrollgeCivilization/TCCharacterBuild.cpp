@@ -65,7 +65,7 @@ void ATCCharacter::BuildKey(FName A)
 	else if (A == TEXT("Grid")) { Build.bGrid = !Build.bGrid; ClientNote_Implementation(Build.bGrid ? TEXT("Grid on") : TEXT("Free placement"), 0); }
 	else if (A == TEXT("Physics"))
 	{
-		if (L && Build.Id.IsNone()) { ServerMoveObject(L, L->GetActorTransform(), true, !L->bLoose); ClientNote_Implementation(L->bLoose ? TEXT("Frozen") : TEXT("Physics on"), 0); }
+		if (L && Build.Id.IsNone()) { const bool bFree = !L->bLoose; ServerMoveObject(L, L->GetActorTransform(), true, bFree); ClientNote_Implementation(bFree ? TEXT("Physics on") : TEXT("Frozen"), 0); }
 		else { Build.bPhysics = !Build.bPhysics; ClientNote_Implementation(Build.bPhysics ? TEXT("New parts are loose") : TEXT("New parts are frozen"), 0); }
 	}
 	else if (A == TEXT("Copy"))
@@ -145,7 +145,7 @@ void ATCCharacter::TickBuild(float Dt)
 		return;
 	}
 	const ATCGameState* GS = ATCGameState::Get(this);
-	const FVector A = Camera->GetComponentLocation(), F = Camera->GetForwardVector();
+	const FVector A = AimFrom(), F = AimDir();
 	FHitResult H;
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(BuildAim), false, this);
 	ATCBuildable* Hd = Build.Held.Get();
@@ -168,7 +168,7 @@ void ATCCharacter::TickBuild(float Dt)
 		Hd->SetActorLocationAndRotation(Build.Ghost.GetLocation(), Build.Ghost.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
 		HoldSync -= Dt;
 		if (HoldSync <= 0.f && !HasAuthority()) { HoldSync = .07f; ServerMoveObject(Hd, Build.Ghost, false, false); }
-		if (Fx) Fx->Beam(MuzzleFP(), Hd->TCAimPoint(), FLinearColor(.15f, .75f, 1.f) * 1.4f, 2.2f, .02f);
+		if (Fx) Fx->Beam(Muzzle(), Hd->TCAimPoint(), FLinearColor(.15f, .75f, 1.f) * 1.4f, 2.2f, .02f);
 		if (!bTrigger)
 		{
 			ServerMoveObject(Hd, T, true, bAlt ? true : Build.bPhysics);
@@ -233,7 +233,7 @@ void ATCCharacter::TickBuild(float Dt)
 	Ghost->SetWorldTransform(Build.Ghost);
 	Ghost->SetVisibility(true);
 	GhostHead->SetVisibility(GhostHead->GetStaticMesh() != nullptr);
-	if (Fx && b) Fx->Beam(MuzzleFP(), Build.Ghost.GetLocation() + FVector(0, 0, 30), (bGhostOk ? FLinearColor(.1f, .7f, 1.f) : FLinearColor(1.f, .15f, .08f)) * .5f, 1.2f, .02f);
+	if (Fx && b) Fx->Beam(Muzzle(), Build.Ghost.GetLocation() + FVector(0, 0, 30), (bGhostOk ? FLinearColor(.1f, .7f, 1.f) : FLinearColor(1.f, .15f, .08f)) * .5f, 1.2f, .02f);
 	if (bTrigger && bFresh)
 	{
 		bFresh = false;

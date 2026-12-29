@@ -104,6 +104,17 @@ public:
 	void Board(ATCVehicle* V, int32 InSeat);
 	void Unboard(const FVector& At);
 	void Heal(float Amount);
+
+	// ---- tied up
+	/** Where a rope holds this person: round the chest. */
+	FVector TiePoint() const;
+	/** Server: a rope wants this person moved. Walks along, gets dragged, or dangles. */
+	void RopePull(const FVector& Delta, const FVector& Dir, float Dt);
+	bool Tied() const;
+	/** Limbs hang loose: dragged behind a car or dangling below a helicopter. */
+	UPROPERTY(ReplicatedUsing = OnRep_Limp) bool bLimp = false;
+	UPROPERTY(Replicated) FVector_NetQuantize10 LimpAt = FVector::ZeroVector;
+	UPROPERTY(Replicated) FVector_NetQuantizeNormal LimpUp = FVector::UpVector;
 	void Replan() { ThinkIn = 0.f; bPlanned = false; }
 	/** Sent by the office towards somebody in trouble. */
 	void Respond(const FVector& At, float Seconds) { RespondAt = At; RespondLeft = Seconds; ThinkIn = 0.f; }
@@ -129,6 +140,14 @@ private:
 	UFUNCTION() void OnRep_Dead();
 	UFUNCTION() void OnRep_Vehicle();
 	UFUNCTION() void OnRep_Move();
+	UFUNCTION() void OnRep_Limp();
+	void GoLimp(bool b);
+	void TickLimp(float Dt);
+	void PoseLimp(float Dt);
+	float FloorAt(const FVector& N, float Z) const;
+	float TieHeight() const;
+	FVector LimpP = FVector::ZeroVector, LimpWas = FVector::ZeroVector, LimpPull = FVector::UpVector, ShowLimp = FVector::ZeroVector, ShowUp = FVector::UpVector;
+	float LimpDt = .016f, LimpCalm = 0.f, RopeTight = 0.f, RopeHeld = 0.f, RopeTalk = 0.f, Drag = 0.f;
 	UTCAnim* Anim() const;
 
 	// ---- mind (server)
@@ -183,7 +202,9 @@ private:
 	bool bHasPost = false;
 	FString DeathCause;
 	float DeadFor = 0.f;
-	bool bRagdoll = false;
+	int32 FallStep = 0;
+	FTimerHandle FallTimer;
+	void Fall();
 	FVector FellFrom = FVector::ForwardVector;
 
 	// ---- client smoothing

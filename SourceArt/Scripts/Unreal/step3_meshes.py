@@ -69,11 +69,18 @@ for i in range(0, len(todo), 12):
             mi = '/Game/Materials/' + FACE.get(slot, 'MI_' + slot)
             if n.endswith('_P4') and slot == 'Ink':
                 mi += 'P4'
+            if n.startswith('SM_Prj_RopeBit') and EAL.does_asset_exist('/Game/Materials/MI_Bit' + slot):
+                mi = '/Game/Materials/MI_Bit' + slot         # ropes swing: see step2d_rope
             if EAL.does_asset_exist(mi):
                 sm.set_material(k, EAL.load_asset(mi))
             else:
                 missing.add(slot)
         clear = any(str(x.get_editor_property('material_slot_name')).startswith(('Glass', 'Water')) for x in sm.get_editor_property('static_materials'))
+        if 'precision' in opt:
+            # fine details like twisted rope need more than the automatic grid
+            ns = sm.get_editor_property('nanite_settings')
+            ns.set_editor_property('position_precision', int(opt['precision']))
+            sm.set_editor_property('nanite_settings', ns)
         unreal.TCEditorLib.finish_static_mesh(sm, bool(opt.get('nanite', True)) and not clear, opt.get('collision', 'box'), bool(opt.get('foliage', False)))
         hulls(sm, opt)
         mark(f'{d}/{n}', f)

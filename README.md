@@ -1,6 +1,10 @@
 # Trollge Civilization
 
-A first-person apocalypse sandbox for Unreal Engine 5.9. The Trollge have infected the world. The only people left live in office buildings, and you are a Director of the biggest one.
+**Run the last offices of humanity.** Trollge Civilization is an apocalypse sandbox made with Unreal Engine 5.9: part shooter, part colony builder, part strategy game, alone or together over LAN.
+
+The Trollge have infected the world. The only people left live in office buildings, and you are a Director of the biggest one. You walk its corridors yourself, talk to your staff in your own words, dig new floors under the building, put turrets on the roof, research your way from rifles to a weapon that opens a black hole, and drive or fly out to find the other offices before they fall. The world keeps moving without you: the staff work and research, the Trollge multiply, and other offices thrive or go silent.
+
+**Contents:** [Start playing](#start-playing) · [The Trollge](#the-trollge) · [What you do](#what-you-do) · [How to progress](#how-to-progress) · [Features in detail](#features-in-detail) · [Views](#views) · [Flying](#flying) · [Rope gun](#the-rope-gun) · [Controls](#controls) · [Graphics and speed](#graphics-and-speed) · [Building from source](#building-from-source)
 
 ![A Tangled one breaks into the lobby](Docs/Screenshots/14_tangled_in_the_lobby.jpg)
 
@@ -13,8 +17,10 @@ More pictures are in `Docs/Screenshots`.
 
 ## Start playing
 
-- **Packaged game:** `Packaged/Windows/TrollgeCivilization.exe`
-- **In the editor:** open `TrollgeCivilization.uproject` with Unreal Engine 5.9 and press Play.
+1. Download the zip from this repository's [Releases](../../releases) page (Windows, 64 bit).
+2. Unpack it into a folder and start `TrollgeCivilization.exe`.
+
+You need a graphics card with DirectX 12. The game was built and measured on an RTX 5070 Ti Laptop; on weaker cards start with *Quality: Low* or *Medium*.
 
 In the menu choose *Play* for a solo world, *Host a LAN game* to let others in, or *Join a LAN game* to find a host on your network (or type the address shown in the host's pause menu). The first time, Windows or your antivirus program may ask whether the game may use the network: allow it on both computers, otherwise the list stays empty. Worlds save themselves every few minutes and whenever you quit. While a world is closed, the staff keep working: when you come back you get a report of what happened.
 
@@ -45,10 +51,186 @@ Sirens, red light, civilians run to the bunker, guards and soldiers go to the do
 - **Lead people.** Walk up to anyone and press **E**. Pick an answer or type what you want in your own words, for example *"make 3 soldiers"*, *"send four guards to the roof"*, *"build a lab"*, *"research lasers"*, *"form a phalanx"*, *"drive us to Northgate"*, *"how is everyone doing?"* or *"dance"*.
 - **Let the staff decide, or do it yourself.** On the tablet you choose what they may do alone: give people jobs, build rooms, take in survivors, defend, choose research.
 - **Build on the roof and in the yard.** The manipulation gun (**8**) places about 190 different objects: turrets, power, greenhouses, radio towers, furniture, trees, office walls and basic parts in 30 finishes, on a grid or completely free.
+- **Tie things together.** The rope gun (**9**) shoots a grapple at one thing and then at another: ground, walls, objects, vehicles, people, Trollge. A real rope holds them together. See below.
 - **Grow the building.** Tablet > Office: drag to order rooms, make the building wider, and dig as many basement levels as you like. Above ground there are two floors.
 - **Research** 60 projects in seven branches, up to supersoldiers, attack helicopters, the hovership and four superweapons.
 - **Command squads.** Gather soldiers and guards, choose phalanx, line, column, wedge, circle or loose order, load them into vehicles, or send them on missions alone.
 - **Find the others.** Build a radio tower to reach twelve more offices. Trade, ask for help, send aid, plan joint missions, or drive and fly there. They live their own lives and can fall. Ruins can be searched and reclaimed.
+
+## How to progress
+
+There is no scripted ending. You start with 80 people and a few dozen Trollge, and both sides grow. The goal is to be stronger every day than what comes through the door. The hints at the bottom of the screen lead you through the first steps.
+
+### 1. The first day: get to know the office
+
+1. Walk in and talk to a Civilian Manager (**E**): *"What do we need most?"*
+2. Open the tablet (**Tab**). *Overview* shows what you have, what you gain or lose per hour, and what the staff may decide alone. Leave those permissions on until you know the game.
+3. Take the stairs or the elevator to the roof, pick the manipulation gun (**8**), press **Q** and place a **Radio Tower** (*Science & Comms*). It brings contact with other offices, and more survivors.
+4. Queue research on the tablet. *Ration Science*, *Triage*, *Field Observation* and *Logistics* are cheap and help at once.
+
+### 2. Days 1 to 3: a base that feeds itself
+
+- Food and water must not shrink. Order rooms on *Tablet > Office*, make more farmers, and research *Hydroponics* and *Deep Purification*.
+- Watch the power. *Renewables* unlocks wind turbines. Below ground you can add a Power Plant.
+- Survivors only come while there are free beds and enough food: build Dormitories.
+- Keep Engineers and materials. The building wears down, and raids break walls.
+- Place the first turrets and make sure the basement has a **Bunker** for everybody.
+- Use the **Field Scanner** on every new Trollge. Rarer phases give much more research, and sometimes an ink sample.
+
+### 3. Days 4 to 7: Tangled ones and the first real raids
+
+- From day four Tangled ones appear by themselves. Get *Heavy Weapons*, *Explosive Ordnance* and *Automatic Cannons*.
+- *Ink Anatomy* and *Containment Protocols* unlock the net gun. Living specimens in Containment keep producing **ink samples**, and the later projects need them.
+- Gather a squad (**L**), take the Humvee and accept missions. Scavenging and hunting pay for the next steps.
+- Trade and send gifts by radio. The better another office likes you, the more it does for you.
+
+### 4. From the second week: adapt
+
+- Hostile Trollge now take more bullets every day. *Hardened Rounds*, *Reformation Suppressant* and *Networked Fire Control* pay off, then rail, laser or Tesla weapons.
+- Fewer Trollge should come back: fire, cryo, *Collapse Serum* and the Obliterator make deaths final.
+- *Armored Vehicles* and *Aviation* let you reach every office. From the third day on you can **reclaim** ruined offices and settle people there.
+- *Hive Decryption* predicts raids hours ahead with their size and target.
+
+### 5. The long game
+
+- **Supersoldiers:** *Troll Serum*, then the *Supersoldier Program* and the *Titan Protocol*.
+- **Superweapons:** artillery, the orbital lance, the tactical missile and finally the **Singularity**, whose victims never reform.
+- ***Origin Theory*** cuts the growth of the Trollge in half.
+- The hovership carries thirty soldiers to any place on the map.
+
+### If things go wrong
+
+- Food or water at zero, a dark building or a falling condition kill more offices than raids do. Fix those first.
+- The dead can rise as Trollge until *Ink Vaccine* is done (a rule you can switch off when you create a world).
+- Too hard? A new world lets you choose Calm to Nightmare, the number of Trollge, how fast they multiply and how long a day lasts. *Sandbox* unlocks everything for free.
+
+## Features in detail
+
+### People
+
+Thirteen roles: Civilian, Researcher, Doctor, Military Director, Civilian Manager, Guard, Soldier, Supersoldier, Engineer, Farmer, Cook, Radio Operator and Counselor. Everyone has a name, a skill, food, water, energy, sanity and health. Change roles on *Tablet > People*, or simply tell somebody. If sanity drops, build a Recreation Room or Counseling.
+
+### Resources
+
+Money, food, water, medicine, materials, ammo, power and ink samples. Samples come from kills near the office, scans, captured specimens, missions and trade.
+
+### Rooms
+
+| For | Rooms |
+|---|---|
+| Living | Dormitory, Cafeteria, Restroom, Recreation, Counseling, Infirmary |
+| Supplies | Storage, Workshop, Hydroponics*, Water Plant*, Power Plant*, Garage |
+| Progress and money | Lab, Server Room (faster research), Open Office, Meeting Room, Radio |
+| Defence | Barracks, Armory, Bunker, Command, Containment*, Superweapon Lab* |
+
+\* needs research
+
+### Research
+
+60 projects in seven branches. Many later ones also cost ink samples.
+
+| Branch | What it leads to |
+|---|---|
+| Trollge Biology | Better scans, capturing, fewer reformations, raid warnings, slower growth |
+| Weapons | Sniper rifle, machine guns, launchers, fire, Tesla, cryo, rail rifle, Obliterator |
+| Defense | Mines, radar, turrets from minigun to laser and rail battery, shields |
+| Engineering | Cheaper building, faster digging, wind and nuclear power, armour, aircraft, hovership |
+| Life Support | More food and water, better doctors, nanomedicine |
+| Supersoldiers | Training, phalanx, armour, exoskeletons, supersoldiers, titans |
+| Superweapons | Artillery, orbital lance, tactical missile, singularity |
+
+### Weapons and tools
+
+You carry up to nine at once and choose them at a weapon rack.
+
+- **From the start:** crowbar, pistol, submachine gun, assault rifle, shotgun, grenades
+- **By research:** marksman rifle, machine gun, minigun, grenade launcher, rocket launcher, flamethrower, Tesla projector, cryo sprayer, Gauss rail rifle, Obliterator
+- **Tools:** Field Scanner, Trauma Kit, Command Designator (squad orders and superweapons), Manipulation Gun, Rope Gun, Containment Net Gun (by research)
+
+### Vehicles
+
+| Vehicle | Good for |
+|---|---|
+| Quad Bike, Pickup Truck, Humvee | Scouting and small trips. One of each is parked at the entrance. |
+| Ambulance, Armored Bus, Supply Truck | Healing on the way, 24 people at once, more loot from scavenging |
+| Stryker APC, Abrams Tank | Fighting (*Armored Vehicles*) |
+| Recon Drone | Shows every Trollge near it on the map (*Recon Drones*) |
+| Transport and Attack Helicopter | The fast way to other offices, and hordes (*Aviation*, *Attack Aviation*) |
+| Hovership "Leviathan" | Thirty soldiers, anywhere (*Anti-Gravity*) |
+
+### Missions
+
+Lead them yourself, or send a squad of at least three and see the odds first.
+
+| Mission | What to do |
+|---|---|
+| Scavenge | Search a ruin for five supply caches |
+| Hunt | Destroy a number of Trollge in the marked area |
+| Rescue | Bring survivors home from the road |
+| Supply run | Take 60 food and 60 water to another office |
+| Reclaim (from day 3) | Clear a ruined office so that settlers can move in |
+
+### The other twelve offices
+
+They trade, farm, research, heal or fight, and three are ruins at the start. By radio you can ask how they are, buy and sell, send gifts, ask for aid, call reinforcements, invite people or attack together. For aid, joint attacks and soldiers they have to like you enough: gifts, trade and supply runs help.
+
+### Superweapons
+
+Build the device on the roof, give it power, then aim with the Command Designator.
+
+| Weapon | Effect | Ready again after |
+|---|---|---|
+| Artillery Battery | Six shells, up to 4 km away | 1 game hour |
+| Orbital Lance | Burns a line across the land | 4 hours |
+| Tactical Missile | Clears a valley. Refuses targets near the office. | 10 hours |
+| Singularity | A black hole. Nothing reforms. | 15 hours |
+
+A Superweapon Lab halves these times.
+
+### World
+
+A map of about 8 x 8 km with hills, lakes, forests and roads, day and night, rain, storms, and from day four on black ink rain in which Trollge multiply five times as fast. They are also busier at night.
+
+### Playing together
+
+Up to eight Directors share one office over LAN. The host's world is the one that is saved.
+
+## Views
+
+**F5** switches between your own eyes, a view from behind and a view from the front. It works on foot and in every vehicle, and the crosshair stays exact from behind. In the settings you can choose the view and how far away the outside camera is. Scopes are always looked through.
+
+| | |
+|---|---|
+| ![Seen from behind](Docs/Screenshots/18_from_behind.jpg) | ![Flying over the roof](Docs/Screenshots/22_flying.jpg) |
+
+## Flying
+
+In worlds created as *Sandbox* press **Space** twice quickly to fly, and twice again to stop. **Space** goes up, **Ctrl** down, **Shift** makes you fast. Touching the ground while going down also ends the flight.
+
+## The rope gun
+
+| | |
+|---|---|
+| ![Two researchers tied together](Docs/Screenshots/19_rope_people.jpg) | ![A helicopter lifts a crate and a researcher](Docs/Screenshots/21_rope_helicopter.jpg) |
+
+| | |
+|---|---|
+| Left click, then left click again | First end, second end. The rope is as long as the distance, up to 90 m away. |
+| Mouse wheel with one end in your hand | Extra slack |
+| Right click with one end in your hand | Ties it to yourself |
+| Hold right click on a rope | Winds it in (Shift: faster). Without aiming at a rope it winds in the one you hang on: that is how you climb. |
+| Mouse wheel on a rope | Longer or shorter |
+| R | Lets go of the loose end, cuts the rope you aim at, or unties whatever you aim at |
+| V | Hemp rope, steel cable, climbing rope, light line |
+| B | Makes the object you aim at loose, or fixes it in place |
+
+Good to know:
+
+- Objects you build are fixed in place. Press **B** on them if the rope should move them.
+- Everything has a weight. A person drags a chair but not a car, a car drags a person, a helicopter lifts a crate, a quad bike or a Trollge.
+- People who are tied up stay within the length of the rope and complain about it. Pulled faster than they can run, they are dragged along or dangle until they come to rest.
+- A Trollge on a rope is a Trollge on a leash. It still bites whatever it can reach.
+- Ropes between places, objects, vehicles and people are saved with the world.
 
 ## Controls
 
@@ -56,8 +238,10 @@ Sirens, red light, civilians run to the bunker, guards and soldiers go to the do
 |---|---|
 | W A S D, Space, Shift, Ctrl | Move, jump, sprint, crouch |
 | Left / right mouse | Fire or place / aim or alternate action |
-| R, V, F | Reload (rotate a part), melee (change finish), flashlight |
+| R, V, F | Reload (rotate a part, cut a rope), melee (change finish or rope), flashlight |
 | 1-9, mouse wheel | Weapons (seats when in a vehicle) |
+| F5 | View: own eyes, from behind, from the front |
+| Space twice | Sandbox worlds: fly |
 | E | Use, talk, enter |
 | Tab, M | Director's tablet, map |
 | Q | Spawn menu |
@@ -70,17 +254,46 @@ Sirens, red light, civilians run to the bunker, guards and soldiers go to the do
 
 All keys can be changed in the settings.
 
-## Good first steps
-
-1. Talk to a Civilian Manager: *"What do we need most?"*
-2. Take the manipulation gun to the roof, press **Q** and place a Radio Tower.
-3. Order a Water Plant or a second lab in the basement.
-4. Point the Field Scanner at a docile Trollge to earn research.
-5. Gather a squad (**L**) before you go looking for the next office.
-
 ## Graphics and speed
 
-Everything solid is Nanite. Lighting is Lumen with virtual shadow maps. If the game is slow, lower *Quality* first, then *Render resolution*; the highest Trollge population can be lowered when you create a world.
+Everything solid is Nanite. Lighting is Lumen with virtual shadow maps. If the game is slow, lower *Quality* first; the highest Trollge population can be lowered when you create a world.
+
+With an NVIDIA RTX card the settings also offer:
+
+| | |
+|---|---|
+| NVIDIA DLSS | Draws fewer pixels and lets AI build the full picture from them. *Auto* picks the mode that suits your monitor. *DLAA* draws every pixel and uses AI only to smooth the edges. |
+| Frame Generation | RTX 40 and 50 cards: AI adds frames between the drawn ones. *Auto* adds as many as your monitor can show. Movement gets smoother, but the controls still react at the speed of the drawn frames, so lower *Quality* if those drop below about 40 per second. It pauses in the menus. |
+| Ray Reconstruction | AI cleans up the ray traced light. The difference is small here and it costs about a quarter of the speed, so it is off at first. |
+| NVIDIA Reflex | Shortens the time between your hand and the picture. Always on together with Frame Generation. |
+
+![The settings page](Docs/Screenshots/23_settings.jpg)
+
+Measured on an RTX 5070 Ti Laptop at 2560 x 1440, *Epic*, in front of the office:
+
+| | Drawn per second | Shown per second |
+|---|---|---|
+| Without DLSS | 57 | 57 |
+| DLSS Auto, a cleaner picture | 58 | 58 |
+| DLSS Auto and Frame Generation 2x | 45 | 91 |
+| DLSS Auto and Frame Generation Auto (3x on a 119 Hz monitor) | 41 | 123 |
+| DLSS Auto and Frame Generation 4x | 36 | 144 |
+| Quality *High*: DLSS Auto | 69 | 69 |
+| Quality *High*: DLSS Auto and Frame Generation Auto (2x) | 55 | 110 |
+
+For fighting, *High* with Frame Generation on *Auto* is the better mix on such a computer: almost as smooth, and the controls answer faster.
+
+**F3** shows both numbers. Frame Generation needs *Hardware-accelerated GPU scheduling* (Windows settings > System > Display > Graphics); the settings page says so if it is off. Every other graphics card uses Unreal's own upscaler with the *Render resolution* slider.
+
+## Building from source
+
+You need Unreal Engine 5.9, Visual Studio 2022 with the C++ tools (MSVC 14.44) and [Git LFS](https://git-lfs.com), because the world map is stored there.
+
+1. `git lfs install`, then clone this repository.
+2. Optional: install NVIDIA's plugins, see [NVIDIA RTX](#nvidia-rtx). Without them the game builds without DLSS.
+3. Open `TrollgeCivilization.uproject` and let Unreal compile it.
+
+How to package and test it is described in `Docs/DEV_NOTES.md`.
 
 ## The project folder
 
@@ -93,3 +306,12 @@ Everything solid is Nanite. Lighting is Lumen with virtual shadow maps. If the g
 | `Docs/DEV_NOTES.md` | Rules and conventions for adding more |
 
 Third-party material: Poly Haven textures and Blender's Human Base Meshes (both CC0, free for any use), plus the character animations from Unreal's own template. Everything else was made for this project.
+
+### NVIDIA RTX™
+
+DLSS, DLAA, Ray Reconstruction, Frame Generation and Reflex come from NVIDIA's plugins for Unreal Engine, © NVIDIA Corporation, used under the NVIDIA RTX SDKs License. What that means for this project:
+
+- The plugins are not part of the repository and must not be published in one. On a new computer download the package for Unreal 5.9 from <https://developer.nvidia.com/rtx/dlss> and run `powershell -ExecutionPolicy Bypass -File Plugins\Install-NVIDIA.ps1 -Zip <the zip>`. Without them the game builds and runs, just without these settings.
+- The finished game may contain them. It must show the name NVIDIA RTX™ on the splash screen and in the credits (it does).
+- Before a commercial release NVIDIA must be told: <https://developer.nvidia.com/sw-notification>.
+- The version used here (8.9.1) is a beta that NVIDIA made for a preview of Unreal 5.9 and does not recommend for released games. Replace it when the final one is out.

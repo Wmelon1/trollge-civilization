@@ -5,6 +5,11 @@
 #include "UObject/Object.h"
 #include "TCSettings.generated.h"
 
+/** How the picture is made right now, in one line for F3 and the tests. */
+FString TCPictureLine();
+/** Tests: number the drawn frames in that line, to tell them from generated ones. */
+extern bool GTCNumberFrames;
+
 /** Player preferences, stored in Saved/Config. */
 UCLASS(Config = GameUserSettings)
 class UTCSettings : public UObject
@@ -21,14 +26,31 @@ public:
 	UPROPERTY(Config) bool bInvertY = false;
 	UPROPERTY(Config) float Fov = 95.f;
 	UPROPERTY(Config) float HeadBob = 1.f;
+	/** 0 through the eyes, 1 from behind, 2 from the front; on foot and in vehicles. */
+	UPROPERTY(Config) int32 View = 0;
+	/** Third person distance, 1 = normal. */
+	UPROPERTY(Config) float ViewDistance = 1.f;
 	UPROPERTY(Config) float Volume = .85f;
 	UPROPERTY(Config) float MusicVolume = .6f;
 	/** 0 low .. 4 cinematic */
 	UPROPERTY(Config) int32 Quality = 3;
-	/** Percent of the output resolution, 0 = automatic. */
-	/** Percent of the screen resolution; below 40 = chosen to suit the monitor. */
+	/** Percent of the screen resolution without DLSS; below 40 = chosen to suit the monitor. */
 	UPROPERTY(Config) float RenderScale = 39.f;
+	/** NVIDIA DLSS, see TCNv::EMode: 0 off, 1 auto, 2 quality, 3 balanced, 4 performance, 5 ultra performance, 6 DLAA. RTX cards only. */
+	UPROPERTY(Config) int32 Dlss = 1;
+	/** DLSS also cleans up the ray traced light. */
+	UPROPERTY(Config) bool bRayRec = false;
+	/** 0 off, 1 auto, 2..6 = frames shown for each one drawn. RTX 40 and newer. */
+	UPROPERTY(Config) int32 FrameGen = 1;
+	/** NVIDIA Reflex: 0 off, 1 on, 2 on + boost. Always on while frames are generated. */
+	UPROPERTY(Config) int32 Reflex = 1;
+	/** Size of the picture on the screen. */
+	FIntPoint Screen() const;
+	bool UsesDlss() const;
+	/** Percent of the screen resolution that is really drawn. */
 	float RenderScaleNow() const;
+	/** The window may have changed its size: choose the resolution anew. */
+	void Watch();
 	UPROPERTY(Config) bool bVSync = false;
 	UPROPERTY(Config) int32 FrameLimit = 0;
 	/** 0 off, 1 on */

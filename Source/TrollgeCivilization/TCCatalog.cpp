@@ -58,6 +58,7 @@ namespace TCCat
 		{ auto& D = W(TEXT("Medkit"), TEXT("Trauma Kit"), TEXT("Left click treats someone else, right click treats yourself. Uses medicine."), K::Medkit, 45, 60, 0, 0, 0, 3.f); D.bPistolPose = true; D.bAuto = false; D.Sound = TEXT("Heal"); }
 		{ auto& D = W(TEXT("Designator"), TEXT("Command Designator"), TEXT("Point to order your squad. Alt-fire calls in researched superweapons."), K::Designator, 0, 120, 0, 0, 0, 2500); D.bPistolPose = true; D.bAuto = false; D.ZoomFov = 28; D.Sound = TEXT("Beep"); D.Tracer = FLinearColor(1.f, .2f, .1f); D.Muzzle = .2f; }
 		{ auto& D = W(TEXT("Manipulator"), TEXT("Manipulation Gun"), TEXT("Spawn, grab, rotate and place anything. On the grid or completely free."), K::Manipulator, 0, 240, 0, 0, 0, 60); D.Sound = TEXT("Beep"); D.Tracer = FLinearColor(.15f, .75f, 1.f); D.Muzzle = .55f; }
+		{ auto& D = W(TEXT("RopeGun"), TEXT("Rope Gun"), TEXT("Shoot one end, then the other: ground, walls, objects, vehicles, people, Trollge. The rope holds them together."), K::Rope, 0, 190, 0, 0, 0, 90); D.bAuto = false; D.Sound = TEXT("RopeShot"); D.Tracer = FLinearColor(1.f, .7f, .3f); D.Muzzle = .42f; }
 		return A;
 	}
 	const FTCWeaponDef* Weapon(FName Id) { return FindIn(Weapons(), Id); }

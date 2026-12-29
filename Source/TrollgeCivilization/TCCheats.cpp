@@ -79,12 +79,16 @@ static FAutoConsoleCommandWithWorldAndArgs CGround(TEXT("tc.ground"), TEXT("log 
 #include "TCGameInstance.h"
 #include "TCMenu.h"
 #include "TCNpc.h"
+#include "TCNvidia.h"
 #include "TCOffice.h"
+#include "TCRope.h"
 #include "TCPlayerController.h"
 #include "TCSave.h"
+#include "TCSettings.h"
 #include "TCVehicle.h"
 #include "Components/StaticMeshComponent.h"
 #include "Containers/Ticker.h"
+#include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "AI/Navigation/NavigationElement.h"
@@ -93,6 +97,7 @@ static FAutoConsoleCommandWithWorldAndArgs CGround(TEXT("tc.ground"), TEXT("log 
 #include "NavMesh/RecastNavMeshGenerator.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerState.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
 #include "DynamicRHI.h"
@@ -126,6 +131,58 @@ static FAutoConsoleCommandWithWorldAndArgs CPerf(TEXT("tc.perf"), TEXT("log fram
 	UE_LOG(LogTC, Display, TEXT("TCTEST perf %s: %.1f fps (%.1f ms) game %.1f render %.1f gpu %.1f ms"), A.Num() ? *A[0] : TEXT(""), GAverageFPS, GAverageMS, FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
 }));
 
+// ---- picture: DLSS and friends. Like the settings page, but nothing is stored
+static FAutoConsoleCommandWithWorldAndArgs CDlss(TEXT("tc.dlss"), TEXT("tc.dlss <0 off|1 auto|2 quality|3 balanced|4 performance|5 ultra|6 DLAA> [ray reconstruction 0|1]"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	UTCSettings& S = UTCSettings::Get();
+	S.Dlss = int32(Arg(A, 0, 1));
+	S.bRayRec = Arg(A, 1, 0) > 0;
+	S.Apply(W);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CFrameGen(TEXT("tc.framegen"), TEXT("tc.framegen <0 off|1 auto|2..6> [reflex 0|1|2]"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	UTCSettings& S = UTCSettings::Get();
+	S.FrameGen = int32(Arg(A, 0, 1));
+	S.Reflex = int32(Arg(A, 1, 1));
+	S.Apply(W);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CQuality(TEXT("tc.quality"), TEXT("tc.quality <0 low .. 4 cinematic>"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { UTCSettings& S = UTCSettings::Get(); S.Quality = int32(Arg(A, 0, 3)); S.Apply(W); }));
+static FAutoConsoleCommandWithWorldAndArgs CVSync(TEXT("tc.vsync"), TEXT("tc.vsync <0|1>"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { UTCSettings& S = UTCSettings::Get(); S.bVSync = Arg(A, 0, 1) > 0; S.Apply(W); }));
+static FAutoConsoleCommandWithWorldAndArgs CPicture(TEXT("tc.picture"), TEXT("log how the picture is made"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	UE_LOG(LogTC, Display, TEXT("TCTEST picture %s: %s | can: DLSS %d, Ray Reconstruction %d, Frame Generation %d up to %dx, Reflex %d (0 = yes), V-Sync %d"), A.Num() ? *A[0] : TEXT(""), *TCPictureLine(), int32(TCNv::Dlss()), int32(TCNv::RayRec()), int32(TCNv::FrameGen()), TCNv::MaxFactor(), int32(TCNv::Reflex()), TCNv::VSyncOk());
+}));
+static FAutoConsoleCommandWithWorldAndArgs CTurn(TEXT("tc.turn"), TEXT("tc.turn <degrees per second> <seconds>: look around at an even pace"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	TWeakObjectPtr<APlayerController> PC = W->GetFirstPlayerController();
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([PC, V = Arg(A, 0, 60), Left = Arg(A, 1, 2)](float Dt) mutable
+	{
+		if (!PC.IsValid() || Left <= 0.f) return false;
+		Left -= Dt;
+		PC->SetControlRotation(PC->GetControlRotation() + FRotator(0, V * Dt, 0));
+		return true;
+	}));
+}));
+static FAutoConsoleCommandWithWorldAndArgs CPile(TEXT("tc.leavepile"), TEXT("tc.leavepile <0|1>: do not work off waiting frames"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { TCNv::bLeavePile = Arg(A, 0, 1) > 0; }));
+static FAutoConsoleCommandWithWorldAndArgs CHitch(TEXT("tc.hitch"), TEXT("tc.hitch <ms>: hold the game up once"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { FPlatformProcess::Sleep(Arg(A, 0, 200) / 1000.f); }));
+static FAutoConsoleCommandWithWorldAndArgs CDelay(TEXT("tc.delay"), TEXT("tc.delay <name> <seconds>: log delay, drawn and shown frames four times a second"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([N = A.Num() ? A[0] : FString(), Left = Arg(A, 1, 3), T = 0.f](float Dt) mutable
+	{
+		extern ENGINE_API float GAverageFPS;
+		T += .25f;
+		const TCNv::FNow Q = TCNv::Now();
+		UE_LOG(LogTC, Display, TEXT("TCTEST delay %s %.2f s: %.0f ms, %.0f drawn, %.1fx"), *N, T, Q.LatencyMs, GAverageFPS, Q.Factor);
+		return T < Left;
+	}), .25f);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CFocus(TEXT("tc.focus"), TEXT("tc.focus <0|1>: act as if the window were in front (frames are only generated then)"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	if (Arg(A, 0, 1) > 0) FApp::SetHasFocusFunction([] { return true; });
+	else FApp::SetHasFocusFunction(nullptr);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CStats(TEXT("tc.stats"), TEXT("tc.stats <0|1> [1 number the frames]: the F3 display"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { GTCNumberFrames = Arg(A, 1, 0) > 0; if (ATCPlayerController* C = Cast<ATCPlayerController>(W->GetFirstPlayerController())) C->bStats = Arg(A, 0, 1) > 0; }));
+
 static ATCCharacter* MeOf(UWorld* W) { APlayerController* PC = W ? W->GetFirstPlayerController() : nullptr; return PC ? Cast<ATCCharacter>(PC->GetPawn()) : nullptr; }
 
 static FAutoConsoleCommandWithWorldAndArgs CTp(TEXT("tc.tp"), TEXT("tc.tp <x> <y> <z|-1 ground> [yaw] [pitch]"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
@@ -134,6 +191,7 @@ static FAutoConsoleCommandWithWorldAndArgs CTp(TEXT("tc.tp"), TEXT("tc.tp <x> <y
 	{
 		FVector P(Arg(A, 0, 0), Arg(A, 1, 0), Arg(A, 2, -1));
 		if (P.Z == -1) P.Z = UTCTerrain::Get(W)->Height(P.X, P.Y) + 95;
+		if (!C->HasAuthority()) C->ServerTestMove(P);
 		C->TeleportTo(P, FRotator(0, Arg(A, 3, 0), 0), false, true);
 		C->GetController()->SetControlRotation(FRotator(Arg(A, 4, 0), Arg(A, 3, 0), 0));
 	}
@@ -568,29 +626,34 @@ struct FTCRange
 	TMap<uint32, float> Hp;
 	FVector2D Site = FVector2D(0, 4700);
 };
+/** The flattest lane far from every guard: nobody else may do the killing. */
+static FVector2D RangeSite(UWorld* World)
+{
+	FVector2D Site(0, 4700);
+	const UTCTerrain* Ter = UTCTerrain::Get(World);
+	if (!Ter) return Site;
+	double Best = 1e18;
+	for (double Q = 40000; Q < 90000; Q += 5000)
+	{
+		for (int32 a = 0; a < 36; ++a)
+		{
+			const FVector2D P(FMath::Cos(a * PI / 18) * Q, FMath::Sin(a * PI / 18) * Q);
+			const double H0 = Ter->Height(P.X, P.Y);
+			double Worst = 0;
+			for (int32 k = 1; k < 24; ++k) Worst = FMath::Max(Worst, FMath::Abs(Ter->Height(P.X, P.Y + k * 550.0) - H0));
+			if (Worst < Best) { Best = Worst; Site = P; }
+		}
+	}
+	UE_LOG(LogTC, Display, TEXT("TCTEST range at %.0f %.0f, height changes %.0f cm along the lane"), Site.X, Site.Y, Best);
+	return Site;
+}
 static FAutoConsoleCommandWithWorldAndArgs CRange(TEXT("tc.range"), TEXT("tc.range <weapon id|all>: fire every weapon at targets and report what it does"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* World)
 {
 	TSharedRef<FTCRange> R = MakeShared<FTCRange>();
 	const TArray<FTCWeaponDef>& L = TCCat::Weapons();
 	if (A.Num() && A[0] != TEXT("all")) R->Only = R->At = L.IndexOfByPredicate([&](const FTCWeaponDef& D) { return D.Id == FName(*A[0]); });
 	if (R->At < 0) return;
-	// the flattest lane far from every guard: nobody else may do the killing
-	if (const UTCTerrain* Ter = UTCTerrain::Get(World))
-	{
-		double Best = 1e18;
-		for (double Q = 40000; Q < 90000; Q += 5000)
-		{
-			for (int32 a = 0; a < 36; ++a)
-			{
-				const FVector2D P(FMath::Cos(a * PI / 18) * Q, FMath::Sin(a * PI / 18) * Q);
-				const double H0 = Ter->Height(P.X, P.Y);
-				double Worst = 0;
-				for (int32 k = 1; k < 24; ++k) Worst = FMath::Max(Worst, FMath::Abs(Ter->Height(P.X, P.Y + k * 550.0) - H0));
-				if (Worst < Best) { Best = Worst; R->Site = P; }
-			}
-		}
-		UE_LOG(LogTC, Display, TEXT("TCTEST range at %.0f %.0f, height changes %.0f cm along the lane"), R->Site.X, R->Site.Y, Best);
-	}
+	R->Site = RangeSite(World);
 	TWeakObjectPtr<UWorld> WW = World;
 	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([R, WW](float Dt) -> bool
 	{
@@ -639,7 +702,7 @@ static FAutoConsoleCommandWithWorldAndArgs CRange(TEXT("tc.range"), TEXT("tc.ran
 		}
 		if (Best)
 		{
-			const FVector Eye = C->GetPawnViewLocation();
+			const FVector Eye = C->ViewMode() == 1 ? C->AimFrom() : C->GetPawnViewLocation();                // through the crosshair, like a player
 			const double Time = D.Speed > 0 ? Bd / (D.Speed * 100.0) : 0.0;
 			const double Drop = (D.Kind == K::Throw ? 490.0 : D.Id == TEXT("GrenadeLauncher") ? 390.0 : D.Kind == K::Capture ? 210.0 : 0.0) * Time * Time;
 			const FVector Aim = FVector(Best->P) + FVector(0, 0, D.Kind == K::Throw ? 40 : 118) + FVector(0, 0, Drop);
@@ -826,4 +889,363 @@ static FAutoConsoleCommandWithWorldAndArgs CAutoD(TEXT("tc.autodrive"), TEXT("tc
 	if (!PC) return;
 	PC->ServerAutoDrive(int32(Arg(A, 0, 1)));
 	UE_LOG(LogTC, Display, TEXT("TCTEST autodrive: %s"), *PC->LastReply);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CView(TEXT("tc.view"), TEXT("tc.view <0 eyes|1 behind|2 front>: without saving it"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { UTCSettings::Get().View = int32(Arg(A, 0, 0)); }));
+static FAutoConsoleCommandWithWorldAndArgs CFly(TEXT("tc.fly"), TEXT("tc.fly <0|1> [lift -1..1] [forward]: fly like a player in a sandbox world"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCCharacter* C = MeOf(W);
+	ATCGameState* G = GSOf(W);
+	if (!C || !G) return;
+	if (A.Num()) C->SetFly(Arg(A, 0, 0) > 0);
+	C->bForceLift = Arg(A, 1, 0) != 0;
+	C->FlyLift = Arg(A, 1, 0);
+	const FVector P = C->GetActorLocation();
+	UE_LOG(LogTC, Display, TEXT("TCTEST fly %d allowed %d mode %d at %.0f %.0f, %.1f m up, speed %.0f, note '%s'"), C->bFly, C->CanFly(), int32(C->GetCharacterMovement()->MovementMode), P.X, P.Y, (P.Z - UTCTerrain::Get(W)->Height(P.X, P.Y)) / 100, C->GetVelocity().Size(), *C->Note);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CSandbox(TEXT("tc.sandbox"), TEXT("tc.sandbox <0|1>"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { if (ATCGameState* G = GSOf(W)) G->Rules.bCreative = Arg(A, 0, 1) > 0; }));
+static FAutoConsoleCommandWithWorldAndArgs CWalk(TEXT("tc.walk"), TEXT("tc.walk <forward> <right> [sprint]: keep walking, 0 0 stops"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { if (ATCCharacter* C = MeOf(W)) C->ForceMove = FVector(Arg(A, 0, 0), Arg(A, 1, 0), Arg(A, 2, 0)); }));
+static FAutoConsoleCommandWithWorldAndArgs CPress(TEXT("tc.press"), TEXT("tc.press <key name> [seconds held]: a real key press"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	APlayerController* PC = W->GetFirstPlayerController();
+	if (!PC || !A.Num()) return;
+	const FKey K(*A[0]);
+	PC->InputKey(FInputKeyEventArgs::CreateSimulated(K, IE_Pressed, 1.f));
+	TWeakObjectPtr<APlayerController> P = PC;
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([P, K](float) { if (P.IsValid()) P->InputKey(FInputKeyEventArgs::CreateSimulated(K, IE_Released, 0.f)); return false; }), FMath::Max(.04f, Arg(A, 1, .05f)));
+	const ATCCharacter* C = MeOf(W);
+	UE_LOG(LogTC, Display, TEXT("TCTEST press %s (valid %d): view was %d, flying %d"), *K.ToString(), K.IsValid(), UTCSettings::Get().View, C && C->bFly);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CShowV(TEXT("tc.viewstate"), TEXT("log view, flight and note"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { if (const ATCCharacter* C = MeOf(W)) UE_LOG(LogTC, Display, TEXT("TCTEST view %d shown %d flying %d mode %d, note '%s'"), UTCSettings::Get().View, C->ViewMode(), C->bFly, int32(C->GetCharacterMovement()->MovementMode), *C->Note); }));
+static FAutoConsoleCommandWithWorldAndArgs CPlayers(TEXT("tc.players"), TEXT("where every Director is, as this computer sees it"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	for (TActorIterator<ATCCharacter> It(W); It; ++It)
+	{
+		const FVector P = It->GetActorLocation();
+		UE_LOG(LogTC, Display, TEXT("TCTEST player %s%s at %.0f %.0f %.0f, %.1f m up, mode %d, flying %d, speed %.0f"), It->GetPlayerState() ? *It->GetPlayerState()->GetPlayerName() : TEXT("?"), It->IsLocallyControlled() ? TEXT(" (me)") : TEXT(""), P.X, P.Y, P.Z, (P.Z - UTCTerrain::Get(W)->Height(P.X, P.Y)) / 100, int32(It->GetCharacterMovement()->MovementMode), It->bFly, It->GetVelocity().Size());
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CGun(TEXT("tc.gun"), TEXT("tc.gun <vehicle> [seat] [metres] [height]: fire a vehicle's guns at three Trollges through the crosshair of the current view"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* World)
+{
+	ATCCharacter* Me = MeOf(World);
+	const UTCTerrain* Ter = UTCTerrain::Get(World);
+	ATCGameState* Gs = GSOf(World);
+	if (!A.Num() || !Me || !Ter || !Gs || !Gs->Trolls) return;
+	const FVector2D S = RangeSite(World);
+	const float Far = Arg(A, 2, 60), Up = Arg(A, 3, 0);
+	const int32 Seat = int32(Arg(A, 1, 0));
+	for (int32 i = Gs->Trolls->Trolls.Num() - 1; i >= 0; --i) if (FVector2D::Distance(FVector2D(FVector(Gs->Trolls->Trolls[i].P)), S) < 26000) Gs->Trolls->Remove(i);
+	if (Me->Vehicle) Me->Vehicle->Leave(Me);
+	for (TActorIterator<ATCVehicle> It(World); It; ++It) if (FVector2D::Distance(FVector2D(It->GetActorLocation()), S) < 9000) It->Destroy();
+	ATCVehicle* V = ATCVehicle::Spawn(World, *A[0], Ter->Ground(S.X, S.Y, 10 + Up * 100), 90);
+	if (!V) return;
+	V->Enter(Me, 0);
+	if (Seat > 0) Me->ServerSeat(int8(Seat));
+	else if (V->GunsOf(0).Num() == 0 && V->Def->Guns.Num()) Me->ServerSeat(int8(V->Def->Guns[0].Seat));
+	TSharedRef<FTCRange> R = MakeShared<FTCRange>();
+	for (int32 i = 0; i < 3; ++i)
+	{
+		const int32 I = Gs->Trolls->Spawn(Ter->Ground(S.X + i * 160.f - 160.f, S.Y + Far * 100 + i * 90.f), ETCPhase::Docile);
+		if (Gs->Trolls->Trolls.IsValidIndex(I)) R->Hp.Add(Gs->Trolls->Trolls[I].Id, Gs->Trolls->Trolls[I].Hp);
+	}
+	TWeakObjectPtr<UWorld> WW = World;
+	const FString Name = A[0];
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([R, WW, Name, Far](float) -> bool
+	{
+		UWorld* W = WW.Get();
+		ATCCharacter* C = W ? MeOf(W) : nullptr;
+		ATCGameState* G = W ? GSOf(W) : nullptr;
+		if (!C || !G || !G->Trolls || !C->GetController()) return false;
+		R->T += W->GetDeltaSeconds();
+		const FTCTroll* Best = nullptr;
+		int32 Left = 0;
+		for (const FTCTroll& T : G->Trolls->Trolls) if (R->Hp.Contains(T.Id) && T.Hp > 0) { ++Left; if (!Best) Best = &T; }
+		if (Best) C->GetController()->SetControlRotation((G->Trolls->AimPoint(int32(Best - G->Trolls->Trolls.GetData())) - C->AimFrom()).Rotation());
+		C->bForceFire = R->T > 2.f && Left > 0;
+		for (const FTCTroll& T : G->Trolls->Trolls) if (float* H = R->Hp.Find(T.Id)) { if (T.Hp < *H) R->Damage += *H - T.Hp; *H = T.Hp; }
+		if (R->Step == 1 && R->T > 3.f)
+		{
+			R->Step = 2;
+			const TArray<int32> Gn = C->Vehicle ? C->Vehicle->GunsOf(C->Seat) : TArray<int32>();
+			FTCTrollHit Th;
+			const FVector M = Gn.Num() ? C->Vehicle->GunMuzzle(Gn[0]) : FVector::ZeroVector, L = C->LookPoint(90000.f);
+			const bool bT = G->Trolls->RayCast(M, L + (L - M).GetSafeNormal() * 300.0, 14.f, Th);
+			UE_LOG(LogTC, Display, TEXT("TCTEST gunstate %s: seat %d guns %d trigger %d wait %.2f ammo %.0f damage so far %.0f, muzzle %s look %s ray hits %d at %.0f"), *Name, int32(C->Seat), Gn.Num(), C->bForceFire, Gn.Num() ? C->Vehicle->GunWait(Gn[0]) : -1.f, G->HQ() ? G->HQ()->Stock[ETCRes::Ammo] : 0.f, R->Damage, *M.ToCompactString(), *L.ToCompactString(), bT, bT ? Th.Distance : 0.f);
+		}
+		if (Best && R->Step == 0 && R->T > 1.9f)
+		{
+			R->Step = 1;
+			const FVector L = C->LookPoint(90000.f), T(Best->P);
+			const FVector M = C->Vehicle && C->Vehicle->GunsOf(C->Seat).Num() ? C->Vehicle->GunMuzzle(C->Vehicle->GunsOf(C->Seat)[0]) : FVector::ZeroVector;
+			FHitResult H;
+			FCollisionQueryParams Q(SCENE_QUERY_STAT(TestGun), false, C);
+			if (C->Vehicle) Q.AddIgnoredActor(C->Vehicle);
+			const bool b = W->LineTraceSingleByChannel(H, M, L, TC::Shot, Q);
+			UE_LOG(LogTC, Display, TEXT("TCTEST gunaim %s: crosshair rests %.0f cm from the target, muzzle %.0f cm away from it, in between %s at %.0f cm"), *Name, FMath::PointDistToSegment(L, T, T + FVector(0, 0, 200)), FVector::Dist(M, T), b ? *GetNameSafe(H.GetActor()) : TEXT("nothing"), b ? H.Distance : 0.f);
+		}
+		if (R->T < 8.f && Left > 0) return true;
+		C->bForceFire = false;
+		UE_LOG(LogTC, Display, TEXT("TCTEST gun %s seat %d view %d at %.0f m: %d of %d gone after %.1f s of fire, damage %.0f"), *Name, int32(C->Seat), C->ViewMode(), Far, R->Hp.Num() - Left, R->Hp.Num(), R->T - 2.f, R->Damage);
+		return false;
+	}));
+}));
+static FAutoConsoleCommandWithWorldAndArgs CDownMe(TEXT("tc.down"), TEXT("knock me down"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { if (ATCCharacter* C = MeOf(W)) C->GoDown(); }));
+static FAutoConsoleCommandWithWorldAndArgs CDeaths(TEXT("tc.deaths"), TEXT("how low every fall ends: pelvis, head and feet in the last frame"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCCharacter* C = MeOf(W);
+	const UTCClips* L = UTCClips::Get(W);
+	if (!C || !L) return;
+	const USkeleton* Sk = C->GetMesh()->GetSkeletalMeshAsset() ? C->GetMesh()->GetSkeletalMeshAsset()->GetSkeleton() : nullptr;
+	if (!Sk) return;
+	const FReferenceSkeleton& R = Sk->GetReferenceSkeleton();
+	for (const TCHAR* N : {TEXT("Death_0"), TEXT("Death_1"), TEXT("Death_2"), TEXT("Death_3"), TEXT("Death_4"), TEXT("Death_5"), TEXT("Wounded"), TEXT("Sleep")})
+	{
+		const UAnimSequence* S = L->Find(N);
+		if (!S) { UE_LOG(LogTC, Display, TEXT("TCTEST clip %s missing"), N); continue; }
+		FString Out;
+		for (double At : {.5, .9999})
+		{
+			Out += FString::Printf(TEXT(" | at %.2f s"), At * S->GetPlayLength());
+			for (const TCHAR* B : {TEXT("pelvis"), TEXT("head"), TEXT("foot_l"), TEXT("foot_r"), TEXT("hand_r")})
+			{
+				int32 I = R.FindBoneIndex(B);
+				FTransform T = FTransform::Identity;
+				for (; I != INDEX_NONE; I = R.GetParentIndex(I)) { FTransform X; S->GetBoneTransform(X, FSkeletonPoseBoneIndex(I), FAnimExtractContext(At * S->GetPlayLength()), false); T = T * X; }
+				const FVector P = T.GetLocation();
+				Out += FString::Printf(TEXT(" %s (%.0f %.0f %.0f)"), B, P.X, P.Y, P.Z);
+			}
+		}
+		UE_LOG(LogTC, Display, TEXT("TCTEST clip %s %.2f s%s"), N, S->GetPlayLength(), *Out);
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CFell(TEXT("tc.fell"), TEXT("tc.fell [count] [test]: the nearest people drop dead in front of me"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCCharacter* C = MeOf(W);
+	ATCGameState* G = GSOf(W);
+	if (!C || !G) return;
+	TArray<ATCNpc*> L;
+	for (const auto& N : G->Npcs) if (N.IsValid() && !N->bDead && !N->Vehicle) L.Add(N.Get());
+	L.Sort([&](const ATCNpc& X, const ATCNpc& Y) { return FVector::DistSquared(X.GetActorLocation(), C->GetActorLocation()) < FVector::DistSquared(Y.GetActorLocation(), C->GetActorLocation()); });
+	for (int32 i = 0; i < FMath::Min(L.Num(), int32(Arg(A, 0, 1))); ++i)
+	{
+		FTCHit H;
+		H.Damage = 9999.f;
+		H.Direction = (L[i]->GetActorLocation() - C->GetActorLocation()).GetSafeNormal();
+		L[i]->TCDamage(H);
+		UE_LOG(LogTC, Display, TEXT("TCTEST fell %s dead %d at %.0f cm"), *L[i]->PersonName, L[i]->bDead, FVector::Dist(L[i]->GetActorLocation(), C->GetActorLocation()));
+	}
+}));
+
+// ------------------------------------------------------------------ ropes
+static FString EndText(const FTCRopeEnd& E)
+{
+	const ATCNpc* N = Cast<ATCNpc>(E.Actor);
+	const ATCVehicle* V = Cast<ATCVehicle>(E.Actor);
+	const ATCBuildable* O = Cast<ATCBuildable>(E.Actor);
+	return E.Kind == ETCRopeEnd::World ? FString(TEXT("world")) : E.Kind == ETCRopeEnd::Hand ? FString(TEXT("hand")) : E.Kind == ETCRopeEnd::Troll ? FString::Printf(TEXT("troll %u"), E.Troll) : N ? N->PersonName + (N->bLimp ? TEXT(" [limp]") : TEXT("")) : V ? V->Id.ToString() : O ? O->Id.ToString() + (O->bLoose ? TEXT(" [loose]") : TEXT("")) : GetNameSafe(E.Actor);
+}
+static FAutoConsoleCommandWithWorldAndArgs CRopes(TEXT("tc.ropes"), TEXT("tc.ropes [label]: every rope, its ends, length and span"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const ATCCharacter* C = MeOf(W);
+	int32 i = 0;
+	for (const ATCRope* R : ATCRope::All(W)) UE_LOG(LogTC, Display, TEXT("TCTEST ropes %s #%d %s - %s length %.0f span %.0f%s%s at %s and %s"), A.Num() ? *A[0] : TEXT(""), i++, *EndText(R->A), *EndText(R->B), R->Length, R->Span(), R->Tight() ? TEXT(" tight") : TEXT(""), R->CutKind == 2 ? TEXT(" SNAPPED") : R->CutKind ? TEXT(" cut") : TEXT(""), *R->Spot(0).ToCompactString(), *R->Spot(1).ToCompactString());
+	if (A.Num() > 1) for (const ATCRope* R : ATCRope::All(W)) UE_LOG(LogTC, Display, TEXT("TCTEST line %s"), *R->LineInfo());
+	if (C && A.Num() > 1)
+	{
+		const FVector F = C->AimFrom(), D = C->AimDir();
+		FString S;
+		for (ECollisionChannel Ch : {ECC_GameTraceChannel2, ECC_GameTraceChannel3})
+		{
+			FHitResult H;
+			FCollisionQueryParams Q(SCENE_QUERY_STAT(TestAim), false, C);
+			const bool b = W->LineTraceSingleByChannel(H, F, F + D * 9000.0, Ch, Q);
+			const UStaticMeshComponent* K = Cast<UStaticMeshComponent>(H.GetComponent());
+			S += FString::Printf(TEXT(" | %d %s %s"), b, *H.ImpactPoint.ToCompactString(), K ? *GetNameSafe(K->GetStaticMesh()) : *GetNameSafe(H.GetActor()));
+		}
+		UE_LOG(LogTC, Display, TEXT("TCTEST look '%s' %s from %s dir %s%s"), *C->RopeLook.Name, *C->RopeLook.P.ToCompactString(), *F.ToCompactString(), *D.ToCompactString(), *S);
+	}
+	if (!i) UE_LOG(LogTC, Display, TEXT("TCTEST ropes %s none, note '%s'"), A.Num() ? *A[0] : TEXT(""), C ? *C->Note : TEXT(""));
+}));
+static FAutoConsoleCommandWithWorldAndArgs CAimAt(TEXT("tc.aimat"), TEXT("tc.aimat <person|troll|object|vehicle|rope|world> [n | x y z]: put the crosshair on the n-th nearest one"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCCharacter* C = MeOf(W);
+	ATCGameState* G = GSOf(W);
+	if (!C || !G || !A.Num()) return;
+	const FVector Me = C->GetActorLocation();
+	TArray<TPair<double, TFunction<FVector()>>> L;
+	const FString& K = A[0];
+	if (K == TEXT("person")) for (TActorIterator<ATCNpc> It(W); It; ++It) { TWeakObjectPtr<ATCNpc> N = *It; if (!It->bDead && !It->Vehicle) L.Add({FVector::Dist(It->GetActorLocation(), Me), [N] { return N.IsValid() ? N->TiePoint() : FVector::ZeroVector; }}); }
+	if (K == TEXT("troll")) for (const FTCTroll& T : G->Trolls->Trolls) { const uint32 Id = T.Id; ATCTrollgeManager* TM = G->Trolls; L.Add({FVector::Dist(FVector(T.P), Me), [Id, TM] { const FTCTroll* Q = TM->At(TM->IndexOf(Id)); return Q ? FVector(Q->P) + FVector(0, 0, 115) : FVector::ZeroVector; }}); }
+	if (K == TEXT("object")) for (TActorIterator<ATCBuildable> It(W); It; ++It) { TWeakObjectPtr<ATCBuildable> O = *It; L.Add({FVector::Dist(It->GetActorLocation(), Me), [O] { return O.IsValid() ? O->TCAimPoint() : FVector::ZeroVector; }}); }
+	if (K == TEXT("vehicle")) for (TActorIterator<ATCVehicle> It(W); It; ++It) { TWeakObjectPtr<ATCVehicle> O = *It; L.Add({FVector::Dist(It->GetActorLocation(), Me), [O] { return O.IsValid() ? O->TCAimPoint() : FVector::ZeroVector; }}); }
+	if (K == TEXT("rope")) for (ATCRope* R : ATCRope::All(W)) { TWeakObjectPtr<ATCRope> O = R; L.Add({0.0, [O] { return O.IsValid() ? O->Mid() : FVector::ZeroVector; }}); }
+	if (K == TEXT("world")) { const FVector P(Arg(A, 1, 0), Arg(A, 2, 0), Arg(A, 3, 0)); L.Add({0.0, [P] { return P; }}); }
+	L.StableSort([](const auto& X, const auto& Y) { return X.Key < Y.Key; });
+	const int32 I = K == TEXT("world") ? 0 : int32(Arg(A, 1, 0));
+	if (!L.IsValidIndex(I)) { UE_LOG(LogTC, Display, TEXT("TCTEST aimat %s: nothing there"), *K); return; }
+	TFunction<FVector()> Where = L[I].Value;
+	TWeakObjectPtr<ATCCharacter> Wc = C;
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Where, Wc, T = 0.f](float D) mutable -> bool
+	{
+		ATCCharacter* X = Wc.Get();
+		if (!X || !X->GetController()) return false;
+		const FVector P = Where();
+		if (!P.IsZero()) X->GetController()->SetControlRotation((P - X->AimFrom()).Rotation());
+		return (T += D) < .3f;
+	}));
+}));
+static FAutoConsoleCommandWithWorldAndArgs CPerson(TEXT("tc.person"), TEXT("tc.person <x> <y> [n]: the n-th inhabitant stands there and waits"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	int32 n = int32(Arg(A, 2, 0));
+	if (!G) return;
+	for (const auto& N : G->Npcs)
+	{
+		if (!N.IsValid() || N->bDead || N->Vehicle || N->Home != G->HQ() || TC::IsCombatRole(N->Look.Role) || n-- > 0) continue;
+		const FVector P = UTCTerrain::Get(W)->Ground(Arg(A, 0, 0), Arg(A, 1, 0));
+		N->OrderHold(P, false);
+		N->SetActorLocation(P);
+		UE_LOG(LogTC, Display, TEXT("TCTEST person %s stands at %s"), *N->PersonName, *P.ToCompactString());
+		return;
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CSend(TEXT("tc.send"), TEXT("tc.send <x> <y>: the nearest inhabitant walks there"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	const ATCCharacter* C = MeOf(W);
+	ATCNpc* Best = nullptr;
+	if (G && C) for (const auto& N : G->Npcs) if (N.IsValid() && !N->bDead && !N->Vehicle && (!Best || FVector::DistSquared(N->GetActorLocation(), C->GetActorLocation()) < FVector::DistSquared(Best->GetActorLocation(), C->GetActorLocation()))) Best = N.Get();
+	if (Best) Best->OrderHold(UTCTerrain::Get(W)->Ground(Arg(A, 0, 0), Arg(A, 1, 0)), false);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CEnter(TEXT("tc.enter"), TEXT("tc.enter [seat]: get into the nearest vehicle"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCCharacter* C = MeOf(W);
+	ATCVehicle* Best = nullptr;
+	if (C) for (TActorIterator<ATCVehicle> It(W); It; ++It) if (!Best || FVector::DistSquared(It->GetActorLocation(), C->GetActorLocation()) < FVector::DistSquared(Best->GetActorLocation(), C->GetActorLocation())) Best = *It;
+	if (Best) Best->Enter(C, int32(Arg(A, 0, 0)));
+}));
+/** person:n, troll:n, object:n, vehicle:n (n-th nearest), me, or world:x:y:z */
+static bool TestEnd(UWorld* W, const FString& S, FTCRopeEnd& E)
+{
+	TArray<FString> P;
+	S.ParseIntoArray(P, TEXT(":"));
+	ATCCharacter* C = MeOf(W);
+	ATCGameState* G = GSOf(W);
+	if (!C || !G || !P.Num()) return false;
+	const int32 N = P.Num() > 1 ? FCString::Atoi(*P[1]) : 0;
+	const FVector Me = C->GetActorLocation();
+	TArray<TPair<double, AActor*>> L;
+	if (P[0] == TEXT("world"))
+	{
+		const FVector2D Q(FCString::Atof(*P[1]), FCString::Atof(*P[2]));
+		E.Kind = ETCRopeEnd::World;
+		E.At = FVector(Q.X, Q.Y, P.Num() > 3 ? FCString::Atof(*P[3]) : UTCTerrain::Get(W)->Height(Q.X, Q.Y));
+		return true;
+	}
+	if (P[0] == TEXT("me")) { E.Kind = ETCRopeEnd::Person; E.Actor = C; return true; }
+	if (P[0] == TEXT("troll"))
+	{
+		TArray<TPair<double, uint32>> T;
+		for (const FTCTroll& Q : G->Trolls->Trolls) T.Add({FVector::Dist(FVector(Q.P), Me), Q.Id});
+		T.Sort([](const auto& X, const auto& Y) { return X.Key < Y.Key; });
+		if (!T.IsValidIndex(N)) return false;
+		E.Kind = ETCRopeEnd::Troll;
+		E.Troll = T[N].Value;
+		return true;
+	}
+	if (P[0] == TEXT("person")) for (const auto& Q : G->Npcs) if (Q.IsValid() && !Q->bDead) L.Add({FVector::Dist(Q->GetActorLocation(), Me), Q.Get()});
+	if (P[0] == TEXT("object")) for (TActorIterator<ATCBuildable> It(W); It; ++It) L.Add({FVector::Dist(It->GetActorLocation(), Me), *It});
+	if (P[0] == TEXT("vehicle")) for (TActorIterator<ATCVehicle> It(W); It; ++It) L.Add({FVector::Dist(It->GetActorLocation(), Me), *It});
+	L.Sort([](const auto& X, const auto& Y) { return X.Key < Y.Key; });
+	if (!L.IsValidIndex(N)) return false;
+	E.Kind = P[0] == TEXT("person") ? ETCRopeEnd::Person : ETCRopeEnd::Thing;
+	E.Actor = L[N].Value;
+	if (E.Kind == ETCRopeEnd::Thing)
+	{
+		// tied to the top of objects, to the tail of cars and the belly of aircraft
+		const ATCVehicle* V = Cast<ATCVehicle>(E.Actor);
+		const FBox B = E.Actor->GetComponentsBoundingBox(true);
+		const FVector Wp = V ? E.Actor->GetActorTransform().TransformPosition(V->IsAir() ? FVector(0, 0, -90) : FVector(-V->Def->Box.X * 50, 0, 0)) : FVector(B.GetCenter().X, B.GetCenter().Y, B.Max.Z);
+		E.At = E.Actor->GetActorTransform().InverseTransformPositionNoScale(Wp);
+		E.Out = V ? (V->IsAir() ? -FVector::UpVector : -FVector::ForwardVector) : FVector::UpVector;
+	}
+	return true;
+}
+static FAutoConsoleCommandWithWorldAndArgs CTie(TEXT("tc.tie"), TEXT("tc.tie <end> <end> [length] [style]: person:n troll:n object:n vehicle:n me world:x:y:z"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	FTCRopeEnd X, Y;
+	const bool b = A.Num() > 1 && TestEnd(W, A[0], X) && TestEnd(W, A[1], Y);
+	const ATCRope* R = b ? ATCRope::Tie(W, X, Y, Arg(A, 2, 0), uint8(Arg(A, 3, 0)), nullptr) : nullptr;
+	UE_LOG(LogTC, Display, TEXT("TCTEST tie %s"), R ? *FString::Printf(TEXT("%s - %s, %.0f cm"), *EndText(R->A), *EndText(R->B), R->Length) : TEXT("FAILED"));
+}));
+static FAutoConsoleCommandWithWorldAndArgs CLoose(TEXT("tc.loose"), TEXT("the nearest object may be moved"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const ATCCharacter* C = MeOf(W);
+	ATCBuildable* Best = nullptr;
+	if (C) for (TActorIterator<ATCBuildable> It(W); It; ++It) if (!Best || FVector::DistSquared(It->GetActorLocation(), C->GetActorLocation()) < FVector::DistSquared(Best->GetActorLocation(), C->GetActorLocation())) Best = *It;
+	if (Best) { Best->SetLoose(true); UE_LOG(LogTC, Display, TEXT("TCTEST loose %s, %.0f kg"), *Best->Id.ToString(), Best->Mesh->GetMass()); }
+}));
+static FAutoConsoleCommandWithWorldAndArgs CFront(TEXT("tc.front"), TEXT("tc.front <x> <y from> <y to>: horizontal rays at many heights, where the front of the office stops them on each channel"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const ATCGameState* G = GSOf(W);
+	if (!G || !G->HQ()) return;
+	if (A.Num() > 4)
+	{
+		// one slanted ray: x, y0, y1, z0, z1
+		for (ECollisionChannel Ch : {ECC_GameTraceChannel1, ECC_GameTraceChannel2, ECC_GameTraceChannel3})
+		{
+			FHitResult H;
+			const bool b = W->LineTraceSingleByChannel(H, FVector(Arg(A, 0, 0), Arg(A, 1, 0), Arg(A, 3, 0)), FVector(Arg(A, 0, 0), Arg(A, 2, 0), Arg(A, 4, 0)), Ch);
+			const UStaticMeshComponent* C = Cast<UStaticMeshComponent>(H.GetComponent());
+			UE_LOG(LogTC, Display, TEXT("TCTEST ray channel %d: %d %s %s item %d"), int32(Ch), b, *H.ImpactPoint.ToCompactString(), C ? *GetNameSafe(C->GetStaticMesh()) : *GetNameSafe(H.GetActor()), H.Item);
+		}
+		return;
+	}
+	for (float Z = -10; Z < 960; Z += 22)
+	{
+		FString S;
+		for (ECollisionChannel Ch : {ECC_GameTraceChannel1, ECC_GameTraceChannel2, ECC_GameTraceChannel3})
+		{
+			FHitResult H;
+			const FVector X = G->HQ()->ToWorld(FVector(Arg(A, 0, 0), Arg(A, 1, 3300), Z)), Y = G->HQ()->ToWorld(FVector(Arg(A, 0, 0), Arg(A, 2, 0), Z));
+			const bool b = W->LineTraceSingleByChannel(H, X, Y, Ch);
+			const UStaticMeshComponent* C = Cast<UStaticMeshComponent>(H.GetComponent());
+			S += b ? FString::Printf(TEXT(" | %.0f %s"), G->HQ()->ToLocal(H.ImpactPoint).Y, C ? *GetNameSafe(C->GetStaticMesh()) : *GetNameSafe(H.GetActor())) : FString(TEXT(" | -"));
+		}
+		UE_LOG(LogTC, Display, TEXT("TCTEST probe z %4.0f (shot | troll | interact)%s"), Z, *S);
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CMany(TEXT("tc.manyropes"), TEXT("tc.manyropes <count>: swinging ropes between crates and posts in front of me"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const ATCCharacter* C = MeOf(W);
+	const ATCGameState* G = GSOf(W);
+	if (!C || !G || !G->HQ()) return;
+	const int32 N = int32(Arg(A, 0, 40));
+	for (int32 i = 0; i < N; ++i)
+	{
+		const FVector P = C->GetActorLocation() + FRotator(0, C->GetControlRotation().Yaw, 0).RotateVector(FVector(500 + (i / 10) * 260, (i % 10 - 4.5) * 220, 0));
+		const FVector Q = UTCTerrain::Get(W)->Ground(P.X, P.Y, 0);
+		ATCBuildable* B = ATCBuildable::Place(W, TEXT("Crate"), FTransform(Q + FVector(0, 0, 260 + (i % 3) * 60)), 0, G->HQ(), true);
+		if (!B) continue;
+		FTCRopeEnd X, Y;
+		X.Kind = ETCRopeEnd::Thing;
+		X.Actor = B;
+		X.At = FVector(0, 0, 60);
+		Y.Kind = ETCRopeEnd::World;
+		Y.At = Q;
+		ATCRope::Tie(W, X, Y, 420, uint8(i % 4), nullptr);
+	}
+	UE_LOG(LogTC, Display, TEXT("TCTEST ropes in the world: %d"), ATCRope::All(W).Num());
+}));
+static FAutoConsoleCommandWithWorldAndArgs CCutFirst(TEXT("tc.manycut"), TEXT("cut the oldest rope"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { for (ATCRope* R : ATCRope::All(W)) if (!R->CutKind) { R->Cut(); break; } }));
+static FAutoConsoleCommandWithWorldAndArgs COrbit(TEXT("tc.orbit"), TEXT("tc.orbit <dx> <dy> <dz> [look dz] [fov]: a camera beside my vehicle or me, for pictures; without numbers back to normal"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const ATCCharacter* C = MeOf(W);
+	APlayerController* PC = W->GetFirstPlayerController();
+	if (!C || !PC) return;
+	if (A.Num() < 3) { PC->SetViewTarget(PC->GetPawn()); return; }
+	const FVector At = C->Vehicle ? C->Vehicle->GetActorLocation() : C->GetActorLocation(), P = At + FVector(Arg(A, 0, 0), Arg(A, 1, 0), Arg(A, 2, 0));
+	ACameraActor* Cam = W->SpawnActor<ACameraActor>(P, (At + FVector(0, 0, Arg(A, 3, 0)) - P).Rotation());
+	Cam->GetCameraComponent()->bConstrainAspectRatio = false;
+	Cam->GetCameraComponent()->SetFieldOfView(Arg(A, 4, 70));
+	PC->SetViewTarget(Cam);
 }));

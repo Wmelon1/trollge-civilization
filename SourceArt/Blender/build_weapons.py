@@ -586,6 +586,262 @@ def Manipulator(M):
     M.socket('Left', (.200, 0, .004))
 
 
+# ---------------------------------------------------------------- rope
+def rope(M, pts, r=.0055, m='Rope', pitch=4.6, closed=False, step=.36, n=6):
+    """Real laid rope: three strands twisted around a path."""
+    P = [Vector(p) for p in pts]
+    if closed:
+        P.append(P[0].copy())
+    # even steps along the path
+    out, acc, want = [P[0].copy()], 0.0, r * step
+    for a, b in zip(P, P[1:]):
+        L = (b - a).length
+        while L > 1e-9 and acc + L >= want:
+            t = (want - acc) / L
+            a = a.lerp(b, t)
+            out.append(a.copy())
+            L, acc = (b - a).length, 0.0
+        acc += L
+    P = out
+    total = r * step * (len(P) - 1)
+    turns = max(1, round(total / (r * pitch))) if closed else total / (r * pitch)
+    # frames that do not roll
+    T = [(P[min(i + 1, len(P) - 1)] - P[max(i - 1, 0)]).normalized() for i in range(len(P))]
+    N = T[0].orthogonal().normalized()
+    F = []
+    for i, t in enumerate(T):
+        N = (N - t * N.dot(t)).normalized()
+        F.append((N.copy(), t.cross(N)))
+    for k in range(3):
+        q = []
+        for i, p in enumerate(P):
+            a = 2 * PI * (k / 3 + turns * i / max(1, len(P) - 1))
+            q.append(tuple(p + (F[i][0] * math.cos(a) + F[i][1] * math.sin(a)) * r * .50))
+        M.tube(q, r * .56, m, n=n)
+
+
+def coil(c, R, w, turns, layers=1, r=.0055, n=30, axis='y'):
+    """Path of a wound rope: side by side turns, layer upon layer."""
+    out = []
+    total = int(turns * layers * n)
+    for i in range(total + 1):
+        t = i / n
+        ly = min(layers - 1, int(t / turns))
+        f = t / turns - ly
+        f = f if ly % 2 == 0 else 1 - f
+        a = 2 * PI * t
+        rr = R + ly * r * 1.75
+        u, v, s = math.cos(a) * rr, math.sin(a) * rr, (f - .5) * w
+        out.append((c[0] + u, c[1] + s, c[2] + v) if axis == 'y' else (c[0] + u, c[1] + v, c[2] + s))
+    return out
+
+
+@job
+def RopeGun(M):
+    """Pneumatic line launcher: rope drum with winch on top, pressure bottle below the barrel, roller fairlead at the muzzle."""
+    Y, S = 'PaintYellow', 'Metal'
+    grip(M, P)
+    trigger(M)
+    # receiver
+    M.prism([(-.124, .046), (.150, .042), (.186, .060), (.186, .118), (.128, .132), (-.092, .132), (-.134, .106)], .058, (0, 0, 0), Y, bevel=.009, seg=3)
+    M.prism([(-.112, .040), (.146, .036), (.160, .050), (-.120, .054)], .062, (0, 0, 0), P, bevel=.004)
+    for s in (-1, 1):
+        M.prism([(-.076, .062), (.098, .060), (.112, .072), (.108, .100), (-.070, .102), (-.084, .090)], .003, (0, s * .0295, 0), D, bevel=.0012)
+        for i in range(5):
+            M.box((.015, .0022, .020), (-.050 + i * .026, s * .0316, .081), G, rot=(0, 24, 0), bevel=.0008)
+        screws(M, [(-.108, s * .0296, .064), (-.108, s * .0296, .112), (.140, s * .0296, .056), (.150, s * .0296, .110), (.030, s * .0296, .118)])
+    # stock
+    M.prism([(-.128, .110), (-.120, .054), (-.214, .042), (-.274, -.018), (-.296, -.018), (-.300, .108)], .036, (0, 0, 0), Y, bevel=.008, seg=3)
+    M.prism([(-.150, .096), (-.146, .068), (-.206, .058), (-.250, .018), (-.262, .092)], .040, (0, 0, 0), D, bevel=.003)
+    M.box((.014, .042, .130), (-.303, 0, .044), 'Rubber', bevel=.005)
+    # barrel in a cooling jacket
+    tubeX(M, .0215, .180, .386, .096, G, inner=.0135)
+    for i in range(6):
+        tubeX(M, .0262, .200 + i * .019, .211 + i * .019, .096, D, bevel=.0016)
+    tubeX(M, .0290, .318, .334, .096, S, bevel=.002)
+    # fairlead: four rollers the rope runs over
+    M.prism([(-.037, -.037), (.037, -.037), (.037, .037), (-.037, .037)], .012, (.3850, 0, .096), D, rot=(0, 0, 90), bevel=.0045, seg=3)
+    tubeX(M, .0170, .3860, .4050, .096, S, inner=.0125, bevel=.001)
+    for s in (-1, 1):
+        M.cyl(.0062, .052, (.400, 0, .096 + s * .0245), 'Chrome', rot=(90, 0, 0), n=20, bevel=.001)
+        M.cyl(.0062, .040, (.413, s * .0245, .096), 'Chrome', n=20, bevel=.001)
+        for q in (-1, 1):
+            M.box((.026, .0055, .015), (.402, s * .0285, .096 + q * .0245), Y, bevel=.0016)
+            M.box((.013, .013, .0055), (.414, s * .0245, .096 + q * .0230), Y, bevel=.0014)
+            M.cyl(.0030, .0030, (.402, s * .0320, .096 + q * .0245), S, rot=(90, 0, 0), n=6, bevel=.0004)
+    # pressure bottle and foregrip
+    M.lathe([(.0001, 0), (.0110, .001), (.0195, .010), (.0210, .022), (.0210, .150), (.0180, .164), (.0090, .172), (.0085, .184), (.0001, .184)], (.168, 0, .049), 'PaintRed', rot=(0, 90, 0), n=30)
+    for x in (.200, .300):
+        tubeX(M, .0228, x - .005, x + .005, .049, D, bevel=.001)
+        M.box((.010, .012, .030), (x, 0, .072), D, bevel=.002)
+    M.cyl(.0105, .012, (.356, 0, .049), 'Brass', rot=(0, 90, 0), n=6, bevel=.001)
+    M.tube([(.360, 0, .049), (.372, 0, .050), (.376, 0, .058), (.372, 0, .068)], .0038, 'Brass', n=10, smooth_path=4)
+    M.lathe([(.0145, -.092), (.0185, -.078), (.0150, -.050), (.0182, -.018), (.0170, 0)], (.246, 0, .030), P, n=22)
+    for i in range(6):
+        M.torus(.0163, .0014, (.246, 0, -.050 + i * .011), P, n=22, k=6)
+    # drum with two layers of rope between spoked flanges
+    C, W = (-.012, 0, .196), .058
+    M.cyl(.030, W, C, D, rot=(90, 0, 0), n=32, bevel=0)
+    rope(M, coil(C, .0365, W - .013, 4.2, 2, .0054), .0054)
+    for s in (-1, 1):
+        y = s * (W / 2 + .0015)
+        M.cyl(.0600, .0040, (C[0], y, C[2]), D, rot=(90, 0, 0), n=48, inner=.0490, bevel=.0010)
+        M.cyl(.0220, .0052, (C[0], y, C[2]), D, rot=(90, 0, 0), n=32, bevel=.0010)
+        for a in range(6):
+            with M.at(C, (0, a * 60 + 30, 0)):
+                M.box((.034, .0036, .0088), (.036, y, 0), D, bevel=.0010)
+        M.prism([(-.052, .124), (.030, .124), (.014, .176), (.004, .208), (-.026, .208), (-.036, .176)], .0060, (0, s * (W / 2 + .0085), 0), Y, bevel=.003, seg=2)
+        M.cyl(.0088, .0060, (C[0], s * (W / 2 + .0130), C[2]), 'Chrome', rot=(90, 0, 0), n=20, bevel=.001)
+    # winch: motor and gears on the right, crank on the left
+    R = -(W / 2 + .0125)
+    M.cyl(.0190, .044, (.062, R + .002, .150), D, rot=(90, 0, 0), n=30, bevel=.003)
+    M.prism([(.034, .120), (.092, .120), (.084, .146), (.074, .153), (.050, .153), (.040, .146)], .020, (0, R + .010, 0), Y, bevel=.003, seg=2)
+    M.box((.012, .006, .030), (.038, R + .0060, .160), S, rot=(0, -52, 0), bevel=.0015)
+    for i in range(5):
+        M.torus(.0192, .0012, (.062, R - .013 + i * .007, .150), 'Copper', rot=(90, 0, 0), n=28, k=6)
+    for c, r0, k in (((C[0], R - .0040, C[2]), .0250, 22), ((.0245, R - .0040, .1735), .0152, 13)):
+        M.cyl(r0, .0052, c, 'Brass', rot=(90, 0, 0), n=40, bevel=.0008)
+        for i in range(k):
+            with M.at(c, (0, i * 360 / k, 0)):
+                M.box((.0042, .0050, .0036), (r0 + .0012, 0, 0), 'Brass', bevel=.0006)
+    M.box((.040, .0055, .0075), (C[0] + .014, -R + .0052, C[2] + .010), D, rot=(0, -36, 0), bevel=.0018)
+    M.cyl(.0052, .022, (C[0] + .0295, -R + .0175, C[2] + .0214), 'Rubber', rot=(90, 0, 0), n=16, bevel=.0014)
+    # the rope leaves the drum through an eyelet and dives into the barrel
+    M.prism([(.112, .128), (.140, .128), (.133, .168), (.119, .168)], .010, (0, 0, 0), D, bevel=.002)
+    M.torus(.0105, .0032, (.126, 0, .178), 'Chrome', rot=(0, 78, 0), n=28)
+    rope(M, [(C[0] + .0455 * math.sin(a), 0, C[2] + .0455 * math.cos(a)) for a in (.10, .22, .34)] + [(.060, 0, .2150), (.100, 0, .1905), (.126, 0, .1780), (.150, 0, .1640), (.180, 0, .1460), (.206, 0, .1290), (.222, 0, .1130)], .0054)
+    M.prism([(.186, .112), (.244, .112), (.236, .1275), (.192, .1275)], .026, (0, 0, 0), D, bevel=.003)
+    M.torus(.0088, .0028, (.210, 0, .1275), 'Chrome', rot=(0, 30, 0), n=24)
+    # pressure gauge facing the shooter
+    with M.at((-.100, 0, .150), (0, -58, 0)):
+        M.cyl(.0190, .014, (0, 0, 0), 'Brass', n=32, bevel=.0018)
+        M.cyl(.0160, .0016, (0, 0, .0072), 'PaintWhite', n=32, bevel=0)
+        for i in range(9):
+            a = math.radians(-120 + i * 30)
+            M.box((.0032, .0009, .0006), (-.0128 * math.cos(a), .0128 * math.sin(a), .0083), 'PaintBlack' if i < 7 else 'PaintRed', rot=(0, 0, -math.degrees(a)), bevel=0)
+        M.box((.0125, .0013, .0008), (-.0040, .0034, .0088), 'PaintRed', rot=(0, 0, -40), bevel=0)
+        M.cyl(.0022, .0020, (0, 0, .0088), 'Chrome', n=12, bevel=.0003)
+    M.cyl(.0060, .020, (-.093, 0, .137), 'Brass', rot=(0, -58, 0), n=6, bevel=.0008)
+    # state light, hose and lettering
+    for s in (-1, 1):
+        M.box((.034, .0030, .0085), (-.074, s * .0292, .1135), D, bevel=.0010)
+        M.box((.028, .0034, .0040), (-.074, s * .0296, .1135), 'EmitOrange', bevel=.0008)
+    M.tube([(.140, .030, .062), (.160, .046, .052), (.186, .040, .040), (.205, .022, .036)], .0046, 'Rubber', n=10, smooth_path=5)
+    for s in (-1, 1):
+        M.text('LINE LAUNCHER', .0098, (.013, s * .0312, .1090), 'PaintBlack', rot=(90, 0, 180 if s > 0 else 0), depth=.0008)
+        M.text('900 KG', .0115, (-.213, s * .0205, .0735), 'PaintYellow', rot=(90, 0, 180 if s > 0 else 0), depth=.0008)
+    M.socket('Muzzle', (.420, 0, .096))
+    M.socket('Eye', (0, 0, .275))
+    M.socket('Left', (.246, 0, -.012))
+
+
+@job
+def Prj_RopeHook(M):
+    """Grapple that sits in the muzzle and flies with the first end. Origin = where the rope is tied, +X = flight."""
+    M.lathe([(.0001, 0), (.0070, .001), (.0088, .008), (.0088, .040), (.0120, .046), (.0120, .060), (.0070, .070), (.0060, .104), (.0001, .122)], (-.012, 0, 0), 'Metal', rot=(0, 90, 0), n=24)
+    M.torus(.0092, .0028, (-.016, 0, 0), 'Chrome', rot=(90, 0, 0), n=24)
+    for k in range(4):
+        with M.at((0, 0, 0), (k * 90 + 45, 0, 0)):
+            M.tube([(.034, 0, .008), (.046, 0, .020), (.066, 0, .034), (.084, 0, .044), (.090, 0, .054), (.080, 0, .062), (.064, 0, .062)], [.0052, .0052, .0048, .0044, .0040, .0032, .0010], 'MetalDark', n=10, smooth_path=4, flat=1.35)
+            M.cyl(.0044, .013, (.038, 0, .0128), 'Brass', rot=(90, 0, 0), n=16, bevel=.0008)
+            M.box((.020, .0060, .0030), (.060, 0, .0345), 'PaintYellow', rot=(0, -34, 0), bevel=.0008)
+
+
+@job
+def Prj_RopeAnchor(M):
+    """What holds a rope on a surface: bolted plate, ring, knot. Origin on the surface, +X = away from it."""
+    with M.at((0, 0, 0), (0, 90, 0)):
+        M.lathe([(.0001, .0110), (.0230, .0110), (.0300, .0085), (.0480, .0060), (.0520, .0030), (.0520, -.0040), (.0001, -.0040)], (0, 0, 0), 'MetalPlate', n=40)
+        for a in range(4):
+            x, y = .0385 * math.cos(a * PI / 2 + PI / 4), .0385 * math.sin(a * PI / 2 + PI / 4)
+            M.cyl(.0072, .0014, (x, y, .0082), 'Metal', n=20, bevel=.0004)
+            M.cyl(.0052, .0062, (x, y, .0112), 'Chrome', n=6, bevel=.0009)
+        M.cyl(.0125, .0190, (0, 0, .0170), 'MetalDark', n=24, bevel=.0024)
+    M.torus(.0215, .0052, (.0440, 0, 0), 'Metal', rot=(90, 0, 0), n=40, k=14)
+    # the rope goes round the ring and is wrapped back on itself
+    r = .0085
+    rope(M, [(.0600 + .0165 * math.cos(a), .0165 * math.sin(a) * .95, .0045 * math.sin(a * .5)) for a in [i * PI / 9 - PI * .88 for i in range(17)]] + [(.0905, -.004, 0), (.1200, -.001, 0), (.1500, 0, 0)], r)
+    rope(M, [(.0820 + i * .0009, .0155 * math.cos(i * .42), .0155 * math.sin(i * .42)) for i in range(62)], r * .78)
+    for k in range(9):
+        a = k * .7
+        M.tube([(.138, .010 * math.cos(a), .010 * math.sin(a)), (.150, .017 * math.cos(a), .017 * math.sin(a)), (.158 + .004 * (k % 3), .024 * math.cos(a + .2), .024 * math.sin(a + .2) - .004)], [.0022, .0018, .0004], 'Rope', n=5, smooth_path=2)
+
+
+@job
+def Prj_RopeLoop(M):
+    """Three turns around a chest with a knot. Origin = centre of the body, +X = knot."""
+    r, A, B = .0110, .170, .205                                    # half depth (x), half width (y)
+    P0 = []
+    for i in range(3 * 40 + 1):
+        a = 2 * PI * i / 40
+        P0.append((A * math.cos(a) * (1 + .012 * math.sin(a * 3 + 1)), B * math.sin(a), -.030 + .060 * i / 120 + .006 * math.sin(a * 2 + i * .05)))
+    rope(M, P0, r)
+    # knot: a tight crossing wrap, a loop end and a loose tail
+    c = A + .012
+    rope(M, [(c + .020 * math.cos(a) * .55, .026 * math.cos(a + .5), .036 * math.sin(a)) for a in [i * PI / 10 for i in range(20)]], r * .92, closed=True)
+    rope(M, [(c + .012, -.030, -.020), (c + .028, -.010, -.006), (c + .030, .012, .010), (c + .014, .032, .022)], r * .92)
+    rope(M, [(c + .010, .000, .000), (c + .040, .000, .000), (c + .075, 0, 0)], r)
+    rope(M, [(c + .014, .018, -.014), (c + .026, .034, -.050), (c + .014, .040, -.100), (c + .010, .036, -.150)], r * .86)
+    for k in range(8):
+        a = k * PI / 4
+        M.tube([(c + .010, .036, -.146), (c + .010 + .008 * math.cos(a), .036 + .008 * math.sin(a), -.164), (c + .010 + .013 * math.cos(a), .036 + .013 * math.sin(a), -.184)], [.0034, .0028, .0006], 'Rope', n=5, smooth_path=2)
+
+
+# Pieces of 10 cm that make up every rope in the world. One full lay each, so they join without a seam; the ends overlap a little.
+def _lay(M, strands, off, rad, m, yarns=0, step=26, n=7):
+    x0, x1 = -.0025, .1025
+    for k in range(strands):
+        def mid(x):
+            a = 2 * PI * (k / strands + x / .10)
+            return a, off * math.cos(a), off * math.sin(a)
+        xs = [x0 + (x1 - x0) * i / step for i in range(step + 1)]
+        if not yarns:
+            M.tube([(x, *mid(x)[1:]) for x in xs], rad, m, n=n)
+            continue
+        for y in range(yarns):
+            q = []
+            for x in xs:
+                a, cy, cz = mid(x)
+                b = 2 * PI * (y / yarns - 2 * x / .10) + a
+                q.append((x, cy + rad * .56 * math.cos(b), cz + rad * .56 * math.sin(b)))
+            M.tube(q, rad * .47, m, n=6)
+
+
+@job
+def Prj_RopeBit0(M):
+    """Hemp: three strands of five yarns each."""
+    _lay(M, 3, .0068, .0072, 'Rope', 5, 24)
+
+
+@job
+def Prj_RopeBit1(M):
+    """Steel cable: six strands round a core."""
+    _lay(M, 6, .0067, .0035, 'Metal', 0, 22, 8)
+    M.tube([(-.0025, 0, 0), (.1025, 0, 0)], .0042, 'MetalDark', n=8)
+
+
+@job
+def Prj_RopeBit2(M):
+    """Climbing rope: woven sheath with a crossing pattern."""
+    M.tube([(-.0025, 0, 0), (.05, 0, 0), (.1025, 0, 0)], .0114, 'RopeOrange', n=20)
+    for s, m, w in ((1, 'FabricTeal', .0019), (-1, 'FabricTeal', .0019), (1, 'RopeOrange', .0014), (-1, 'RopeOrange', .0014)):
+        for k in range(3):
+            q = []
+            for i in range(31):
+                x = -.0025 + .105 * i / 30
+                a = 2 * PI * (k / 3 + s * x / .10) + (0 if m == 'FabricTeal' else PI / 3)
+                q.append((x, .0109 * math.cos(a), .0109 * math.sin(a)))
+            M.tube(q, w, m, n=6)
+
+
+@job
+def Prj_RopeBit3(M):
+    """Glowing line with thin rings."""
+    M.tube([(-.0025, 0, 0), (.05, 0, 0), (.1025, 0, 0)], .0085, 'EmitCyan', n=16)
+    for x in (.025, .075):
+        M.torus(.0088, .0011, (x, 0, 0), 'PlasticWhite', rot=(0, 90, 0), n=20, k=6)
+
+
 @job
 def Scanner(M):
     grip(M, P, .110, 10)
@@ -721,7 +977,7 @@ if __name__ == '__main__':
         M = Model(n)
         fn(M)
         ob = finish(M, uv_scale=4.5, ao_dist=.06, ao_samples=20)
-        save_asset(ob, 'Weapons', 'box', model=M)
+        save_asset(ob, 'Weapons', 'box', model=M, precision=8 if 'Rope' in n else None)
         print('BUILT', n, tris(ob), [round(d, 3) for d in ob.dimensions], flush=True)
         if '--preview' in argv:
             p = os.path.join(RENDERS, 'tmp', n + '.png')

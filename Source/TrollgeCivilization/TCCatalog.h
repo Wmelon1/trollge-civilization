@@ -6,7 +6,9 @@
 class UStaticMesh;
 class UMaterialInterface;
 
-enum class ETCWeaponKind : uint8 { Melee, Hitscan, Projectile, Flame, Beam, Cryo, Throw, Capture, Manipulator, Scanner, Medkit, Designator };
+enum class ETCWeaponKind : uint8 { Melee, Hitscan, Projectile, Flame, Beam, Cryo, Throw, Capture, Manipulator, Scanner, Medkit, Designator, Rope };
+/** Tools never aim down sights and do not shoot. */
+inline bool TCIsTool(ETCWeaponKind K) { return K == ETCWeaponKind::Manipulator || K == ETCWeaponKind::Rope; }
 
 struct FTCWeaponDef
 {

@@ -56,6 +56,8 @@ struct FTCAnimInput
 	FTransform LeftFromRight = FTransform::Identity;
 	/** Recoil impulse, decays by itself. */
 	float Kick = 0.f;
+	/** 1 = nobody is aiming, the weapon is carried low across the body. */
+	float Low = 0.f;
 	uint8 Seed = 0;
 };
 
@@ -81,14 +83,16 @@ private:
 	};
 	FPlay Act, OldAct, Shot;
 	uint32 ActSerial = 0, ShotSerial = 0;
-	float Phase = 0.f, MoveW = 0.f, JogW = 0.f, AirW = 0.f, IdleTime = 0.f, CrouchW = 0.f, KickNow = 0.f, HandW = 0.f, PitchNow = 0.f, YawNow = 0.f, HeadPitch = 0.f, Breath = 0.f;
+	float Phase = 0.f, MoveW = 0.f, JogW = 0.f, AirW = 0.f, IdleTime = 0.f, CrouchW = 0.f, KickNow = 0.f, HandW = 0.f, PitchNow = 0.f, YawNow = 0.f, HeadPitch = 0.f, Breath = 0.f, LowW = 0.f;
 	float DirW[4] = {1, 0, 0, 0};
 	float StanceW[3] = {1, 0, 0};
 	uint16 Serial = 0;
 	int32 NumBones = 0;
-	enum EB { Pelvis, Spine1, Spine2, Spine3, Spine4, Spine5, Neck1, Neck2, Head, HandR, UpArmL, LoArmL, HandL, ThighL, CalfL, FootL, ThighR, CalfR, FootR, MaxB };
+	enum EB { Pelvis, Spine1, Spine2, Spine3, Spine4, Spine5, Neck1, Neck2, Head, HandR, UpArmL, LoArmL, HandL, ThighL, CalfL, FootL, ThighR, CalfR, FootR, UpArmR, MaxB };
 	int32 B[MaxB];
 	TArray<float> Upper;
+	/** Neck and head of the reference pose, looking straight ahead. */
+	FQuat Straight[3] = {FQuat::Identity, FQuat::Identity, FQuat::Identity};
 };
 
 /** Body animation without any blueprint: directional locomotion, activities, one-shots, aiming and hand IK. */
@@ -168,4 +172,14 @@ namespace TCGrip
 		return FTransform(Q, Palm - Q.RotateVector(FVector(7.52, -2.529, 0)));
 	}
 	inline FTransform LeftFromRight(ETCStance S, const FVector& Socket) { return LeftInWeapon(S, Socket) * WeaponInHand(S); }
+}
+
+/** Real falls: the clip trips somebody up, physics lays the body down. */
+namespace TCFall
+{
+	/** False when too many bodies are falling already: try again a little later. */
+	bool Start(USkeletalMeshComponent* M, const FVector& Push);
+	/** Lies still from now on and costs nothing. */
+	void Settle(USkeletalMeshComponent* M);
+	void Stop(USkeletalMeshComponent* M, USceneComponent* Parent, const FTransform& Relative);
 }

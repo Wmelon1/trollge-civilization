@@ -6,6 +6,7 @@
 #include "TCGameInstance.h"
 #include "TCHud.h"
 #include "TCNpc.h"
+#include "TCNvidia.h"
 #include "TCPlayerController.h"
 #include "TCSave.h"
 #include "TCSettings.h"
@@ -1045,7 +1046,7 @@ TSharedRef<SWidget> STCRoot::Help()
 	for (const FString& G : Order) { if (i++ % 2 == 0) { Col = VBOX; H->AddSlot().FillWidth(1.f).Padding(i > 1 ? 22 : 0, 0, 0, 0)[Col.ToSharedRef()]; } Col->AddSlot().AutoHeight().Padding(0, 0, 0, 20)[Groups[G].ToSharedRef()]; }
 	return SNew(SBorder).BorderImage(White1()).BorderBackgroundColor(FLinearColor(0, 0, 0, .5f)).HAlign(HAlign_Center).VAlign(VAlign_Center)
 	[SNew(SBox).WidthOverride(1240)[SNew(SBorder).BorderImage(Box(Panel, 12.f, Line, 1.5f)).Padding(24)[VBOX VAUTO.Padding(0, 0, 0, 18)[HBOX HFILL[Text(TEXT("Controls"), 22, White, true)] HAUTO[Btn(TEXT("Close"), [PC] { PC->Close(); }, nullptr, 12)]] VAUTO[H]
-		VAUTO[Text(TEXT("1-9 and the mouse wheel change weapons. In vehicles 1-9 change seats. F3 shows performance. Keys can be changed in Settings."), 12, Dim, false, true)]]]];
+		VAUTO[Text(TEXT("1-9 and the mouse wheel change weapons. In vehicles 1-9 change seats. Rope gun: fire at two things to tie them together, aim button winds in, reload cuts. F3 shows performance. Keys can be changed in Settings."), 12, Dim, false, true)]]]];
 }
 
 TSharedRef<SWidget> STCRoot::Pause()
@@ -1087,8 +1088,53 @@ TSharedRef<SWidget> TCSettingsPage(TFunction<void()> Back, UWorld* World)
 		for (int32 i = 0; i < 5; ++i) Q->AddSlot().FillWidth(Wide[i]).Padding(i ? 4 : 0, 0, 0, 0)[SNew(SButton).ButtonStyle(&Button()).ContentPadding(FMargin(2, 6)).HAlign(HAlign_Center).IsFocusable(false).OnClicked_Lambda([S, i, W] { Sound(); S->Quality = i; S->Apply(W.Get()); S->Store(); return FReply::Handled(); })[LiveColor([i] { return FString(N[i]); }, [S, i] { return S->Quality == i ? Accent : White; }, 12, true)]];
 		Add(Row(TEXT("Quality"), Q));
 	}
-	Add(Row(TEXT("Render resolution"), Sld(&S->RenderScale, 38, 100, [S](float V) { return V < 40.f ? FString::Printf(TEXT("auto (%.0f%%)"), S->RenderScaleNow()) : FString::Printf(TEXT("%.0f%%"), V); })));
+	{
+		// a row of choices, or one line that says why there are none
+		struct FPick { FString Name; int32 Value; float Wide; };
+		auto Pick = [S, W](int32* V, const TArray<FPick>& P, const FString& Tip, TFunction<bool(int32)> Can = nullptr, int32 Size = 12) -> TSharedRef<SWidget>
+		{
+			TSharedRef<SHorizontalBox> Q = HBOX;
+			for (int32 i = 0; i < P.Num(); ++i)
+			{
+				const int32 N = P[i].Value;
+				auto Free = [Can, N] { return !Can || Can(N); };
+				Q->AddSlot().FillWidth(P[i].Wide).Padding(i ? 4 : 0, 0, 0, 0)[SNew(SButton).ButtonStyle(&Button()).ContentPadding(FMargin(1, 6)).HAlign(HAlign_Center).IsFocusable(false).IsEnabled_Lambda(Free).ToolTipText(FText::FromString(Tip))
+					.OnClicked_Lambda([S, V, N, W] { Sound(); *V = N; S->Apply(W.Get()); S->Store(); return FReply::Handled(); })
+					[LiveColor([T = P[i].Name] { return T; }, [V, N, Free] { return *V == N ? Accent : Free() ? White : Dim; }, Size, true)]];
+			}
+			return Q;
+		};
+		auto No = [](TCNv::ECan C, const TCHAR* Gpu) -> TSharedRef<SWidget> { return Text(TCNv::Why(C, Gpu), 12, Dim); };
+		const TCNv::ECan D = TCNv::Dlss(), F = TCNv::FrameGen(), X = TCNv::Reflex();
+		Add(Row(TEXT("NVIDIA DLSS"), D != TCNv::ECan::Yes ? No(D, TEXT("an NVIDIA RTX card")) : Pick(&S->Dlss,
+			{{TEXT("Off"), 0, .62f}, {TEXT("Auto"), 1, .74f}, {TEXT("Quality"), 2, 1.f}, {TEXT("Balanced"), 3, 1.14f}, {TEXT("Performance"), 4, 1.48f}, {TEXT("Ultra"), 5, .78f}, {TEXT("DLAA"), 6, .84f}},
+			TEXT("NVIDIA DLSS draws fewer pixels and lets AI build the full picture from them. DLAA draws all of them and uses AI only to smooth the edges."), nullptr, 11)));
+		Add(Row(TEXT("Frame Generation"), F != TCNv::ECan::Yes ? No(F, TEXT("a GeForce RTX 40 or 50 card")) : [&]() -> TSharedRef<SWidget>
+		{
+			TArray<FPick> P = {{TEXT("Off"), 0, .8f}, {TEXT("Auto"), 1, .9f}};
+			for (int32 i = 2; i <= TCNv::MaxFactor(); ++i) P.Add({FString::Printf(TEXT("%dx"), i), i, .7f});
+			return Pick(&S->FrameGen, P, TEXT("DLSS Frame Generation adds frames made by AI between the drawn ones. Auto adds as many as your monitor can show. It pauses in this menu."));
+		}()));
+		if (TCNv::RayRec() == TCNv::ECan::Yes) Add(Row(TEXT("Ray Reconstruction"), HBOX HAUTO[Toggle(TEXT("Cleaner ray traced light, about 25% slower (with DLSS)"), [S] { return S->bRayRec; }, [S, W](bool b) { S->bRayRec = b; S->Apply(W.Get()); S->Store(); })]));
+		Add(Row(TEXT("NVIDIA Reflex"), X != TCNv::ECan::Yes ? No(X, TEXT("an NVIDIA card")) : Pick(&S->Reflex, {{TEXT("Off"), 0, 1.f}, {TEXT("On"), 1, 1.f}, {TEXT("On + Boost"), 2, 1.4f}},
+			TEXT("NVIDIA Reflex shortens the time between your hand and the picture. Frame Generation needs it."), [S](int32 N) { return N > 0 || S->FrameGen == 0 || TCNv::MaxFactor() < 2; })));
+	}
+	Add(Row(TEXT("Render resolution"), SNew(SOverlay)
+		+ SOverlay::Slot()[SNew(SBox).Visibility_Lambda([S] { return S->UsesDlss() ? EVisibility::Hidden : EVisibility::Visible; })[Sld(&S->RenderScale, 38, 100, [S](float V) { return V < 40.f ? FString::Printf(TEXT("auto (%.0f%%)"), S->RenderScaleNow()) : FString::Printf(TEXT("%.0f%%"), V); })]]
+		+ SOverlay::Slot().VAlign(VAlign_Center)[SNew(SBox).Visibility_Lambda([S] { return S->UsesDlss() ? EVisibility::HitTestInvisible : EVisibility::Hidden; })[Live([S]
+		{
+			const FIntPoint P = S->Screen();
+			const float K = S->RenderScaleNow() / 100.f;
+			return FString::Printf(TEXT("%s: %.0f x %.0f of %d x %d"), TCNv::ModeName(S->Dlss == TCNv::Auto ? TCNv::AutoMode(P) : S->Dlss), P.X * K, P.Y * K, P.X, P.Y);
+		}, 12, Dim)]]));
 	Add(Row(TEXT("Field of view"), Sld(&S->Fov, 70, 115, [](float V) { return FString::Printf(TEXT("%.0f"), V); })));
+	{
+		TSharedRef<SHorizontalBox> Q = HBOX;
+		static const TCHAR* N[] = {TEXT("Own eyes"), TEXT("Behind"), TEXT("Front")};
+		for (int32 i = 0; i < 3; ++i) Q->AddSlot().FillWidth(1.f).Padding(i ? 4 : 0, 0, 0, 0)[SNew(SButton).ButtonStyle(&Button()).ContentPadding(FMargin(2, 6)).HAlign(HAlign_Center).IsFocusable(false).OnClicked_Lambda([S, i] { Sound(); S->View = i; S->Store(); return FReply::Handled(); })[LiveColor([i] { return FString(N[i]); }, [S, i] { return S->View == i ? Accent : White; }, 12, true)]];
+		Add(Row(TEXT("View"), Q));
+	}
+	Add(Row(TEXT("Outside distance"), Sld(&S->ViewDistance, .6f, 1.8f, [](float V) { return FString::Printf(TEXT("%.0f%%"), V * 100); })));
 	Add(HBOX HFILL[Toggle(TEXT("Fullscreen"), [S] { return S->bFullscreen; }, [S](bool b) { S->bFullscreen = b; })] HFILL[Toggle(TEXT("V-Sync"), [S] { return S->bVSync; }, [S](bool b) { S->bVSync = b; })] HFILL[Toggle(TEXT("Hints"), [S] { return S->bHints; }, [S](bool b) { S->bHints = b; })]);
 	Add(Title(TEXT("Hands")));
 	Add(Row(TEXT("Mouse sensitivity"), Sld(&S->Sensitivity, .1f, 4.f, [](float V) { return FString::Printf(TEXT("%.2f"), V); })));

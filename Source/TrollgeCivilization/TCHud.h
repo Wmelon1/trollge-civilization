@@ -29,6 +29,7 @@ private:
 	void Alerts(FPen& P) const;
 	void World(FPen& P, const ATCCharacter* C) const;
 	void Vehicle(FPen& P, const ATCCharacter* C) const;
+	void Roper(FPen& P, const ATCCharacter* C) const;
 	void Builder(FPen& P, const ATCCharacter* C) const;
 	void Scope(FPen& P) const;
 	void Hints(FPen& P, const ATCCharacter* C) const;

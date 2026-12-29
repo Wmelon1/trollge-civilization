@@ -30,6 +30,9 @@ ATCBuildable::ATCBuildable()
 	Mesh->SetMobility(EComponentMobility::Movable);
 	Mesh->SetCollisionProfileName(TEXT("BlockAll"));
 	Mesh->SetCollisionObjectType(ECC_WorldDynamic);
+	Mesh->BodyInstance.MassScale = .12f;                           // furniture is hollow, not solid water
+	Mesh->SetLinearDamping(.22f);
+	Mesh->SetAngularDamping(.9f);
 	Mesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 	Mesh->SetCanEverAffectNavigation(true);
 	Head = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Head"));

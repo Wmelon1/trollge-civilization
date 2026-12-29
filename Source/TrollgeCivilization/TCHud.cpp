@@ -124,6 +124,9 @@ void STCHud::Tick(const FGeometry& G, const double T, const float Dt)
 			case 7: b = PC->Panel == ETCPanel::Tablet && PC->Tab == ETCTab::Radio; break;
 			case 8: b = GS->Squads.Num() > 0; break;
 			case 9: b = C->Vehicle != nullptr; break;
+			case 10: b = C->ViewMode() != 0 || Now - HintTime > 40; break;
+			case 11: b = !GS->Rules.bCreative || C->bFly; break;
+			case 12: b = ATCRope::All(C).Num() > 0; break;
 			default: bHintDone = true; break;
 			}
 			if (b) { ++Hint; HintTime = Now; }
@@ -176,8 +179,9 @@ int32 STCHud::OnPaint(const FPaintArgs& Args, const FGeometry& G, const FSlateRe
 		extern ENGINE_API float GAverageFPS;
 		extern ENGINE_API float GAverageMS;
 		const FString S = FString::Printf(TEXT("%.0f fps  %.1f ms   game %.1f  render %.1f  gpu %.1f   Trollge %d (%.2f ms)   people %d"), GAverageFPS, GAverageMS, FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()), GS->Trolls ? GS->Trolls->Num() : 0, GS->Trolls ? GS->Trolls->LastMs : 0.f, GS->Npcs.Num());
-		P.Round(P.Z.X * .5 - 420, 108, 840, 26, FLinearColor(0, 0, 0, .6f), 4);
+		P.Round(P.Z.X * .5 - 420, 108, 840, 46, FLinearColor(0, 0, 0, .6f), 4);
 		P.Text(S, P.Z.X * .5, 112, 11, White, .5f, false, false);
+		P.Text(TCPictureLine(), P.Z.X * .5, 132, 11, Accent, .5f, false, false);
 	}
 	return P.L + 3;
 }
@@ -223,6 +227,7 @@ void STCHud::Weapon(FPen& P, const ATCCharacter* C) const
 		const UTCSettings& K = UTCSettings::Get();
 		FString H;
 		if (W->Kind == ETCWeaponKind::Manipulator) H = FString::Printf(TEXT("[%s] spawn menu   [%s] grab / place"), *K.KeyName(TEXT("Spawn")), *K.KeyName(TEXT("Fire")));
+		else if (W->Kind == ETCWeaponKind::Rope) H = FString::Printf(TEXT("%s   [%s] change"), ATCRope::Styles()[C->RopeStyle % ATCRope::Styles().Num()].Name, *K.KeyName(TEXT("Melee")));
 		else if (W->Kind == ETCWeaponKind::Scanner) H = TEXT("Hold fire on a Trollge to study it");
 		else if (W->Kind == ETCWeaponKind::Medkit) H = TEXT("Left: treat others   Right: treat yourself");
 		if (!H.IsEmpty()) P.Text(H, R, Y + 20, 10, Dim, 1.f);
@@ -251,9 +256,10 @@ void STCHud::Cross(FPen& P, const ATCCharacter* C) const
 {
 	const FVector2D O = P.Z * .5;
 	const FTCWeaponDef* W = C->Weapon();
+	const int32 Mode = C->ViewMode();                                   // looking at your own face there is nothing to aim at
 	if (C->Vehicle)
 	{
-		if (C->Vehicle->GunsOf(C->Seat).Num())
+		if (C->Vehicle->GunsOf(C->Seat).Num() && Mode != 2)
 		{
 			P.Arc(O, 17, 0, 6.2832, FLinearColor(1, 1, 1, .65f), 1.2f);
 			P.Rect(O.X - 1, O.Y - 1, 2, 2, Bad);
@@ -261,11 +267,11 @@ void STCHud::Cross(FPen& P, const ATCCharacter* C) const
 	}
 	else if (W && !C->bScoped && !C->bDown)
 	{
-		const bool bSight = C->bAim && W->Kind != ETCWeaponKind::Medkit && W->Kind != ETCWeaponKind::Manipulator && W->Kind != ETCWeaponKind::Throw && W->Kind != ETCWeaponKind::Melee && W->Kind != ETCWeaponKind::Designator;
-		if (!bSight)
+		const bool bSight = Mode == 0 && C->bAim && W->Kind != ETCWeaponKind::Medkit && !TCIsTool(W->Kind) && W->Kind != ETCWeaponKind::Throw && W->Kind != ETCWeaponKind::Melee && W->Kind != ETCWeaponKind::Designator;
+		if (!bSight && Mode != 2)
 		{
 			const FLinearColor Cc(1, 1, 1, .8f), Sh(0, 0, 0, .5f);
-			if (W->Kind == ETCWeaponKind::Manipulator || W->Kind == ETCWeaponKind::Melee || W->Kind == ETCWeaponKind::Medkit) { P.Rect(O.X - 2, O.Y - 2, 4, 4, Sh); P.Rect(O.X - 1, O.Y - 1, 2, 2, Cc); }
+			if (TCIsTool(W->Kind) || W->Kind == ETCWeaponKind::Melee || W->Kind == ETCWeaponKind::Medkit) { P.Rect(O.X - 2, O.Y - 2, 4, 4, Sh); P.Rect(O.X - 1, O.Y - 1, 2, 2, Cc); }
 			else
 			{
 				const double Gp = 5 + C->SpreadNow() * 5.2, Ln = 7;
@@ -312,7 +318,7 @@ void STCHud::Cross(FPen& P, const ATCCharacter* C) const
 	if (Ht < 1.1f)
 	{
 		const FVector D = -C->HurtDir;
-		const double Yaw = FMath::DegreesToRadians(FRotator::NormalizeAxis(D.Rotation().Yaw - C->GetControlRotation().Yaw)) - HALF_PI;
+		const double Yaw = FMath::DegreesToRadians(FRotator::NormalizeAxis(D.Rotation().Yaw - C->GetControlRotation().Yaw + (Mode == 2 ? 180.f : 0.f))) - HALF_PI;
 		FLinearColor Col = Bad;
 		Col.A = 1.f - Ht / 1.1f;
 		P.Arc(O, 120, Yaw - .32, Yaw + .32, Col, 7.f);
@@ -524,9 +530,42 @@ void STCHud::Vehicle(FPen& P, const ATCCharacter* C) const
 	P.Text(FString::Printf(TEXT("[%s] leave   [%s] seat   [%s] everyone out%s"), *K.KeyName(TEXT("Use")), *K.KeyName(TEXT("Seat")), *K.KeyName(TEXT("Deploy")), V->IsAir() ? *FString::Printf(TEXT("   [%s/%s] up / down"), *K.KeyName(TEXT("Jump")), *K.KeyName(TEXT("Crouch"))) : TEXT("")), P.Z.X * .5, P.Z.Y - 46, 11, Dim, .5f);
 }
 
+void STCHud::Roper(FPen& P, const ATCCharacter* C) const
+{
+	const UTCSettings& K = UTCSettings::Get();
+	const FTCRopeLook& L = C->RopeLook;
+	const double X = P.Z.X * .5 + 46, Y = P.Z.Y * .5 + 18, By = P.Z.Y - 46;
+	const TCHAR* Kind = ATCRope::Styles()[C->RopeStyle % ATCRope::Styles().Num()].Name;
+	if (const ATCRope* R = ATCRope::PendingOf(C))
+	{
+		const double D = L.bHit ? FVector::Dist(R->Spot(0), L.P) / 100 : R->Span() / 100;
+		const bool bSame = L.bHit && L.End.Same(R->A);
+		P.Text(!L.bHit ? FString(TEXT("Out of reach")) : bSame ? L.Name + TEXT(" (first end)") : L.Name, X, Y, 14, L.bHit && !bSame ? White : Warn, 0, true);
+		P.Text(FString::Printf(TEXT("%s, %.1f m%s"), Kind, D, C->RopeSlack > 0 ? *FString::Printf(TEXT(" + %.1f m slack"), C->RopeSlack / 100) : TEXT("")), X, Y + 21, 11, Dim);
+		P.Text(FString::Printf(TEXT("[%s] tie the second end   [%s] tie it to yourself   [wheel] slack   [%s] let go"), *K.KeyName(TEXT("Fire")), *K.KeyName(TEXT("Aim")), *K.KeyName(TEXT("Reload"))), P.Z.X * .5, By, 11, White, .5f);
+		return;
+	}
+	const ATCRope* R = C->Reeling.IsValid() ? C->Reeling.Get() : L.Rope.Get();
+	if (R)
+	{
+		P.Text(ATCRope::Styles()[R->Style % ATCRope::Styles().Num()].Name, X, Y, 14, White, 0, true);
+		P.Text(FString::Printf(TEXT("%.1f m%s"), R->Length / 100, R->Tight() ? TEXT(", tight") : TEXT("")), X, Y + 21, 11, Dim);
+		P.Text(FString::Printf(TEXT("[%s] hold to wind in   [wheel] longer / shorter   [%s] cut"), *K.KeyName(TEXT("Aim")), *K.KeyName(TEXT("Reload"))), P.Z.X * .5, By, 11, White, .5f);
+		return;
+	}
+	if (L.bHit) P.Text(L.Name, X, Y, 12, Dim, 0, true);
+	const bool bTied = L.bHit && L.End.Kind != ETCRopeEnd::World && ATCRope::CountOn(C, L.End.Actor, L.End.Troll) > 0;
+	FString S = FString::Printf(TEXT("[%s] shoot the first end   [%s] %s"), *K.KeyName(TEXT("Fire")), *K.KeyName(TEXT("Melee")), Kind);
+	if (bTied) S += FString::Printf(TEXT("   [%s] untie"), *K.KeyName(TEXT("Reload")));
+	else if (C->MyRope()) S += FString::Printf(TEXT("   [%s] hold to climb   [%s] untie yourself"), *K.KeyName(TEXT("Aim")), *K.KeyName(TEXT("Reload")));
+	if (Cast<ATCBuildable>(L.End.Actor)) S += FString::Printf(TEXT("   [%s] physics"), *K.KeyName(TEXT("Physics")));
+	P.Text(S, P.Z.X * .5, By, 11, Dim, .5f);
+}
+
 void STCHud::Builder(FPen& P, const ATCCharacter* C) const
 {
 	const FTCWeaponDef* W = C->Weapon();
+	if (W && W->Kind == ETCWeaponKind::Rope && !C->Vehicle) { Roper(P, C); return; }
 	if (!W || W->Kind != ETCWeaponKind::Manipulator || C->Vehicle) return;
 	const UTCSettings& K = UTCSettings::Get();
 	const FTCBuildState& B = C->Build;
@@ -589,6 +628,9 @@ void STCHud::Hints(FPen& P, const ATCCharacter* C) const
 	case 7: S = TEXT("Open Radio on your tablet and call somebody."); break;
 	case 8: S = FString::Printf(TEXT("Gather soldiers with %s. %s follow or hold, %s send them, %s formation."), *K.KeyName(TEXT("Muster")), *K.KeyName(TEXT("SquadFollow")), *K.KeyName(TEXT("SquadGo")), *K.KeyName(TEXT("SquadForm"))); break;
 	case 9: S = TEXT("A Humvee, a pickup and a quad are parked in front of the entrance."); break;
+	case 10: S = FString::Printf(TEXT("Press %s to see yourself from behind or from the front, also in vehicles."), *K.KeyName(TEXT("View"))); break;
+	case 11: S = FString::Printf(TEXT("This is a sandbox world: tap %s twice to fly."), *K.KeyName(TEXT("Jump"))); break;
+	case 12: S = TEXT("The rope gun ties two things together: shoot one, then the other. It works on people, too."); break;
 	default: return;
 	}
 	const float A = FMath::Clamp(float(Now - HintTime) * 1.5f, 0.f, 1.f);

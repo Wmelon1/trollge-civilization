@@ -8,6 +8,8 @@
 #include "TCFx.h"
 #include "TCGameState.h"
 #include "TCNpc.h"
+#include "TCNvidia.h"
+#include "Camera/PlayerCameraManager.h"
 #include "TCSettings.h"
 #include "TCTerrain.h"
 #include "TCTrollge.h"
@@ -149,6 +151,9 @@ void ATCPlayerController::PlayerTick(float Dt)
 {
 	Super::PlayerTick(Dt);
 	if (!IsLocalController()) return;
+	UTCSettings::Get().Watch();
+	// the world goes on behind the tablet, and so do the generated frames: every restart costs a moment of late controls
+	TCNv::Tick(Panel == ETCPanel::Pause);
 	ReadInput(Dt);
 	if (Panel == ETCPanel::Tablet && (Tab == ETCTab::People || Tab == ETCTab::Squads))
 	{
@@ -156,6 +161,20 @@ void ATCPlayerController::PlayerTick(float Dt)
 		if (PeopleWait <= 0.f) { PeopleWait = 1.5f; ServerWantPeople(); }
 	}
 	if (Panel == ETCPanel::Dialogue && (!TalkNpc.IsValid() || TalkNpc->bDead)) Close();
+}
+
+void ATCPlayerController::UpdateCameraManager(float Dt)
+{
+	Super::UpdateCameraManager(Dt);
+	if (!PlayerCameraManager || !IsLocalController()) return;
+	// another view, a teleport, a new life: tell the upscaler that this picture has nothing to do with the last one, or it blends the two
+	const FVector Eye = PlayerCameraManager->GetCameraLocation();
+	const FRotator Gaze = PlayerCameraManager->GetCameraRotation();
+	const double Step = FVector::Dist(Eye, LastEye);
+	const double Turn = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Gaze.Vector() | LastGaze.Vector(), -1.0, 1.0)));
+	if ((Step > 120.0 && Step > 15000.0 * Dt) || Turn > 70.0) PlayerCameraManager->SetGameCameraCutThisFrame();
+	LastEye = Eye;
+	LastGaze = Gaze;
 }
 
 void ATCPlayerController::ReadInput(float Dt)
@@ -177,12 +196,14 @@ void ATCPlayerController::ReadInput(float Dt)
 		if (Hit(TEXT("Help"))) { if (Panel == ETCPanel::Help) Close(); else Open(ETCPanel::Help); return; }
 		if (Hit(TEXT("Chat")) && !UiOpen()) { Open(ETCPanel::Chat); return; }
 		if (WasInputKeyJustPressed(EKeys::F3)) bStats = !bStats;
+		if (C && Hit(TEXT("View"))) C->CycleView();
 	}
 	if (!C) return;
 	if (UiOpen())
 	{
 		// the world keeps turning, but the hands are busy
 		C->bSprint = false;
+		C->FlyLift = 0.f;
 		return;
 	}
 
@@ -203,12 +224,16 @@ void ATCPlayerController::ReadInput(float Dt)
 		if (Mv.Pitch < 0) C->Climb.Y = FMath::Max(0.0, C->Climb.Y + Mv.Pitch);
 		if (FMath::Abs(Mv.Yaw) > .01) C->Climb.X = 0;
 	}
+	if (FMath::Abs(MX) + FMath::Abs(MY) > .01f || Stick.SizeSquared() > .03) C->LookIdle = 0.f;
 	SetControlRotation(R);
 
 	const float LX = GetInputAnalogKeyState(EKeys::Gamepad_LeftX), LY = GetInputAnalogKeyState(EKeys::Gamepad_LeftY);
 	const float Fw = FMath::Clamp((Down(TEXT("Forward")) ? 1.f : 0.f) - (Down(TEXT("Back")) ? 1.f : 0.f) + (FMath::Abs(LY) > .2f ? LY : 0.f), -1.f, 1.f);
 	const float Rt = FMath::Clamp((Down(TEXT("Right")) ? 1.f : 0.f) - (Down(TEXT("Left")) ? 1.f : 0.f) + (FMath::Abs(LX) > .2f ? LX : 0.f), -1.f, 1.f);
 	const bool bJump = Down(TEXT("Jump")) || IsInputKeyDown(EKeys::Gamepad_FaceButton_Bottom);
+#if !UE_BUILD_SHIPPING
+	if (!C->ForceMove.IsZero()) { C->AddMovementInput(FRotator(0, R.Yaw, 0).Vector(), C->ForceMove.X); C->AddMovementInput(FRotationMatrix(FRotator(0, R.Yaw, 0)).GetUnitAxis(EAxis::Y), C->ForceMove.Y); }
+#endif
 
 	if (Hit(TEXT("Use")) || WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Left)) C->Interact();
 
@@ -234,7 +259,7 @@ void ATCPlayerController::ReadInput(float Dt)
 			D.Lift = (bJump ? 1.f : 0.f) - (Down(TEXT("Crouch")) ? 1.f : 0.f);
 			D.bBrake = bJump && !C->Vehicle->IsAir();
 		}
-		C->SetTrigger(Down(TEXT("Fire")) || C->bForceFire);
+		C->SetTrigger(Down(TEXT("Fire")) || Hit(TEXT("Fire")) || C->bForceFire);
 		if (Hit(TEXT("Aim"))) C->SetAlt(true);
 		if (Up(TEXT("Aim"))) C->SetAlt(false);
 		if (Hit(TEXT("Seat"))) C->ServerSeat(-1);
@@ -247,22 +272,38 @@ void ATCPlayerController::ReadInput(float Dt)
 	const FRotationMatrix M(FRotator(0, R.Yaw, 0));
 	if (Fw != 0) C->AddMovementInput(M.GetUnitAxis(EAxis::X), Fw);
 	if (Rt != 0) C->AddMovementInput(M.GetUnitAxis(EAxis::Y), Rt);
-	if (Hit(TEXT("Jump")) || WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom)) { if (C->bIsCrouched) C->UnCrouch(); else C->Jump(); }
+	if (Hit(TEXT("Jump")) || WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom))
+	{
+		// in a sandbox world two quick taps switch flying on and off
+		const double T = FPlatformTime::Seconds();
+		const bool bTwice = T - JumpTap < .36;
+		JumpTap = bTwice ? 0.0 : T;
+		if (bTwice && C->CanFly()) C->SetFly(!C->bFly);
+		else if (C->bFly) {}
+		else if (C->bIsCrouched) C->UnCrouch();
+		else C->Jump();
+	}
 	if (Up(TEXT("Jump"))) C->StopJumping();
-	const bool bTool = W && W->Kind == ETCWeaponKind::Manipulator;
-	if (Hit(TEXT("Crouch"))) { if (C->bIsCrouched) C->UnCrouch(); else C->Crouch(); }
-	const bool bWantSprint = Down(TEXT("Sprint")) && Fw > .3f && C->Stamina > 2.f && !C->bIsCrouched;
+	if (!C->bForceLift) C->FlyLift = C->bFly ? (bJump ? 1.f : 0.f) - (Down(TEXT("Crouch")) ? 1.f : 0.f) : 0.f;
+	const bool bTool = W && W->Kind == ETCWeaponKind::Manipulator, bRope = W && W->Kind == ETCWeaponKind::Rope;
+	if (Hit(TEXT("Crouch")) && !C->bFly) { if (C->bIsCrouched) C->UnCrouch(); else C->Crouch(); }
+	const bool bWantSprint = Down(TEXT("Sprint")) && (C->bFly || (Fw > .3f && C->Stamina > 2.f && !C->bIsCrouched));
 	const bool bWasAim = C->bAim, bWasSprint = C->bSprint, bWasLamp = C->bLamp;
-	C->bSprint = bWantSprint && !(bWasSprint == false && C->Stamina < 18.f);
+	C->bSprint = (bWantSprint && (C->bFly || bWasSprint || C->Stamina >= 18.f)) || C->ForceMove.Z > 0;
 	if (Down(TEXT("Sprint")) && Fw > .3f && C->bIsCrouched) C->UnCrouch();
-	C->SetTrigger(C->bForceFire || Down(TEXT("Fire")) || GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis) > .4f);
-	const bool bAlt = C->bForceAim || Down(TEXT("Aim")) || GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis) > .4f;
+	C->SetTrigger(C->bForceFire || Down(TEXT("Fire")) || Hit(TEXT("Fire")) ||        // a quick click between two frames counts
+		 GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis) > .4f);
+	const bool bAlt = C->bForceAim || Down(TEXT("Aim")) || Hit(TEXT("Aim")) || GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis) > .4f;
 	C->SetAlt(bAlt);
 	if (Hit(TEXT("Lamp"))) { C->bLamp = !C->bLamp; C->ServerPose(C->bAim, C->bSprint, C->bLamp); C->Lamp->SetVisibility(C->bLamp); if (UTCFx* Fx = UTCFx::Get(this)) Fx->Play2D(TEXT("Tick"), .4f, .8f); }
 	if (bWasAim != C->bAim || bWasSprint != C->bSprint || bWasLamp != C->bLamp) C->ServerPose(C->bAim, C->bSprint, C->bLamp);
 	if (bTool)
 	{
 		for (const TCHAR* A : {TEXT("Reload"), TEXT("Tilt"), TEXT("Grid"), TEXT("Physics"), TEXT("Copy"), TEXT("Delete"), TEXT("Melee")}) if (Hit(A)) C->BuildKey(A);
+	}
+	else if (bRope)
+	{
+		for (const TCHAR* A : {TEXT("Reload"), TEXT("Physics"), TEXT("Melee")}) if (Hit(A)) C->RopeKey(A);
 	}
 	else
 	{
@@ -274,6 +315,7 @@ void ATCPlayerController::ReadInput(float Dt)
 	if (Wh != 0)
 	{
 		if (bTool && (!C->Build.Id.IsNone() || C->Build.Held.IsValid())) C->BuildWheel(Wh, Down(TEXT("Sprint")));
+		else if (bRope && C->RopeWheel(Wh)) {}
 		else if (W && W->Kind == ETCWeaponKind::Designator && C->bAim) C->Designate = (C->Designate - int32(Wh) + 10) % 10;
 		else C->Cycle(Wh > 0 ? -1 : 1);
 	}

@@ -170,6 +170,7 @@ void FTCAnimProxy::Update(float Dt)
 	CrouchW = Damp(CrouchW, In.Crouch, 9.f, Dt);
 	KickNow = FMath::Max(Damp(KickNow, 0.f, 13.f, Dt), In.Kick);
 	HandW = Damp(HandW, In.bLeftHand ? 1.f : 0.f, 12.f, Dt);
+	LowW = Damp(LowW, In.Low, In.Low < LowW ? 18.f : 5.f, Dt);           // up in a flash, down at leisure
 	PitchNow = Damp(PitchNow, In.AimPitch, 14.f, Dt);
 	YawNow = Damp(YawNow, In.LookYaw, 5.f, Dt);
 	HeadPitch = Damp(HeadPitch, In.LookPitch, 5.f, Dt);
@@ -229,11 +230,18 @@ void FTCAnimProxy::CacheIndices(const FBoneContainer& BC)
 	}
 	Serial = BC.GetSerialNumber();
 	NumBones = BC.GetCompactPoseNumBones();
-	static const TCHAR* N[MaxB] = {TEXT("pelvis"), TEXT("spine_01"), TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04"), TEXT("spine_05"), TEXT("neck_01"), TEXT("neck_02"), TEXT("head"), TEXT("hand_r"), TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"), TEXT("thigh_l"), TEXT("calf_l"), TEXT("foot_l"), TEXT("thigh_r"), TEXT("calf_r"), TEXT("foot_r")};
+	static const TCHAR* N[MaxB] = {TEXT("pelvis"), TEXT("spine_01"), TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04"), TEXT("spine_05"), TEXT("neck_01"), TEXT("neck_02"), TEXT("head"), TEXT("hand_r"), TEXT("upperarm_l"), TEXT("lowerarm_l"), TEXT("hand_l"), TEXT("thigh_l"), TEXT("calf_l"), TEXT("foot_l"), TEXT("thigh_r"), TEXT("calf_r"), TEXT("foot_r"), TEXT("upperarm_r")};
 	for (int32 i = 0; i < MaxB; ++i)
 	{
 		const int32 MI = BC.GetPoseBoneIndexForBoneName(N[i]);
 		B[i] = MI != INDEX_NONE ? BC.MakeCompactPoseIndex(FMeshPoseBoneIndex(MI)).GetInt() : INDEX_NONE;
+	}
+	for (int32 k = 0; k < 3; ++k)
+	{
+		if (B[Neck1 + k] == INDEX_NONE) continue;
+		FTransform T = BC.GetRefPoseTransform(FCompactPoseBoneIndex(B[Neck1 + k]));
+		for (FCompactPoseBoneIndex P = BC.GetParentBoneIndex(FCompactPoseBoneIndex(B[Neck1 + k])); P.IsValid(); P = BC.GetParentBoneIndex(P)) T = T * BC.GetRefPoseTransform(P);
+		Straight[k] = T.GetRotation();
 	}
 	Upper.Init(0.f, NumBones);
 	for (int32 i = 0; i < NumBones; ++i)
@@ -385,12 +393,23 @@ bool FTCAnimProxy::Evaluate(FPoseContext& Output)
 		Rotate(B[Spine1], FQuat(RightAx, FMath::DegreesToRadians(-14.f * CrouchW)));
 	}
 	const float Br = FMath::Sin(Breath) * .45f * (1.f - MoveW);
-	const float SpinePitch = (bAim ? PitchNow : PitchNow * .25f) + KickNow * 5.f + Br;
+	const float SpinePitch = (bAim ? PitchNow * (1.f - .7f * LowW) : PitchNow * .25f) + KickNow * 5.f + Br;
 	for (int32 i = Spine2; i <= Spine5; ++i)
 	{
 		Rotate(B[i], FQuat(RightAx, FMath::DegreesToRadians(SpinePitch * .25f)));
 	}
-	const float Yaw = FMath::Clamp(YawNow, -72.f, 72.f), Pit = FMath::Clamp(HeadPitch + (bAim ? 0.f : PitchNow * .5f), -40.f, 40.f);
+	if (LowW > .02f && bAim)
+	{
+		// eyes off the sight, chin up
+		for (int32 k = 0; k < 3; ++k)
+		{
+			if (B[Neck1 + k] == INDEX_NONE) continue;
+			FTransform T = CS.GetComponentSpaceTransform(CI(B[Neck1 + k]));
+			T.SetRotation(FQuat::Slerp(T.GetRotation(), Straight[k], LowW * (k == 2 ? .94f : .55f)).GetNormalized());
+			CS.SetComponentSpaceTransform(CI(B[Neck1 + k]), T);
+		}
+	}
+	const float Yaw = FMath::Clamp(YawNow, -72.f, 72.f), Pit = FMath::Clamp(HeadPitch + PitchNow * (bAim ? .6f * LowW : .5f), -40.f, 40.f);
 	if (FMath::Abs(Yaw) > .5f || FMath::Abs(Pit) > .5f)
 	{
 		for (int32 i = Neck1; i <= Head; ++i)
@@ -398,6 +417,15 @@ bool FTCAnimProxy::Evaluate(FPoseContext& Output)
 			// positive yaw looks to the character's right
 			Rotate(B[i], FQuat(FVector::UpVector, FMath::DegreesToRadians(Yaw * .333f)) * FQuat(RightAx, FMath::DegreesToRadians(Pit * .333f)));
 		}
+	}
+	if (LowW > .02f && bAim)
+	{
+		// both arms turn about the shoulders, so the hands stay together on the weapon
+		const bool bPistol = In.Stance == ETCStance::Pistol;
+		const float K = LowW * (1.f - .45f * JogW) * (1.f - .4f * AirW) * (Shot.Seq && Shot.bUpper && !Shot.Seq->IsValidAdditive() ? 1.f - Shot.W : 1.f);
+		const FQuat Q = FQuat(FVector::UpVector, FMath::DegreesToRadians(bPistol ? 0.f : -15.f * K)) * FQuat(RightAx, FMath::DegreesToRadians((bPistol ? -52.f : -42.f) * K));
+		Rotate(B[UpArmR], Q);
+		Rotate(B[UpArmL], Q);
 	}
 	if (HandW > .02f && B[HandR] != INDEX_NONE && B[HandL] != INDEX_NONE && !In.LeftFromRight.ContainsNaN())
 	{
@@ -539,4 +567,47 @@ bool FTCArmsProxy::Evaluate(FPoseContext& Output)
 	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPosesSafe(CS, Output.Pose);
 	Output.Pose.NormalizeRotations();
 	return true;
+}
+
+// ------------------------------------------------------------------ falls
+bool TCFall::Start(USkeletalMeshComponent* M, const FVector& Push)
+{
+	if (!M || !M->GetPhysicsAsset() || M->IsSimulatingPhysics()) return true;
+	static TArray<double> Until;
+	const double Now = FPlatformTime::Seconds();
+	Until.RemoveAll([Now](double T) { return T < Now; });
+	if (Until.Num() >= 18) return false;
+	Until.Add(Now + 4.0);
+	M->SetCollisionObjectType(ECC_PhysicsBody);
+	M->SetCollisionResponseToAllChannels(ECR_Ignore);
+	M->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+	M->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
+	M->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
+	M->SetEnableGravity(true);
+	M->SetSimulatePhysics(true);
+	M->SetAllBodiesPhysicsBlendWeight(1.f);
+	M->SetPhysicsLinearVelocity(Push);
+	M->WakeAllRigidBodies();
+	return true;
+}
+
+void TCFall::Settle(USkeletalMeshComponent* M)
+{
+	if (!M || !M->IsSimulatingPhysics()) return;
+	M->bPauseAnims = true;
+	M->bNoSkeletonUpdate = true;
+	M->PutAllRigidBodiesToSleep();
+}
+
+void TCFall::Stop(USkeletalMeshComponent* M, USceneComponent* Parent, const FTransform& Relative)
+{
+	if (!M) return;
+	M->bPauseAnims = false;
+	M->bNoSkeletonUpdate = false;
+	if (!M->IsSimulatingPhysics()) return;
+	M->SetSimulatePhysics(false);
+	M->SetAllBodiesPhysicsBlendWeight(0.f);
+	M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	M->AttachToComponent(Parent, FAttachmentTransformRules::KeepWorldTransform);
+	M->SetRelativeTransform(Relative);
 }

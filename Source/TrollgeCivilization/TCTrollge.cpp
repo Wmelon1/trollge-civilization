@@ -414,6 +414,17 @@ void ATCTrollgeManager::Update(int32 I, float Dt)
 			}
 		}
 	}
+	T.Tight = FMath::Max(0.f, T.Tight - Dt);
+	if (T.bHang && (T.State == ETCTrollState::Reforming || T.State == ETCTrollState::Mutating))
+	{
+		// killed on the rope: the puddle belongs on the ground, not in the air
+		const float F = FloorOf(FVector(T.P), T.Phase);
+		T.P.Z = FMath::Max(F, T.P.Z - 1100.f * Dt);
+		T.HangWas = T.P;
+		T.TiltQ = FQuat4f::Identity;
+		if (T.P.Z <= F + 1.f) T.bHang = false;
+	}
+	if (T.bHang && T.State != ETCTrollState::Reforming && T.State != ETCTrollState::Mutating) { Hang(T, Dt); return; }
 	switch (T.State)
 	{
 	case ETCTrollState::Reforming:
@@ -856,6 +867,68 @@ void ATCTrollgeManager::Move(FTCTroll& T, int32 I, const FVector2D& InDir, float
 	Q.Y = FMath::Clamp(Q.Y, -395000.0, 395000.0);
 	T.Vel = FVector3f((Q - P) / FMath::Max(Dt, .001f));
 	T.P = FVector3f(Q);
+}
+
+// ------------------------------------------------------------------ on a rope
+float ATCTrollgeManager::FloorOf(const FVector& P, ETCPhase Phase) const
+{
+	float F = Terrain->Height(P.X, P.Y);
+	FHitResult H;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(TrollRope), false);
+	if (GetWorld()->LineTraceSingleByChannel(H, P + FVector(0, 0, Phase == ETCPhase::Tangled ? 240 : 90), P - FVector(0, 0, 500), TrollChannel, Q) && H.ImpactNormal.Z > .5f) F = FMath::Max(F, float(H.ImpactPoint.Z));
+	return F;
+}
+
+void ATCTrollgeManager::RopePull(uint32 Id, const FVector& Delta, const FVector& Dir, float Dt)
+{
+	const int32 I = IndexOf(Id);
+	if (!Trolls.IsValidIndex(I) || Dt <= 0.f) return;
+	FTCTroll& T = Trolls[I];
+	T.Tight = .3f;
+	T.Pull = FVector3f(Dir);
+	FVector N = FVector(T.P) + Delta;
+	if (T.State == ETCTrollState::Leap)
+	{
+		const double Out = FVector(T.Vel) | Dir;
+		if (Out < 0) T.Vel -= FVector3f(Dir * Out);
+	}
+	else if (!T.bHang)
+	{
+		const float F = FloorOf(N, T.Phase);
+		if ((Delta.Z > 0 && N.Z > F + 14.f) || Delta.Size() / Dt > 1100.0) { T.bHang = true; T.Calm = 0.f; T.HangWas = T.P; }
+		else
+		{
+			FHitResult H;
+			FCollisionQueryParams Q(SCENE_QUERY_STAT(TrollRope), false);
+			const FVector Up(0, 0, T.Phase == ETCPhase::Tangled ? 160 : 75);
+			if (GetWorld()->LineTraceSingleByChannel(H, FVector(T.P) + Up, FVector(N.X, N.Y, T.P.Z) + Up + Delta.GetSafeNormal2D() * 25.0, TrollChannel, Q) && H.ImpactNormal.Z < .5f) { N.X = T.P.X; N.Y = T.P.Y; }
+			N.Z = F;
+			T.bOffTerrain = F > Terrain->Height(N.X, N.Y) + 25.f;
+		}
+	}
+	T.P = FVector3f(N);
+}
+
+void ATCTrollgeManager::Hang(FTCTroll& T, float Dt)
+{
+	FVector V = ((FVector(T.P) - FVector(T.HangWas)) / FMath::Max(Dt, .004f)).GetClampedToMaxSize(7000.0);
+	V *= FMath::Exp(-.2 * Dt);
+	V.Z -= 980.0 * Dt;
+	const FVector A(T.P), Up(0, 0, 60);
+	FVector B = A + V * Dt;
+	FHitResult H;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(TrollRope), false);
+	if (GetWorld()->LineTraceSingleByChannel(H, A + Up, B + Up, TrollChannel, Q) && H.ImpactNormal.Z < .5f) { V -= H.ImpactNormal * FMath::Min(0.0, V | H.ImpactNormal) * 1.2; B = A + V * Dt; }
+	const float F = FloorOf(B, T.Phase);
+	const bool bFloor = B.Z <= F + 1.f;
+	if (bFloor) { B.Z = F; V.Z = FMath::Max(0.0, V.Z); const double K = FMath::Exp(-2.6 * Dt); V.X *= K; V.Y *= K; }
+	T.P = FVector3f(B);
+	T.HangWas = FVector3f(B - V * Dt);
+	T.bOffTerrain = B.Z > Terrain->Height(B.X, B.Y) + 25.f;
+	const FQuat4f Want = T.Tight > 0.f && !(bFloor && V.SizeSquared() < 40000.0) ? FQuat4f::FindBetweenNormals(FVector3f::UpVector, T.Pull.GetSafeNormal()) : bFloor ? FQuat4f::Identity : T.TiltQ;
+	T.TiltQ = FQuat4f::Slerp(T.TiltQ, Want, FMath::Min(1.f, Dt * 5.f)).GetNormalized();
+	T.Calm = bFloor && V.SizeSquared() < FMath::Square(160.0) ? T.Calm + Dt : 0.f;
+	if (T.Calm > .7f) { T.bHang = false; T.TiltQ = FQuat4f::Identity; T.Think = 0.f; T.Goal = FVector2f(T.P.X, T.P.Y); }
 }
 
 bool ATCTrollgeManager::TryLeap(FTCTroll& T, const FVector& To, float MaxRange)
@@ -1852,8 +1925,19 @@ void ATCTrollgeManager::Render(float Dt)
 			T.PrevP = T.P;
 			T.PrevYaw = T.Yaw;
 		}
-		X[K].Add(FTransform(FRotator(0, T.Yaw, 0), P, Sc));
-		Prev[K].Add(FTransform(FRotator(0, T.PrevYaw, 0), FVector(T.PrevP), Sc));
+		if (T.bHang)
+		{
+			// tilted about the knot, not about the feet
+			const FQuat Q(T.TiltQ);
+			const FVector H(0, 0, BodyHeight(T.Phase) * .58), Off = H - Q.RotateVector(H);
+			X[K].Add(FTransform(Q * FQuat(FRotator(0, T.Yaw, 0)), P + Off, Sc));
+			Prev[K].Add(FTransform(Q * FQuat(FRotator(0, T.PrevYaw, 0)), FVector(T.PrevP) + Off, Sc));
+		}
+		else
+		{
+			X[K].Add(FTransform(FRotator(0, T.Yaw, 0), P, Sc));
+			Prev[K].Add(FTransform(FRotator(0, T.PrevYaw, 0), FVector(T.PrevP), Sc));
+		}
 		T.PrevP = T.P;
 		T.PrevYaw = T.Yaw;
 		D[K].Append({T.Flash, T.Burn > 0.f ? 1.f : 0.f, IsHostile(T.Phase) ? 1.f : .5f, FMath::Clamp(T.Freeze, 0.f, 1.f)});

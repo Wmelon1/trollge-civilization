@@ -9,6 +9,7 @@
 #include "TCOffice.h"
 #include "TCPlayerController.h"
 #include "TCSave.h"
+#include "TCScatter.h"
 #include "TCSettings.h"
 #include "TCSky.h"
 #include "TCTerrain.h"
@@ -22,6 +23,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMeshSocket.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
@@ -44,6 +46,7 @@ ATCCharacter::ATCCharacter(const FObjectInitializer& OI) : Super(OI)
 	M->MaxWalkSpeedCrouched = 170.f;
 	M->MaxAcceleration = 2600.f;
 	M->BrakingDecelerationWalking = 2100.f;
+	M->BrakingDecelerationFlying = 4200.f;
 	M->GroundFriction = 7.5f;
 	M->JumpZVelocity = 460.f;
 	M->AirControl = .32f;
@@ -92,6 +95,23 @@ ATCCharacter::ATCCharacter(const FObjectInitializer& OI) : Super(OI)
 	GunTP->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	GunTP->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::WorldSpaceRepresentation;
 	GunTP->bCastHiddenShadow = true;
+
+	// the grapple sits in the muzzle of the rope gun until it is shot
+	HookFP = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("HookFP"));
+	HookFP->SetupAttachment(GunFP);
+	HookFP->SetOnlyOwnerSee(true);
+	HookFP->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	HookFP->SetCastShadow(false);
+	HookFP->bReceivesDecals = false;
+	HookFP->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::FirstPerson;
+	HookFP->bVisibleInRayTracing = false;
+	HookFP->SetVisibility(false);
+	HookTP = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("HookTP"));
+	HookTP->SetupAttachment(GunTP);
+	HookTP->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	HookTP->FirstPersonPrimitiveType = EFirstPersonPrimitiveType::WorldSpaceRepresentation;
+	HookTP->bCastHiddenShadow = true;
+	HookTP->SetVisibility(false);
 
 	Lamp = CreateDefaultSubobject<USpotLightComponent>(TEXT("Lamp"));
 	Lamp->SetupAttachment(Camera);
@@ -162,6 +182,7 @@ void ATCCharacter::BeginPlay()
 	{
 		Ghost->SetMaterial(0, G);
 	}
+	OnCharacterMovementUpdated.AddDynamic(this, &ATCCharacter::OnMoved);
 }
 
 void ATCCharacter::EndPlay(const EEndPlayReason::Type Reason)
@@ -310,6 +331,16 @@ void ATCCharacter::OnRep_Down()
 	}
 	else M->SetMovementMode(MOVE_Walking);
 	if (UTCAnim* A = Cast<UTCAnim>(GetMesh()->GetAnimInstance())) A->SetActivity(bDown ? FName(TEXT("Death_1")) : NAME_None, !bDown, 1.f, .15f);
+	if (bDown)
+	{
+		if (!GetMesh()->IsSimulatingPhysics()) BodyAt = GetMesh()->GetRelativeTransform();
+		GetWorldTimerManager().SetTimer(FallTimer, FTimerDelegate::CreateWeakLambda(this, [this] { if (bDown) TCFall::Start(GetMesh(), GetActorForwardVector() * 60.0); }), .42f, false);
+	}
+	else
+	{
+		GetWorldTimerManager().ClearTimer(FallTimer);
+		TCFall::Stop(GetMesh(), GetCapsuleComponent(), BodyAt);
+	}
 }
 
 void ATCCharacter::Landed(const FHitResult& Hit)
@@ -360,12 +391,30 @@ void ATCCharacter::TickNeeds(float Dt)
 	if (Health <= 0.f) GoDown();
 }
 
+/** Nobody falls out of the world: far below the ground and below every basement means something went wrong. */
+void ATCCharacter::CatchFall(float Dt)
+{
+	FallCheck -= Dt;
+	if (FallCheck > 0.f || Vehicle) return;
+	FallCheck = .7f;
+	const UTCTerrain* T = UTCTerrain::Get(this);
+	const FVector P = GetActorLocation();
+	const ATCOffice* O = ATCOffice::Closest(this, P, 20000.f);
+	if (!T || P.Z > T->Height(P.X, P.Y) - 700.f) return;
+	if (O && P.Z > O->GetActorLocation().Z + TCPlan::Lowest(O->Rooms) * TC::Storey - 500.f && O->RoomAt(P)) return;       // a proper basement
+	if (O && P.Z > O->GetActorLocation().Z + TCPlan::Lowest(O->Rooms) * TC::Storey - 900.f && !GetCharacterMovement()->IsFalling()) return;
+	const FVector E = O && O->Plan.Entrances.Num() ? O->ToWorld(O->Plan.Entrances[0] + O->Plan.Entrances[0].GetSafeNormal2D() * 300.0) : P;
+	TeleportTo(T->Ground(E.X, E.Y, 110.f), GetActorRotation(), false, true);
+	GetCharacterMovement()->StopMovementImmediately();
+	ClientNote(TEXT("You find your way back to the surface."), 0);
+}
+
 // ------------------------------------------------------------------ frame
 void ATCCharacter::Tick(float Dt)
 {
 	Super::Tick(Dt);
 	if (!bBody) MakeBody();
-	if (HasAuthority()) TickNeeds(Dt);
+	if (HasAuthority()) { TickNeeds(Dt); CatchFall(Dt); }
 	const ATCGameState* GS = ATCGameState::Get(this);
 	const bool bLocal = IsLocallyControlled();
 	UCharacterMovementComponent* M = GetCharacterMovement();
@@ -374,6 +423,8 @@ void ATCCharacter::Tick(float Dt)
 	const FTCWeaponDef* W = Weapon();
 	const float Heavy = W && (W->Id == TEXT("Minigun") || W->Id == TEXT("RocketLauncher")) ? .84f : 1.f;
 	M->MaxWalkSpeed = (bSprint && !bAim ? 640.f : bAim ? 210.f : 370.f) * Exo * Tired * Heavy;
+	M->MaxFlySpeed = bSprint ? 3400.f : bAim ? 420.f : 1150.f;
+	if (bFly) TickFly();
 	M->JumpZVelocity = GS && GS->HasTech(TEXT("sup_exo")) ? 640.f : 460.f;
 	if (bLocal)
 	{
@@ -382,9 +433,10 @@ void ATCCharacter::Tick(float Dt)
 			TickWeapon(Dt);
 			TickFocus();
 			TickBuild(Dt);
+			TickRope(Dt);
 		}
 		TickVehicle(Dt);
-		const bool bRun = bSprint && M->Velocity.SizeSquared2D() > 90000.f && !Vehicle;
+		const bool bRun = bSprint && M->Velocity.SizeSquared2D() > 90000.f && !Vehicle && !bFly;
 		Stamina = FMath::Clamp(Stamina + (bRun ? -11.f : 17.f) * Dt, 0.f, 100.f);
 		if (GS && GS->Sky)
 		{
@@ -400,9 +452,11 @@ void ATCCharacter::Tick(float Dt)
 	{
 		const FVector L = GetActorRotation().UnrotateVector(Vehicle ? FVector::ZeroVector : GetVelocity());
 		A->In.Move = FVector2f(L.X, L.Y);
-		A->In.bAir = M->IsFalling() && !Vehicle;
+		A->In.bAir = (M->IsFalling() || M->IsFlying()) && !Vehicle;
 		A->In.Crouch = bIsCrouched ? 1.f : 0.f;
 		A->In.AimPitch = FRotator::NormalizeAxis(GetBaseAimRotation().Pitch);
+		if (bAim || bTrigger || !Build.Id.IsNone() || Build.Held.IsValid()) StayReady(1.1f);
+		A->In.Low = GetWorld()->GetTimeSeconds() < ReadyUntil ? 0.f : 1.f;
 		A->In.Stance = W && !Vehicle ? (W->bPistolPose || W->Kind == ETCWeaponKind::Melee ? ETCStance::Pistol : ETCStance::Rifle) : ETCStance::Unarmed;
 		if (!bDown) A->SetActivity(Vehicle ? (Seat == 0 ? FName(TEXT("Drive")) : Vehicle->GunsOf(Seat).Num() ? FName(TEXT("Gunner")) : FName(TEXT("SitIdle"))) : NAME_None);
 	}
@@ -456,12 +510,13 @@ void ATCCharacter::TickView(float Dt)
 
 	// ---- weapon placement in camera space
 	const FTCWeaponDef* W = Weapon();
-	const bool bShow = W && !Vehicle && !bDown && !(PC() && PC()->Panel == ETCPanel::Tablet);
+	const bool bUse = W && !Vehicle && !bDown && !(PC() && PC()->Panel == ETCPanel::Tablet);
+	const bool bShow = bUse && ViewMode() == 0;
 	if (Arms->IsVisible() != bShow) { Arms->SetVisibility(bShow); GunFP->SetVisibility(bShow); }
-	if (!bShow) return;
+	if (!bUse) { bScoped = false; return; }
 	const bool bPistol = W->bPistolPose;
 	const bool bMelee = W->Kind == ETCWeaponKind::Melee;
-	const bool bWantAim = bAim && !bSprint && ReloadLeft <= 0.f && SwapLeft <= 0.f && W->Kind != ETCWeaponKind::Manipulator && !bMelee && W->Kind != ETCWeaponKind::Medkit && W->Kind != ETCWeaponKind::Throw;
+	const bool bWantAim = bAim && !bSprint && ReloadLeft <= 0.f && SwapLeft <= 0.f && !TCIsTool(W->Kind) && !bMelee && W->Kind != ETCWeaponKind::Medkit && W->Kind != ETCWeaponKind::Throw;
 	AimT = FMath::FInterpTo(AimT, bWantAim ? 1.f : 0.f, Dt, W->Id == TEXT("Sniper") || W->Id == TEXT("LMG") ? 9.f : 14.f);
 	SprintT = FMath::FInterpTo(SprintT, bSprint && Sp > 300 && bGround && !bTrigger && ReloadLeft <= 0 ? 1.f : 0.f, Dt, 9.f);
 	SwapT = FMath::FInterpTo(SwapT, SwapLeft > 0.f ? 1.f : 0.f, Dt, 16.f);
@@ -476,6 +531,7 @@ void ATCCharacter::TickView(float Dt)
 	else if (W->Id == TEXT("LMG") || W->Id == TEXT("Flamethrower") || W->Id == TEXT("Cryo") || W->Id == TEXT("Tesla") || W->Id == TEXT("Plasma")) Hip = FVector(36, 13, -21);
 	else if (W->Id == TEXT("RocketLauncher")) Hip = FVector(28, 15, -14);
 	else if (W->Kind == ETCWeaponKind::Manipulator) Hip = FVector(38, 13, -20);
+	else if (W->Kind == ETCWeaponKind::Rope) Hip = FVector(41, 16, -31);
 	else if (bMelee) { Hip = FVector(45, 17, -15); HipR = FRotator(-24, -28, -8); }
 	else if (W->Kind == ETCWeaponKind::Throw) { Hip = FVector(44, 11, -10.5); HipR = FRotator(10, -20, 0); }
 	else if (W->Kind == ETCWeaponKind::Medkit) { Hip = FVector(47, 8, -13); }
@@ -550,7 +606,7 @@ void ATCCharacter::TickView(float Dt)
 		const float Go = FMath::SmoothStep(0.f, .35f, T) * (1.f - FMath::SmoothStep(.6f, 1.f, T));
 		P += FVector(26, -9, 10) * Go;
 		Q = FRotator(-50 * Go, -10 * Go, 0).Quaternion() * Q;
-		GunFP->SetVisibility(T < .2f || T > .85f);
+		GunFP->SetVisibility(bShow && (T < .2f || T > .85f));
 	}
 	else if (W->Kind == ETCWeaponKind::Throw && bTrigger) P += FVector(-15, 5, 7) * FMath::Min(1.f, HoldTime * 4.f);
 
@@ -578,7 +634,7 @@ void ATCCharacter::TickView(float Dt)
 	}
 	bScoped = W->ZoomFov < 26.f && AimT > .86f && W->Kind != ETCWeaponKind::Designator;
 	if (bScoped) { GunFP->SetVisibility(false); Arms->SetVisibility(false); }
-	else if (ThrowLeft <= 0.f && !GunFP->IsVisible()) { GunFP->SetVisibility(true); Arms->SetVisibility(true); }
+	else if (bShow && ThrowLeft <= 0.f && !GunFP->IsVisible()) { GunFP->SetVisibility(true); Arms->SetVisibility(true); }
 }
 
 void ATCCharacter::CalcCamera(float Dt, FMinimalViewInfo& Out)
@@ -597,11 +653,180 @@ void ATCCharacter::CalcCamera(float Dt, FMinimalViewInfo& Out)
 	Camera->SetFieldOfView(FovNow);
 	Camera->SetFirstPersonFieldOfView(FMath::Lerp(64.f, 54.f, AimT));
 	Camera->GetCameraView(Dt, Out);
+	const int32 Mode = ViewMode();
+	Lamp->SetVolumetricScatteringIntensity(Mode == 2 ? .06f : 1.f);            // no dazzling fog in front of the own face
+	if (Mode) ThirdPerson(Dt, Mode, Out);
+	else { ThirdDist = ThirdSide = 0.f; }
+	// a drone pilot can look at himself
+	ShowBody(Mode != 0 || (Vehicle && Vehicle->Id == TEXT("Drone")), Mode != 0 && !Vehicle && ThirdDist < 62.f);
+}
+
+void ATCCharacter::StayReady(float Seconds) { ReadyUntil = FMath::Max(ReadyUntil, float(GetWorld()->GetTimeSeconds()) + Seconds); }
+
+// ------------------------------------------------------------------ views
+int32 ATCCharacter::ViewMode() const
+{
+	if (!IsLocallyControlled() || bScoped) return 0;
+	return FMath::Clamp(UTCSettings::Get().View, 0, 2);
+}
+
+void ATCCharacter::CycleView()
+{
+	UTCSettings& S = UTCSettings::Get();
+	S.View = (FMath::Clamp(S.View, 0, 2) + 1) % 3;
+	S.Store();
+	ThirdDist = ThirdSide = 0.f;
+	static const TCHAR* N[] = {TEXT("Through your own eyes"), TEXT("From behind"), TEXT("From the front")};
+	ClientNote_Implementation(N[S.View], 0);
+	if (UTCFx* Fx = UTCFx::Get(this)) Fx->Play2D(TEXT("Tick"), .3f, 1.f + S.View * .1f);
+	// start above the roof line instead of staring at a tailgate
+	if (Vehicle && S.View == 1) if (AController* C = GetController()) { FRotator R = C->GetControlRotation(); if (FMath::Abs(FRotator::NormalizeAxis(R.Pitch)) < 6.f) { R.Pitch = -9.f; C->SetControlRotation(R); } }
+}
+
+FVector ATCCharacter::AimFrom() const { return ViewMode() == 1 ? ThirdFrom : Camera->GetComponentLocation(); }
+FVector ATCCharacter::AimDir() const { return ViewMode() == 1 ? ThirdDir : Vehicle ? GetControlRotation().Vector() : Camera->GetForwardVector(); }
+
+/** Own body: hidden through the eyes (its shadow stays), shown from outside, hidden again when a wall presses the view into it. */
+void ATCCharacter::ShowBody(bool bSeen, bool bTooClose)
+{
+	if (bSeen != bBodySeen)
+	{
+		bBodySeen = bSeen;
+		const EFirstPersonPrimitiveType T = bSeen ? EFirstPersonPrimitiveType::None : EFirstPersonPrimitiveType::WorldSpaceRepresentation;
+		GetMesh()->SetFirstPersonPrimitiveType(T);
+		GunTP->SetFirstPersonPrimitiveType(T);
+		HookTP->SetFirstPersonPrimitiveType(T);
+	}
+	bTooClose &= bSeen;
+	if (bTooClose != bBodyClose)
+	{
+		bBodyClose = bTooClose;
+		GetMesh()->SetOwnerNoSee(bTooClose);
+		GunTP->SetOwnerNoSee(bTooClose);
+		HookTP->SetOwnerNoSee(bTooClose);
+	}
+}
+
+/**
+ * Pulls the view out of the head: over the right shoulder or in front of the face, and around the whole vehicle when riding.
+ * The pivot lies on the crosshair ray, so whatever the crosshair touches is what gets hit, used or built on.
+ */
+void ATCCharacter::ThirdPerson(float Dt, int32 Mode, FMinimalViewInfo& Out)
+{
+	const bool bFront = Mode == 2;
+	const float Far = FMath::Clamp(UTCSettings::Get().ViewDistance, .5f, 2.f);
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(ViewProbe), false, this);
+	FCollisionResponseParams R;
+	R.CollisionResponse.SetResponse(ECC_Pawn, ECR_Ignore);              // people do not push the view around
+	if (!Trees.IsValid()) for (TActorIterator<ATCScatter> It(GetWorld()); It; ++It) { Trees = *It; break; }
+	if (AActor* T = Trees.Get()) Q.AddIgnoredActor(T);                      // nor does every trunk along the road
+	FRotator Look = GetControlRotation();
+	Look.Pitch = FRotator::NormalizeAxis(Look.Pitch) + ViewKick * .25f;
+	Look.Roll = 0.f;
+	if (bFront) Look.Pitch = FMath::Clamp(Look.Pitch, bDown ? 16.f : -14.f, 65.f);          // looking down must not bury the view in the ground
+	const FVector Dir = Look.Vector();
+	FVector Eye, Pivot;
+	double Want, Fat;
+	if (Vehicle && Vehicle->Def)
+	{
+		Q.AddIgnoredActor(Vehicle);
+		for (AActor* A : Vehicle->Seats) if (A) Q.AddIgnoredActor(A);
+		Eye = Vehicle->GetActorLocation();
+		Pivot = Eye + FVector(0, 0, Vehicle->Def->CamHeight * (bFront ? 36.f : 58.f));
+		Want = Vehicle->Def->CamDist * 100.f * Far;
+		Fat = 24.0;
+	}
+	else
+	{
+		Eye = GetActorLocation() + FVector(0, 0, CrouchZ + (bDown ? -58.f : 0.f));
+		const float A = FMath::SmoothStep(0.f, 1.f, AimT);
+		ThirdSide = FMath::FInterpTo(ThirdSide, 1.f, Dt, 7.f);
+		const FVector Side = FRotationMatrix(FRotator(0, Look.Yaw, 0)).GetUnitAxis(EAxis::Y);
+		Pivot = bFront ? Eye - FVector(0, 0, 9) : Eye + (Side * FMath::Lerp(50.f, 44.f, A) + FVector(0, 0, FMath::Lerp(9.f, 5.f, A))) * ThirdSide;
+		Want = bFront ? 235.0 * Far : FMath::Lerp(265.f * Far, 118.f, A);
+		Fat = 13.0;
+	}
+	FHitResult H;
+	const FCollisionShape Ball = FCollisionShape::MakeSphere(Fat);
+	UWorld* W = GetWorld();
+	if (W->SweepSingleByChannel(H, Eye, Pivot, FQuat::Identity, ECC_Pawn, Ball, Q, R)) Pivot = Eye + (Pivot - Eye) * FMath::Max(0.f, H.Time - .02f);
+	const FVector Way = bFront ? Dir : -Dir;
+	if (!Vehicle && Way.Z > .02)
+	{
+		// ceiling tiles have no collision: stay below them
+		const ATCOffice* O = ATCOffice::Closest(this, Eye, 12000.f);
+		const FTCRoom* In = O ? O->RoomAt(Eye) : nullptr;
+		if (In && In->Type != ETCRoom::Stairs) Want = FMath::Clamp((O->GetActorLocation().Z + In->Floor * TC::Storey + (In->Floor < 0 ? 330.0 : 312.0) - Pivot.Z) / Way.Z, 8.0, Want);
+	}
+	double Free = Want;
+	if (W->SweepSingleByChannel(H, Pivot, Pivot + Way * Want, FQuat::Identity, ECC_Pawn, Ball, Q, R)) Free = FMath::Max(8.0, H.Distance - 3.0);
+	// in at once, out gently
+	ThirdDist = Free < ThirdDist ? float(Free) : FMath::FInterpTo(ThirdDist, float(Free), Dt, Vehicle ? 5.f : 9.f);
+	Out.Location = Pivot + Way * ThirdDist;
+	Out.Rotation = bFront ? (-Dir).Rotation() : Look;
+	if (Vehicle && Vehicle->Def) Out.FOV += 7.f * FMath::Clamp(Vehicle->Speed() / FMath::Max(100.f, Vehicle->Def->MaxSpeed * 100.f), 0.f, 1.f);
+	ThirdFrom = Pivot;
+	ThirdDir = Dir;
+}
+
+// ------------------------------------------------------------------ flying
+bool ATCCharacter::CanFly() const
+{
+	const ATCGameState* GS = ATCGameState::Get(this);
+	return GS && GS->Rules.bCreative && !Vehicle && !bDown;
+}
+
+void ATCCharacter::SetFly(bool b)
+{
+	b &= CanFly();
+	if (b == bFly) return;
+	bFly = b;
+	FlyLift = 0.f;
+	UCharacterMovementComponent* M = GetCharacterMovement();
+	if (b && bIsCrouched) UnCrouch();
+	if (!Vehicle && !bDown) M->SetMovementMode(b ? MOVE_Flying : MOVE_Falling);
+	if (b) M->Velocity.Z = FMath::Max(M->Velocity.Z, 0.0);
+	if (IsLocallyControlled())
+	{
+		const UTCSettings& S = UTCSettings::Get();
+		ClientNote_Implementation(b ? FString::Printf(TEXT("Flying. %s up, %s down, %s fast."), *S.KeyName(TEXT("Jump")), *S.KeyName(TEXT("Crouch")), *S.KeyName(TEXT("Sprint"))) : TEXT("Back on your feet"), 0);
+		if (UTCFx* Fx = UTCFx::Get(this)) Fx->Play2D(TEXT("Tick"), .35f, b ? 1.3f : .9f);
+		if (!HasAuthority()) ServerFly(b);
+	}
+}
+
+void ATCCharacter::ServerFly_Implementation(bool b) { SetFly(b); }
+
+void ATCCharacter::TickFly()
+{
+	UCharacterMovementComponent* M = GetCharacterMovement();
+	if (!CanFly()) { bFly = false; if (!Vehicle && !bDown) M->SetMovementMode(MOVE_Falling); return; }
+	if (M->MovementMode != MOVE_Flying) M->SetMovementMode(MOVE_Flying);          // teleports and pushes drop it
+	if (!IsLocallyControlled()) return;
+	const UTCTerrain* T = UTCTerrain::Get(this);
+	const FVector P = GetActorLocation();
+	bool bCeiling = T && P.Z - T->Height(P.X, P.Y) > 90000.f;
+	const ATCOffice* O = ATCOffice::Closest(this, P, 12000.f);
+	const FTCRoom* In = O ? O->RoomAt(P) : nullptr;
+	if (In && In->Type != ETCRoom::Stairs && P.Z + 97.0 > O->GetActorLocation().Z + In->Floor * TC::Storey + (In->Floor < 0 ? 330.0 : 312.0))
+	{
+		// ceiling tiles have no collision: keep the head below them
+		bCeiling = true;
+		M->Velocity.Z = FMath::Min(M->Velocity.Z, 0.0);
+	}
+	if (FlyLift != 0.f && !(FlyLift > 0.f && bCeiling)) AddMovementInput(FVector::UpVector, FlyLift);
+	if (FlyLift < 0.f)
+	{
+		// touching down ends it
+		FFindFloorResult F;
+		M->FindFloor(GetCapsuleComponent()->GetComponentLocation(), F, false);
+		if (F.IsWalkableFloor() && F.GetDistanceToFloor() < 5.f) SetFly(false);
+	}
 }
 
 FVector ATCCharacter::LookPoint(float Range, AActor** OutActor) const
 {
-	const FVector A = Camera->GetComponentLocation(), B = A + (Vehicle ? GetControlRotation().Vector() : Camera->GetForwardVector()) * Range;
+	const FVector A = AimFrom(), B = A + AimDir() * Range;
 	FHitResult H;
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(Look), false, this);
 	if (Vehicle) Q.AddIgnoredActor(Vehicle);
@@ -631,7 +856,7 @@ void ATCCharacter::TickFocus()
 		Focus = F;
 		return;
 	}
-	const FVector A = Camera->GetComponentLocation(), D = Camera->GetForwardVector();
+	const FVector A = AimFrom(), D = AimDir();
 	FHitResult H;
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(Focus), false, this);
 	const bool b = GetWorld()->LineTraceSingleByChannel(H, A, A + D * 330.f, ECC_GameTraceChannel3, Q);
@@ -663,7 +888,7 @@ void ATCCharacter::TickFocus()
 						F.Use = U;
 					}
 				}
-				if (O->InCab(A)) F.Use.Type = ETCUse::Elevator;
+				if (O->InCab(Camera->GetComponentLocation())) F.Use.Type = ETCUse::Elevator;
 				if (F.Use.Type != ETCUse::None)
 				{
 					static const TCHAR* T[] = {TEXT(""), TEXT("Change loadout"), TEXT("Refill ammunition"), TEXT("Open research"), TEXT("Open radio"), TEXT("Plan missions"), TEXT("Treat wounds"), TEXT("Eat"), TEXT("Drink"), TEXT("Sleep"), TEXT("Elevator"), TEXT("Relax"), TEXT("Study the specimen")};
@@ -799,6 +1024,8 @@ void ATCCharacter::OnRep_Vehicle()
 	UCharacterMovementComponent* M = GetCharacterMovement();
 	const bool bIn = Vehicle != nullptr;
 	const bool bRide = bIn && Vehicle->Id != TEXT("Drone");
+	bFly = false;
+	ThirdDist = 0.f;
 	if (bIn)
 	{
 		M->StopMovementImmediately();
@@ -828,13 +1055,21 @@ void ATCCharacter::TickVehicle(float Dt)
 	{
 		bHadVehicle = true;
 		LastVehicle = Vehicle;
-		if (C) C->SetControlRotation(FRotator(0, Yaw, 0));
+		if (C) C->SetControlRotation(FRotator(ViewMode() == 1 ? -9.f : ViewMode() == 2 ? 10.f : 0.f, Yaw, 0));
 	}
 	else if (C && !(Vehicle->IsAir() && Seat == 0))
 	{
 		// the head turns with the cabin
 		FRotator R = C->GetControlRotation();
 		R.Yaw += FRotator::NormalizeAxis(Yaw - VehYaw);
+		// hands off the mouse: the outside view swings back in line with the road
+		LookIdle += Dt;
+		if (ViewMode() && Seat == 0 && LookIdle > 1.4f && Vehicle->Speed() > 350.f && Vehicle->GunsOf(0).Num() == 0)
+		{
+			const float K = FMath::Clamp((LookIdle - 1.4f) * 1.2f, 0.f, 2.4f) * Dt;
+			R.Yaw += FRotator::NormalizeAxis(Yaw - R.Yaw) * FMath::Min(1.f, K);
+			R.Pitch = FMath::Lerp(FRotator::NormalizeAxis(R.Pitch), ViewMode() == 1 ? -9.f : 10.f, FMath::Min(1.f, K));
+		}
 		C->SetControlRotation(R);
 	}
 	VehYaw = Yaw;

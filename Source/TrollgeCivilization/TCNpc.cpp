@@ -7,6 +7,7 @@
 #include "TCFx.h"
 #include "TCGameState.h"
 #include "TCOffice.h"
+#include "TCRope.h"
 #include "TCTerrain.h"
 #include "TCTrollge.h"
 #include "TCVehicle.h"
@@ -126,6 +127,9 @@ void ATCNpc::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimePr
 	DOREPLIFETIME(ATCNpc, Task);
 	DOREPLIFETIME(ATCNpc, SquadId);
 	DOREPLIFETIME(ATCNpc, bDead);
+	DOREPLIFETIME(ATCNpc, bLimp);
+	DOREPLIFETIME(ATCNpc, LimpAt);
+	DOREPLIFETIME(ATCNpc, LimpUp);
 	DOREPLIFETIME(ATCNpc, Activity);
 	DOREPLIFETIME(ATCNpc, bAiming);
 	DOREPLIFETIME(ATCNpc, Vehicle);
@@ -502,6 +506,15 @@ void ATCNpc::OnRep_Dead()
 		A->In.bLeftHand = false;
 		A->SetActivity(*FString::Printf(TEXT("Death_%d"), Look.Seed % 6), false, 1.f, .12f);
 	}
+	FallStep = 0;
+	GetWorldTimerManager().SetTimer(FallTimer, this, &ATCNpc::Fall, .40f, false);
+}
+
+void ATCNpc::Fall()
+{
+	const bool bDone = FallStep == 0 ? TCFall::Start(Mesh, GetActorForwardVector() * -40.0 + FellFrom.GetSafeNormal2D() * 90.0) : (TCFall::Settle(Mesh), true);
+	FallStep += bDone;
+	if (FallStep < 2) GetWorldTimerManager().SetTimer(FallTimer, this, &ATCNpc::Fall, FallStep ? 5.f : .3f, false);
 }
 
 void ATCNpc::MulticastHurt_Implementation(FVector_NetQuantize At, uint8 Kind)
@@ -634,6 +647,25 @@ void ATCNpc::StepMove(float Dt)
 	if (FVector::DistSquared2D(N, LastP) < FMath::Square(WantSpeed * Dt * .25f)) StuckTime += Dt;
 	else StuckTime = FMath::Max(0.f, StuckTime - Dt);
 	LastP = P;
+	if (RopeTight > 0.f)
+	{
+		// straining against the rope does not help: give up for a while, and say so
+		RopeHeld += Dt;
+		StuckTime = 0.f;
+		if (RopeHeld > 2.4f)
+		{
+			RopeHeld = 0.f;
+			ThinkIn = TC::Rnd(4.f, 8.f);
+			if (Spot != INDEX_NONE) LeaveSpot();
+			StopMove();
+			if (RopeTalk <= 0.f)
+			{
+				static const TCHAR* Lines[] = {TEXT("Director, the rope ends here."), TEXT("I would love to work, but I am tied up. Literally."), TEXT("Could somebody untie me, please?"), TEXT("Is this one of those team-building exercises?"), TEXT("This knot is excellent. Unfortunately."), TEXT("I had plans today. They were further away than this.")};
+				RopeTalk = TC::Rnd(20.f, 45.f);
+				Say(Lines[FMath::RandRange(0, UE_ARRAY_COUNT(Lines) - 1)], 4.f);
+			}
+		}
+	}
 	if (StuckTime > 1.6f || PathAge > 45.f)
 	{
 		StuckTime = 0.f;
@@ -1007,7 +1039,7 @@ void ATCNpc::Think(float Dt)
 			if (D > Tol && !(bAiming && S->Order == ETCSquadOrder::AttackMove))
 			{
 				Activity = NAME_None;
-				if (PathFails > 3 && D > 1500.f && !bAiming) { PathFails = 0; SetActorLocation(UTCTerrain::Get(this)->Ground(G.X, G.Y)); }
+				if (PathFails > 3 && D > 1500.f && !bAiming && !Tied()) { PathFails = 0; SetActorLocation(UTCTerrain::Get(this)->Ground(G.X, G.Y)); }
 				MoveTo(G, Tol * .6f, D > 420.f || S->Order == ETCSquadOrder::Charge ? RunSpeed() : D > 170 ? 300.f : 170.f);
 			}
 			else
@@ -1183,6 +1215,7 @@ void ATCNpc::Think(float Dt)
 				SetActorLocationAndRotation(Home->ToWorld(S.P), FRotator(0, S.Yaw, 0));
 				Activity = SpotTask == ETCTask::Hold && S.Type == ETCSpot::Shelter ? FName(P->Sanity < 45 ? TEXT("Cower") : TEXT("CrossArms")) : S.Anim;
 			}
+			else if (Tied() && (PathFails > 3 || Travel > 75.f)) { LeaveSpot(); Replan(); }
 			else if (PathFails > 3 || Travel > 75.f)
 			{
 				// no way through: appear there unless a Director is watching
@@ -1237,6 +1270,25 @@ void ATCNpc::Tick(float Dt)
 		{
 			Needs(Dt, *P);
 			if (bDead) return;
+			RopeTight = FMath::Max(0.f, RopeTight - Dt);
+			RopeTalk -= Dt;
+			Drag = FMath::FInterpTo(Drag, 0.f, Dt, 3.f);
+			if (bLimp)
+			{
+				if (Vehicle) GoLimp(false);
+				else
+				{
+					TickLimp(Dt);
+					bAiming = false;
+					Activity = NAME_None;
+					NetMove.P = GetActorLocation();
+					Vel = SmoothVel = FVector::ZeroVector;
+					if (UTCAnim* A = Anim()) { A->In.Move = FVector2f::ZeroVector; A->In.Stance = ETCStance::Unarmed; A->In.bLeftHand = false; A->SetActivity(NAME_None); }
+					Gun->SetVisibility(false);
+					if (!Bubble.IsEmpty() && Now > BubbleUntil) Bubble.Empty();
+					return;
+				}
+			}
 			FearLeft -= Dt;
 			const bool bFight = Combat(Dt, *P);
 			ThinkIn -= Dt;
@@ -1313,6 +1365,7 @@ void ATCNpc::Tick(float Dt)
 		SetActorLocationAndRotation(ShowP, FRotator(0, ShowYaw, 0));
 		SmoothVel = FMath::VInterpTo(SmoothVel, (ShowP - PrevShow) / FMath::Max(Dt, .001f), Dt, 9.f);
 		PrevShow = ShowP;
+		if (bLimp) { SmoothVel = FVector::ZeroVector; PoseLimp(Dt); }
 	}
 	if (GetNetMode() == NM_DedicatedServer) return;
 
@@ -1326,6 +1379,7 @@ void ATCNpc::Tick(float Dt)
 			A->In.Move = Vehicle ? FVector2f::ZeroVector : FVector2f(L.X, L.Y);
 			A->In.Stance = W && (bAiming || SquadId || Task == ETCTask::Patrol || Task == ETCTask::Guard) ? (W->bPistolPose ? ETCStance::Pistol : ETCStance::Rifle) : ETCStance::Unarmed;
 			A->In.AimPitch = bAiming ? (NetMove.Pitch - 128.f) / 1.4f : 0.f;
+			A->In.Low = bAiming ? 0.f : 1.f;
 			A->In.bLeftHand = W && !W->bPistolPose && A->In.Stance == ETCStance::Rifle && Activity.IsNone();
 			A->SetActivity(Activity);
 			Gun->SetVisibility(W && (A->In.Stance != ETCStance::Unarmed || Activity == TEXT("AtEase")) && !(Vehicle && Activity == TEXT("Drive")));
@@ -1355,4 +1409,179 @@ FString ATCNpc::TravelInfo() const
 	const FVector E = Home->ToWorld(S.Entry), P = GetActorLocation(), L = Home->ToLocal(P);
 	return FString::Printf(TEXT("%s %s -> spot type %d in %s, entry %.0f %.0f %.0f, me %.0f %.0f %.0f, off %.0f, travel %.0f s, path %d/%d%s, fails %d, stuck %.1f, speed %.0f"), *PersonName, TC::TaskName(Task), int32(S.Type), TC::RoomName(S.RoomType), S.Entry.X, S.Entry.Y, S.Entry.Z, L.X, L.Y, L.Z,
 		FVector::Dist2D(E, P), Travel, PathI, Path.Num(), bPathing ? TEXT(" pathing") : TEXT(""), PathFails, StuckTime, Vel.Size());
+}
+
+// ------------------------------------------------------------------ tied up
+float ATCNpc::TieHeight() const { return 124.f * float(Mesh->GetRelativeScale3D().Z); }
+
+FVector ATCNpc::TiePoint() const
+{
+	if (bLimp) return HasAuthority() ? LimpP : ShowLimp;
+	return GetActorLocation() + FVector(0, 0, Vehicle ? 60.f : TieHeight());
+}
+
+bool ATCNpc::Tied() const { return ATCRope::CountOn(this, this) > 0; }
+
+float ATCNpc::FloorAt(const FVector& N, float Z) const
+{
+	FHitResult H;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(NpcFloor), false, this);
+	if (GetWorld()->LineTraceSingleByChannel(H, FVector(N.X, N.Y, Z + 95), FVector(N.X, N.Y, Z - 400), ECC_GameTraceChannel2, Q) && H.ImpactNormal.Z > .5f) return H.ImpactPoint.Z;
+	const UTCTerrain* T = UTCTerrain::Get(this);
+	return T ? T->Height(N.X, N.Y) : Z;
+}
+
+void ATCNpc::RopePull(const FVector& Delta, const FVector& Dir, float Dt)
+{
+	if (bDead || Vehicle || Dt <= 0.f) return;
+	RopeTight = .3f;
+	LimpPull = Dir;
+	if (bLimp) { LimpP += Delta; PoseLimp(0.f); return; }
+	Drag = FMath::Lerp(Drag, float(Delta.Size()) / Dt, FMath::Min(1.f, Dt * 9.f));
+	const FVector P = GetActorLocation();
+	FVector N = P + Delta;
+	const float F = FloorAt(N, P.Z);
+	if (Drag > 620.f || (Delta.Z > 0 && N.Z > F + 16.f))
+	{
+		// faster than anybody can run, or off the floor
+		GoLimp(true);
+		LimpP += Delta;
+		return;
+	}
+	if (Delta.SizeSquared2D() > 9.0 && Spot != INDEX_NONE) LeaveSpot();
+	FHitResult H;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(NpcRope), false, this);
+	const FVector Up(0, 0, 75), Way = Delta.GetSafeNormal2D();
+	if (GetWorld()->LineTraceSingleByChannel(H, P + Up, FVector(N.X, N.Y, P.Z) + Up + Way * 24.0, ECC_GameTraceChannel2, Q) && H.ImpactNormal.Z < .5f)
+	{
+		// round the corner rather than through the wall
+		const FVector Wall = FVector(H.ImpactNormal).GetSafeNormal2D();
+		const FVector S = FVector(Delta.X, Delta.Y, 0) - Wall * FMath::Min(0.0, FVector(Delta.X, Delta.Y, 0) | Wall);
+		N = P + S;
+		if (GetWorld()->LineTraceTestByChannel(P + Up, N + Up + S.GetSafeNormal() * 24.0, ECC_GameTraceChannel2, Q)) return;
+	}
+	N.Z = N.Z > F ? FMath::FInterpTo(P.Z, F, Dt, 22.f) : F;
+	SetActorLocation(N);
+}
+
+void ATCNpc::GoLimp(bool b)
+{
+	if (bLimp == b) return;
+	if (b)
+	{
+		LimpP = TiePoint();
+		LimpWas = LimpP - Vel * LimpDt;
+		LimpUp = ShowUp = FVector::UpVector;
+		LimpCalm = 0.f;
+		if (Spot != INDEX_NONE) LeaveSpot();
+		StopMove();
+		static const TCHAR* L[] = {TEXT("Aaah!"), TEXT("Not like this!"), TEXT("Put me down!"), TEXT("Director?! DIRECTOR!"), TEXT("Whoa, whoa, whoa!")};
+		if (RopeTalk <= 0.f) { RopeTalk = 12.f; Say(L[FMath::RandRange(0, UE_ARRAY_COUNT(L) - 1)], 2.6f); }
+	}
+	else
+	{
+		if (!Vehicle) SetActorLocation(FVector(LimpP.X, LimpP.Y, FloorAt(LimpP, LimpP.Z)));
+		Vel = FVector::ZeroVector;
+		Drag = 0.f;
+		ThinkIn = TC::Rnd(.8f, 1.6f);
+	}
+	bLimp = b;
+	LimpAt = LimpP;
+	OnRep_Limp();
+	ForceNetUpdate();
+}
+
+/** A weight on a string: falls, swings, scrapes over the ground. The rope corrects the position after us, that is where the swing comes from. */
+void ATCNpc::TickLimp(float Dt)
+{
+	const float R = 20.f;
+	FVector V = ((LimpP - LimpWas) / FMath::Max(LimpDt, .004f)).GetClampedToMaxSize(7000.0);
+	V *= FMath::Exp(-.22f * Dt);
+	V.Z -= 980.0 * Dt;
+	const FVector From = LimpP;
+	FVector To = From + V * Dt;
+	bool bFloor = false;
+	FHitResult H;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(NpcLimp), false, this);
+	FCollisionResponseParams Rs;
+	Rs.CollisionResponse.SetResponse(ECC_Pawn, ECR_Ignore);
+	Rs.CollisionResponse.SetResponse(ECC_Vehicle, ECR_Ignore);
+	if (GetWorld()->SweepSingleByChannel(H, From, To, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeSphere(R), Q, Rs))
+	{
+		if (H.bStartPenetrating) To = From + H.Normal * FMath::Min(double(H.PenetrationDepth) + .5, 12.0);
+		else
+		{
+			const double Vn = V | H.Normal;
+			if (Vn < -1150.0)
+			{
+				FTCHit D;
+				D.Damage = float(-Vn - 1150.0) * .06f;
+				D.Direction = -H.Normal;
+				TCDamage(D);
+				if (bDead) return;
+			}
+			V -= H.Normal * Vn * 1.12;
+			To = H.Location + H.Normal * .4 + (V - H.Normal * (V | H.Normal)) * Dt * (1.f - H.Time);
+		}
+		bFloor = H.Normal.Z > .5;
+	}
+	if (const UTCTerrain* T = UTCTerrain::Get(this)) { const double Gz = T->Height(To.X, To.Y) + R; if (To.Z < Gz && To.Z > Gz - 180.0) { To.Z = Gz; V.Z = FMath::Max(0.0, V.Z); bFloor = true; } }
+	if (bFloor) { const double K = FMath::Exp(-2.4 * Dt); V.X *= K; V.Y *= K; }
+	LimpP = To;
+	LimpWas = To - V * Dt;
+	LimpDt = Dt;
+	// the body lines up with the pull, and lies down when nobody pulls
+	FVector Up = LimpUp;
+	const FVector Flat = FVector(Up.X, Up.Y, 0).GetSafeNormal();
+	const FVector Want = RopeTight > 0.f ? LimpPull : bFloor ? (Flat.IsNearlyZero() ? GetActorForwardVector() : Flat) : Up;
+	Up = FMath::VInterpNormalRotationTo(Up, Want.GetSafeNormal(), Dt, 260.f);
+	LimpUp = Up.IsNearlyZero() ? FVector::UpVector : Up;
+	LimpAt = LimpP;
+	SetActorLocation(FVector(LimpP.X, LimpP.Y, FMath::Max(LimpP.Z - TieHeight(), double(FloorAt(LimpP, LimpP.Z)))));
+	PoseLimp(Dt);
+	LimpCalm = bFloor && V.SizeSquared() < FMath::Square(150.0) ? LimpCalm + Dt : 0.f;
+	if (LimpCalm > 1.1f) GoLimp(false);
+}
+
+void ATCNpc::PoseLimp(float Dt)
+{
+	if (GetNetMode() == NM_DedicatedServer) return;
+	if (HasAuthority()) { ShowLimp = LimpP; ShowUp = LimpUp; }
+	else
+	{
+		const double K = 1.0 - FMath::Exp(-13.0 * Dt);
+		ShowLimp = FVector::DistSquared(ShowLimp, FVector(LimpAt)) > 640000.0 ? FVector(LimpAt) : FMath::Lerp(ShowLimp, FVector(LimpAt), K);
+		ShowUp = FMath::Lerp(ShowUp, FVector(LimpUp), K).GetSafeNormal();
+	}
+	const FQuat Tilt = FQuat::FindBetweenNormals(FVector::UpVector, ShowUp.IsNearlyZero() ? FVector::UpVector : ShowUp);
+	Mesh->SetWorldLocationAndRotation(ShowLimp - Tilt.RotateVector(FVector(0, 0, TieHeight())), Tilt * GetActorQuat() * FQuat(FRotator(0, -90, 0)));
+}
+
+void ATCNpc::OnRep_Limp()
+{
+	if (GetNetMode() == NM_DedicatedServer) return;
+	if (bLimp)
+	{
+		ShowLimp = HasAuthority() ? LimpP : FVector(LimpAt);
+		ShowUp = LimpUp;
+		if (!Mesh->GetPhysicsAsset()) return;
+		Mesh->SetCollisionObjectType(ECC_PhysicsBody);
+		Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+		Mesh->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+		Mesh->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
+		Mesh->SetEnableGravity(true);
+		for (const TCHAR* B : {TEXT("thigh_l"), TEXT("thigh_r"), TEXT("upperarm_l"), TEXT("upperarm_r"), TEXT("neck_01")})
+		{
+			Mesh->SetAllBodiesBelowSimulatePhysics(B, true, true);
+			Mesh->SetAllBodiesBelowPhysicsBlendWeight(B, 1.f, false, true);
+		}
+	}
+	else if (!bDead)
+	{
+		Mesh->SetAllBodiesSimulatePhysics(false);
+		Mesh->SetAllBodiesPhysicsBlendWeight(0.f);
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Mesh->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator(0, -90, 0));
+	}
 }

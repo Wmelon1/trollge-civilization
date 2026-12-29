@@ -4,9 +4,12 @@
 #include "TCCharacter.h"
 #include "TCCommand.h"
 #include "TCGameInstance.h"
+#include "TCNpc.h"
+#include "TCRope.h"
 #include "TCTerrain.h"
 #include "TCTrollge.h"
 #include "TCVehicle.h"
+#include "Containers/Ticker.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -14,6 +17,8 @@
 #include "Kismet/GameplayStatics.h"
 
 static TArray<FTCSavedPlayer> GReturning;
+/** The loaded world was saved before rope guns existed. */
+static bool GOldBags = false;
 
 UTCSaveIndex* UTCSaveIndex::Get()
 {
@@ -71,17 +76,44 @@ bool UTCSaveGame::Store(UWorld* W, const FString& Slot)
 		Q.Index = O->Index; Q.At = O->GetActorLocation(); Q.Name = O->OfficeName; Q.Spec = O->Specialty; Q.Type = O->Type; Q.Rooms = O->Rooms; Q.Broken = O->Broken; Q.Stock = O->Stock; Q.Stats = O->Stats; Q.Auto = O->Auto; Q.Relation = O->Relation; Q.bKnown = O->bKnown; Q.Specimens = O->Specimens; Q.People = O->People; Q.NextPerson = O->NextPerson;
 		Q.bRuinSearched = Cmd && Cmd->Ruins.Contains(O->Index);
 	}
+	S->Version = 2;
+	TMap<const AActor*, int32> ObjectAt, VehicleAt;
 	for (TActorIterator<ATCBuildable> It(W); It; ++It)
 	{
 		if (It->Hp <= 0.f) continue;
+		ObjectAt.Add(*It, S->Objects.Num());
 		FTCSavedObject& Q = S->Objects.AddDefaulted_GetRef();
 		Q.Id = It->Id; Q.T = It->GetActorTransform(); Q.Finish = It->Finish; Q.Hp = It->HpPct; Q.bOn = It->bOn; Q.bLoose = It->bLoose; Q.State = It->State;
 	}
 	for (TActorIterator<ATCVehicle> It(W); It; ++It)
 	{
 		if (It->Hp <= 0.f || !It->Def) continue;
+		VehicleAt.Add(*It, S->Vehicles.Num());
 		FTCSavedVehicle& Q = S->Vehicles.AddDefaulted_GetRef();
 		Q.Id = It->Id; Q.At = It->GetActorLocation() - FVector(0, 0, It->Def->BoxZ * 100); Q.Yaw = It->GetActorRotation().Yaw; Q.Hp = It->HpPct;
+	}
+	for (const ATCRope* R : ATCRope::All(W))
+	{
+		if (R->CutKind || R->Pending()) continue;
+		FTCSavedRope Q;
+		auto Put = [&](const FTCRopeEnd& E, uint8& Kind, int32& I, FVector& At, FVector& Out) -> bool
+		{
+			At = E.At;
+			Out = E.Out;
+			const ATCNpc* N = Cast<ATCNpc>(E.Actor);
+			const int32* O = E.Kind == ETCRopeEnd::Thing ? ObjectAt.Find(E.Actor) : nullptr;
+			const int32* V = E.Kind == ETCRopeEnd::Thing ? VehicleAt.Find(E.Actor) : nullptr;
+			if (E.Kind == ETCRopeEnd::World) Kind = 0;
+			else if (O) { Kind = 1; I = *O; }
+			else if (V) { Kind = 2; I = *V; }
+			else if (N && N->Home == GS->HQ()) { Kind = 3; I = N->PersonId; At = N->GetActorLocation(); }
+			else return false;                                      // Directors and Trollge have slipped the knot by next time
+			return true;
+		};
+		if (!Put(R->A, Q.KindA, Q.A, Q.AtA, Q.OutA) || !Put(R->B, Q.KindB, Q.B, Q.AtB, Q.OutB)) continue;
+		Q.Length = R->Length;
+		Q.Style = R->Style;
+		S->Ropes.Add(Q);
 	}
 	for (const FTCTroll& T : GS->Trolls->Trolls)
 	{
@@ -143,9 +175,12 @@ bool UTCSaveGame::Load(UWorld* W, const FString& Slot)
 		if (!GS->Offices.Contains(O)) GS->Offices.Add(O);
 	}
 	GS->Offices.Sort([](const ATCOffice& A, const ATCOffice& B) { return A.Index < B.Index; });
+	TArray<TWeakObjectPtr<AActor>> Objects, Cars;
 	for (const FTCSavedObject& Q : S->Objects)
 	{
-		if (ATCBuildable* B = ATCBuildable::Place(W, Q.Id, Q.T, Q.Finish, GS->HQ(), Q.bLoose))
+		ATCBuildable* B = ATCBuildable::Place(W, Q.Id, Q.T, Q.Finish, GS->HQ(), Q.bLoose);
+		Objects.Add(B);
+		if (B)
 		{
 			B->HpPct = Q.Hp;
 			B->Hp *= Q.Hp / 100.f;
@@ -153,7 +188,56 @@ bool UTCSaveGame::Load(UWorld* W, const FString& Slot)
 			B->State = Q.State;
 		}
 	}
-	for (const FTCSavedVehicle& Q : S->Vehicles) if (ATCVehicle* V = ATCVehicle::Spawn(W, Q.Id, Q.At, Q.Yaw)) { V->HpPct = Q.Hp; V->Hp *= Q.Hp; }
+	for (const FTCSavedVehicle& Q : S->Vehicles)
+	{
+		ATCVehicle* V = ATCVehicle::Spawn(W, Q.Id, Q.At, Q.Yaw);
+		Cars.Add(V);
+		if (V) { V->HpPct = Q.Hp; V->Hp *= Q.Hp; }
+	}
+	if (S->Ropes.Num())
+	{
+		// inhabitants get their bodies a little later: keep trying until everybody has turned up
+		TSharedRef<TArray<FTCSavedRope>> Left = MakeShared<TArray<FTCSavedRope>>(S->Ropes);
+		TWeakObjectPtr<UWorld> Ww = W;
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Left, Ww, Objects, Cars, Tries = 0](float) mutable -> bool
+		{
+			UWorld* World = Ww.Get();
+			ATCGameState* G = World ? World->GetGameState<ATCGameState>() : nullptr;
+			if (!G || ++Tries > 60) return false;
+			for (int32 i = Left->Num() - 1; i >= 0; --i)
+			{
+				const FTCSavedRope& Q = (*Left)[i];
+				bool bGone = false;
+				auto Get = [&](uint8 Kind, int32 I, const FVector& At, const FVector& Out, FTCRopeEnd& E) -> bool
+				{
+					E.At = At;
+					E.Out = Out;
+					if (Kind == 0) return true;
+					if (Kind == 3)
+					{
+						E.Kind = ETCRopeEnd::Person;
+						ATCNpc* Who = nullptr;
+						for (const auto& N : G->Npcs) if (N.IsValid() && N->PersonId == I && N->Home == G->HQ() && !N->bDead) Who = N.Get();
+						E.Actor = Who;
+						E.At = FVector::ZeroVector;
+						// whoever was tied up is still where the rope is, not at home in bed
+						if (Who && !Who->Vehicle && FVector::DistSquared(Who->GetActorLocation(), At) > 40000.0) Who->SetActorLocation(At);
+						return Who != nullptr;
+					}
+					const TArray<TWeakObjectPtr<AActor>>& L = Kind == 1 ? Objects : Cars;
+					E.Kind = ETCRopeEnd::Thing;
+					E.Actor = L.IsValidIndex(I) ? L[I].Get() : nullptr;
+					if (!E.Actor) bGone = true;
+					return E.Actor != nullptr;
+				};
+				FTCRopeEnd A, B;
+				const bool bA = Get(Q.KindA, Q.A, Q.AtA, Q.OutA, A), bB = Get(Q.KindB, Q.B, Q.AtB, Q.OutB, B);
+				if (bA && bB) ATCRope::Tie(World, A, B, Q.Length, Q.Style, nullptr);
+				if ((bA && bB) || bGone) Left->RemoveAt(i);
+			}
+			return Left->Num() > 0;
+		}), .5f);
+	}
 	for (const FTCSavedTroll& Q : S->Trolls)
 	{
 		const int32 I = GS->Trolls->Spawn(FVector(Q.P), ETCPhase(Q.Phase));
@@ -171,6 +255,7 @@ bool UTCSaveGame::Load(UWorld* W, const FString& Slot)
 	}
 	for (FTCSquad& Q : GS->Squads) if (Q.Order == ETCSquadOrder::Follow) Q.Order = ETCSquadOrder::ReturnHome, Q.Anchor = GS->HQ()->ToWorld(FVector(0, 3300, 0));
 	GReturning = S->Players;
+	GOldBags = S->Version < 2;
 	const double Gone = (FDateTime::UtcNow() - S->When).GetTotalHours();
 	if (S->Rules.OfflineHours > 0.f && Gone > .05) S->Away(W, FMath::Min(72.f, float(Gone) * S->Rules.OfflineHours));
 	UE_LOG(LogTC, Display, TEXT("Loaded %s: day %d, %d objects, %d Trollge"), *Slot, GS->Day(), S->Objects.Num(), S->Trolls.Num());
@@ -216,6 +301,8 @@ void UTCSaveGame::Welcome(ATCCharacter* C)
 	{
 		C->Bag.Reset();
 		for (int32 k = 0; k < P.Weapons.Num(); ++k) { FTCSlot S; S.Id = P.Weapons[k]; S.Mag = int16(P.Mags[k]); S.Spare = int16(P.Spares[k]); C->Bag.Add(S); }
+		// worlds from before there was a rope gun
+		if (GOldBags && C->Bag.Num() < 9 && !C->Has(TEXT("RopeGun"))) { FTCSlot S; S.Id = TEXT("RopeGun"); C->Bag.Add(S); }
 	}
 	C->TeleportTo(P.At + FVector(0, 0, 10), FRotator(0, P.Yaw, 0), false, true);
 	if (AController* K = C->GetController()) K->SetControlRotation(FRotator(0, P.Yaw, 0));
