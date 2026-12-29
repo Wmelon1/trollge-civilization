@@ -89,7 +89,7 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 ## What may not go to GitHub
 - `Plugins/NVIDIA` and `Content/Characters/Mannequins` (Epic's template characters): both ignored, both with an install script.
 - Personal data. Unreal writes the full path of every imported file into the asset, Blender into the .blend, the compiler into the .exe. Run `python SourceArt/Scripts/remove_names.py --check` before every commit with new assets, and without `--check` to clean them.
-- Public downloads are built from a fresh clone without NVIDIA's plugins.
+- The normal public download is built from a fresh clone without NVIDIA's plugins. The experimental one contains NVIDIA's beta and has a release of its own (`-dlss-beta`), never marked as latest. When the plugin is final, one download with DLSS replaces both.
 
 ## How a raid works
 Recruits assemble at a rally point (80 % present or 330 s), march, storm at 95 m. In the assault they sense people up to 260 m, except in a bunker whose blast doors hold (`ATCOffice::IsSheltered`): then only the one who was chasing keeps hammering for 25 s. Without prey they use `WayOut` through an entrance; after 22 s without any target the group turns into a migration. Blast doors stay shut while a hostile is within 7.5 m and take a quarter of the damage from claws. The rally point is the richest of nine random ones; migrating herds are swept up; from day 5 a raid turns a few reformed ones into Tangled ones (a reformed one that is killed becomes phase 4, whoever kills it).

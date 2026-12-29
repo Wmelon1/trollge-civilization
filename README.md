@@ -20,6 +20,8 @@ More pictures are in `Docs/Screenshots`.
 1. Download the zip from this repository's [Releases](../../releases) page (Windows, 64 bit).
 2. Unpack it into a folder and start `TrollgeCivilization.exe`.
 
+There are two downloads. Take the normal one, marked *Latest*. The other one, **DLSS beta (experimental)**, is for people with an NVIDIA RTX card who want to try DLSS and Frame Generation, see [Graphics and speed](#graphics-and-speed).
+
 You need a graphics card with DirectX 12. The game was built and measured on an RTX 5070 Ti Laptop; on weaker cards start with *Quality: Low* or *Medium*.
 
 In the menu choose *Play* for a solo world, *Host a LAN game* to let others in, or *Join a LAN game* to find a host on your network (or type the address shown in the host's pause menu). The first time, Windows or your antivirus program may ask whether the game may use the network: allow it on both computers, otherwise the list stays empty. Worlds save themselves every few minutes and whenever you quit. While a world is closed, the staff keep working: when you come back you get a report of what happened.
@@ -258,7 +260,7 @@ All keys can be changed in the settings.
 
 Everything solid is Nanite. Lighting is Lumen with virtual shadow maps. If the game is slow, lower *Quality* first; the highest Trollge population can be lowered when you create a world.
 
-**The download on the Releases page has no DLSS and no Frame Generation**, because NVIDIA's plugin for Unreal 5.9 is still a beta that is not meant for released games. If you [build the game yourself](#building-from-source) with the plugin, the settings also offer, on an NVIDIA RTX card:
+**The normal download has no DLSS and no Frame Generation**, because NVIDIA's plugin for Unreal 5.9 is still a beta that is not meant for released games. The separate download *DLSS beta (experimental)* has them, and so has the game if you [build it yourself](#building-from-source) with the plugin. On an NVIDIA RTX card the settings then also offer:
 
 | | |
 |---|---|
@@ -315,4 +317,4 @@ DLSS, DLAA, Ray Reconstruction, Frame Generation and Reflex come from NVIDIA's p
 - The plugins are not part of the repository and must not be published in one. On a new computer download the package for Unreal 5.9 from <https://developer.nvidia.com/rtx/dlss> and run `powershell -ExecutionPolicy Bypass -File Plugins\Install-NVIDIA.ps1 -Zip <the zip>`. Without them the game builds and runs, just without these settings.
 - A finished game may contain them. It must then show the name NVIDIA RTX™ on the splash screen and in the credits (the build takes care of both).
 - Before a commercial release NVIDIA must be told: <https://developer.nvidia.com/sw-notification>.
-- The version used here (8.9.1) is a beta that NVIDIA made for a preview of Unreal 5.9 and does not recommend for released games. Therefore the download on the Releases page is built without it. Replace it when the final one is out.
+- The version used here (8.9.1) is a beta that NVIDIA made for a preview of Unreal 5.9 and does not recommend for released games. Therefore the normal download is built without it, and the one with it is marked as experimental. Replace it when the final one is out.
