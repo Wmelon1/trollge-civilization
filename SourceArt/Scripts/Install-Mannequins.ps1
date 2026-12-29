@@ -7,6 +7,9 @@
 param([string]$Engine = '')
 $ErrorActionPreference = 'Stop'
 if (-not $Engine) { $Engine = (Get-ItemProperty 'HKLM:\SOFTWARE\EpicGames\Unreal Engine\5.9' -ErrorAction SilentlyContinue).InstalledDirectory }
+if (-not $Engine) { $Engine = (Get-ItemProperty 'HKCU:\SOFTWARE\Epic Games\Unreal Engine\Builds' -ErrorAction SilentlyContinue).'5.9' }
+$List = Join-Path $env:ProgramData 'Epic\UnrealEngineLauncher\LauncherInstalled.dat'
+if (-not $Engine -and (Test-Path $List)) { $Engine = ((Get-Content $List -Raw | ConvertFrom-Json).InstallationList | Where-Object { $_.AppName -eq 'UE_5.9' } | Select-Object -First 1).InstallLocation }
 if (-not $Engine) { throw 'Unreal Engine 5.9 was not found. Add -Engine "<folder of UE_5.9>".' }
 $From = Join-Path $Engine 'Templates\TemplateResources\High\Characters\Content\Mannequins'
 if (-not (Test-Path $From)) { throw "$From does not exist. In the Epic Games Launcher, open the options of Unreal Engine 5.9 and add 'Templates and Feature Packs'." }

@@ -17,7 +17,7 @@ namespace TCNv
 	ECan FrameGen();
 	ECan Reflex();
 	/** One line for the settings page; empty when it works. */
-	FString Why(ECan C, const TCHAR* Card);
+	FString Why(ECan C, const TCHAR* Gpu);
 
 	/** DLSS modes as the settings count them. */
 	enum EMode : int32 { Off, Auto, Quality, Balanced, Performance, Ultra, Dlaa, ModeCount };

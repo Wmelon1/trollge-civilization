@@ -22,13 +22,13 @@ const TCHAR* ModeName(int32 Mode)
 	return N[FMath::Clamp(Mode, 0, ModeCount - 1)];
 }
 
-FString Why(ECan C, const TCHAR* Card)
+FString Why(ECan C, const TCHAR* Gpu)
 {
 	switch (C)
 	{
 	case ECan::Yes: return FString();
 	case ECan::NoPlugin: return TEXT("Not part of this build");
-	case ECan::Card: return FString::Printf(TEXT("Needs %s"), Card);
+	case ECan::Card: return FString::Printf(TEXT("Needs %s"), Gpu);
 	case ECan::Driver: return TEXT("Needs a newer NVIDIA driver");
 	case ECan::Windows: return TEXT("Needs a newer Windows");
 	case ECan::Scheduling: return TEXT("Turn on GPU scheduling in Windows' graphics settings, then restart");
