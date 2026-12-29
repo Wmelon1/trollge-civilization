@@ -1,0 +1,24 @@
+# Unreal generated
+/Binaries/
+/Build/*
+!/Build/Windows/
+/Build/Windows/*
+!/Build/Windows/Application.ico
+/DerivedDataCache/
+/Intermediate/
+/Saved/
+/Packaged/
+/Game/
+.vs/
+*.sln
+*.slnx
+*.VC.db
+*.opensdf
+*.sdf
+*.suo
+# Regenerable art intermediates
+/SourceArt/Exports/
+/SourceArt/Renders/
+/SourceArt/Textures/PolyHaven/
+*.blend1
+__pycache__/

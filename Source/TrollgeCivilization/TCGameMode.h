@@ -1,0 +1,34 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/GameModeBase.h"
+#include "TCGameMode.generated.h"
+
+UCLASS()
+class ATCGameMode : public AGameModeBase
+{
+	GENERATED_BODY()
+public:
+	ATCGameMode();
+	virtual void StartPlay() override;
+	virtual void Tick(float Dt) override;
+	virtual void PostLogin(APlayerController* PC) override;
+	virtual void Logout(AController* C) override;
+	virtual FString InitNewPlayer(APlayerController* PC, const FUniqueNetIdRepl& Id, const FString& Options, const FString& Portal) override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+	/** Seconds between automatic saves. */
+	float AutoSave = 240.f;
+
+private:
+	void NewWorld();
+	float SaveWait = 240.f, SessionWait = 10.f;
+	bool bReady = false;
+};
+
+UCLASS()
+class ATCMenuGameMode : public AGameModeBase
+{
+	GENERATED_BODY()
+public:
+	ATCMenuGameMode();
+};

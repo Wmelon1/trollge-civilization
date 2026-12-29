@@ -1,0 +1,601 @@
+#include "TCHud.h"
+#include "TCBuildable.h"
+#include "TCCatalog.h"
+#include "TCCharacter.h"
+#include "TCCommand.h"
+#include "TCNpc.h"
+#include "TCOffice.h"
+#include "TCPlayerController.h"
+#include "TCSettings.h"
+#include "TCSky.h"
+#include "TCStyle.h"
+#include "TCTrollge.h"
+#include "TCVehicle.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
+#include "GameFramework/PlayerState.h"
+#include "Rendering/DrawElements.h"
+#include "RHI.h"
+#include "RenderTimer.h"
+
+using namespace TCS;
+
+/** Small immediate-mode drawing helper in local slate units. */
+struct STCHud::FPen
+{
+	const FGeometry& G;
+	FSlateWindowElementList& Out;
+	int32 L;
+	FVector2D Z;
+	float Alpha = 1.f;
+	TSharedRef<FSlateFontMeasure> M = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+	FPen(const FGeometry& InG, FSlateWindowElementList& InOut, int32 InL) : G(InG), Out(InOut), L(InL), Z(InG.GetLocalSize()) {}
+	FLinearColor Fade(FLinearColor C) const { C.A *= Alpha; return C; }
+	void Rect(double X, double Y, double W, double H, const FLinearColor& C)
+	{
+		if (W > 0 && H > 0) FSlateDrawElement::MakeBox(Out, L, G.ToPaintGeometry(FVector2D(W, H), FSlateLayoutTransform(FVector2D(X, Y))), White1(), ESlateDrawEffect::None, Fade(C));
+	}
+	void Round(double X, double Y, double W, double H, const FLinearColor& C, float R = 6)
+	{
+		FSlateDrawElement::MakeBox(Out, L, G.ToPaintGeometry(FVector2D(W, H), FSlateLayoutTransform(FVector2D(X, Y))), Box(FLinearColor::White, R), ESlateDrawEffect::None, Fade(C));
+	}
+	void Image(const FSlateBrush* B, double X, double Y, double W, double H, const FLinearColor& C = FLinearColor::White)
+	{
+		FSlateDrawElement::MakeBox(Out, L, G.ToPaintGeometry(FVector2D(W, H), FSlateLayoutTransform(FVector2D(X, Y))), B, ESlateDrawEffect::None, Tinted(B, Fade(C)));
+	}
+	void Lines(const TArray<FVector2D>& P, const FLinearColor& C, float W = 1.f)
+	{
+		TArray<FVector2f> Q;
+		for (const FVector2D& X : P) Q.Add(FVector2f(X));
+		FSlateDrawElement::MakeLines(Out, L, G.ToPaintGeometry(), Q, ESlateDrawEffect::None, Fade(C), true, W);
+	}
+	FVector2D Measure(const FString& S, int32 Size, bool bBold = false) const { return M->Measure(S, Font(Size, bBold)); }
+	/** Align 0 left, .5 centre, 1 right. */
+	double Text(const FString& S, double X, double Y, int32 Size, const FLinearColor& C, float Align = 0.f, bool bBold = false, bool bShadow = true)
+	{
+		const FSlateFontInfo F = Font(Size, bBold);
+		const FVector2D W = Align > 0.f ? M->Measure(S, F) : FVector2D::ZeroVector;
+		const FVector2D P(X - W.X * Align, Y);
+		if (bShadow) FSlateDrawElement::MakeText(Out, L, G.ToPaintGeometry(FVector2D(1, 1), FSlateLayoutTransform(P + FVector2D(1, 1))), S, F, ESlateDrawEffect::None, Fade(FLinearColor(0, 0, 0, .75f * C.A)));
+		FSlateDrawElement::MakeText(Out, L + 1, G.ToPaintGeometry(FVector2D(1, 1), FSlateLayoutTransform(P)), S, F, ESlateDrawEffect::None, Fade(C));
+		return W.X;
+	}
+	void Arc(const FVector2D& C, double R, double From, double To, const FLinearColor& Col, float W = 2.f)
+	{
+		TArray<FVector2D> P;
+		const int32 N = FMath::Max(3, int32(FMath::Abs(To - From) / .12));
+		for (int32 i = 0; i <= N; ++i) { const double A = FMath::Lerp(From, To, double(i) / N); P.Add(C + FVector2D(FMath::Cos(A), FMath::Sin(A)) * R); }
+		Lines(P, Col, W);
+	}
+	void Meter(double X, double Y, double W, double H, float V, const FLinearColor& C)
+	{
+		Rect(X, Y, W, H, FLinearColor(.01f, .014f, .016f, .72f));
+		Rect(X, Y, W * FMath::Clamp(V, 0.f, 1.f), H, C);
+	}
+};
+
+void STCHud::Construct(const FArguments& A, ATCPlayerController* PC)
+{
+	Owner = PC;
+	SetCanTick(true);
+	SetVisibility(EVisibility::HitTestInvisible);
+}
+
+STCHud::~STCHud() { if (Hooked.IsValid()) Hooked->OnAlert.Remove(Hook); }
+
+void STCHud::OnAlert(const FTCAlertMsg& M)
+{
+	Feed.Insert({M, Now}, 0);
+	if (Feed.Num() > 7) Feed.SetNum(7);
+}
+
+void STCHud::Tick(const FGeometry& G, const double T, const float Dt)
+{
+	const ATCPlayerController* PC = Owner.Get();
+	if (!PC) return;
+	Now = PC->GetWorld()->GetTimeSeconds();
+	ATCGameState* GS = ATCGameState::Get(PC);
+	if (GS && Hooked != GS)
+	{
+		Hooked = GS;
+		Hook = GS->OnAlert.AddSP(this, &STCHud::OnAlert);
+	}
+	if (const ATCCharacter* C = PC->Me())
+	{
+		if (C->Held != LastHeld) { LastHeld = C->Held; Swap = 2.6f; }
+		Swap = FMath::Max(0.f, Swap - Dt);
+		// ---- first steps, one line at a time
+		if (UTCSettings::Get().bHints && !bHintDone && GS && GS->HQ())
+		{
+			const ATCOffice* O = GS->HQ();
+			bool b = false;
+			switch (Hint)
+			{
+			case 0: b = C->GetVelocity().Size2D() > 250 && Now > 8; break;
+			case 1: b = O->IsInside(C->GetActorLocation()); break;
+			case 2: b = PC->Panel == ETCPanel::Dialogue; break;
+			case 3: b = PC->Panel == ETCPanel::Tablet; break;
+			case 4: b = C->GetActorLocation().Z > O->GetActorLocation().Z + O->Plan.RoofZ; break;
+			case 5: b = PC->Panel == ETCPanel::Spawn || !C->Build.Id.IsNone(); break;
+			case 6: b = O->ObjectSum(uint8(ETCFunc::RadioTower)) > 0; break;
+			case 7: b = PC->Panel == ETCPanel::Tablet && PC->Tab == ETCTab::Radio; break;
+			case 8: b = GS->Squads.Num() > 0; break;
+			case 9: b = C->Vehicle != nullptr; break;
+			default: bHintDone = true; break;
+			}
+			if (b) { ++Hint; HintTime = Now; }
+		}
+	}
+}
+
+int32 STCHud::OnPaint(const FPaintArgs& Args, const FGeometry& G, const FSlateRect& Cull, FSlateWindowElementList& Out, int32 L, const FWidgetStyle& St, bool bEn) const
+{
+	const ATCPlayerController* PC = Owner.Get();
+	const ATCCharacter* C = PC ? PC->Me() : nullptr;
+	const ATCGameState* GS = PC ? ATCGameState::Get(PC) : nullptr;
+	if (!C || !GS) return L;
+	FPen P(G, Out, L);
+	const bool bTablet = PC->Panel == ETCPanel::Tablet || PC->Panel == ETCPanel::Pause;
+	if (C->bScoped && !bTablet) Scope(P);
+	P.L = L + 2;
+	if (!bTablet)
+	{
+		World(P, C);
+		P.L += 2;
+		Compass(P, C);
+		Status(P);
+		if (!PC->UiOpen()) { Cross(P, C); Builder(P, C); Hints(P, C); }
+		if (C->Vehicle) Vehicle(P, C);
+		else if (PC->Panel != ETCPanel::Dialogue) Weapon(P, C);
+		if (PC->Panel != ETCPanel::Dialogue) Vitals(P, C);
+	}
+	P.L += 2;
+	Alerts(P);
+	if (C->bDown)
+	{
+		P.Rect(0, P.Z.Y * .36, P.Z.X, 150, FLinearColor(.05f, .0f, .0f, .72f));
+		P.Text(TEXT("YOU ARE DOWN"), P.Z.X * .5, P.Z.Y * .36 + 26, 34, Bad, .5f, true);
+		P.Text(FString::Printf(TEXT("You come round in %.0f seconds. A colleague can help you up sooner."), FMath::Max(0.f, C->DownLeft)), P.Z.X * .5, P.Z.Y * .36 + 88, 15, White, .5f);
+	}
+	// chat
+	double Y = P.Z.Y - 330;
+	for (int32 i = PC->ChatLog.Num() - 1; i >= 0; --i)
+	{
+		const float A = PC->Panel == ETCPanel::Chat ? 1.f : FMath::Clamp(9.f - float(Now - PC->ChatLog[i].Value), 0.f, 1.f);
+		if (A <= 0) continue;
+		P.Alpha = A;
+		P.Text(PC->ChatLog[i].Key, 34, Y, 13, White);
+		Y -= 22;
+	}
+	P.Alpha = 1.f;
+	if (PC->bStats)
+	{
+		extern ENGINE_API float GAverageFPS;
+		extern ENGINE_API float GAverageMS;
+		const FString S = FString::Printf(TEXT("%.0f fps  %.1f ms   game %.1f  render %.1f  gpu %.1f   Trollge %d (%.2f ms)   people %d"), GAverageFPS, GAverageMS, FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()), GS->Trolls ? GS->Trolls->Num() : 0, GS->Trolls ? GS->Trolls->LastMs : 0.f, GS->Npcs.Num());
+		P.Round(P.Z.X * .5 - 420, 108, 840, 26, FLinearColor(0, 0, 0, .6f), 4);
+		P.Text(S, P.Z.X * .5, 112, 11, White, .5f, false, false);
+	}
+	return P.L + 3;
+}
+
+// ------------------------------------------------------------------ parts of the picture
+void STCHud::Vitals(FPen& P, const ATCCharacter* C) const
+{
+	const double X = 34, Y = P.Z.Y - 92;
+	const float Hp = C->Health / C->MaxHealth();
+	const FLinearColor Hc = Hp < .3f ? FMath::Lerp(Bad, FLinearColor(1.f, .5f, .4f), .5f + .5f * FMath::Sin(Now * 7)) : Hp < .6f ? Warn : FLinearColor(.86f, .93f, .92f);
+	P.Text(FString::Printf(TEXT("%d"), FMath::Max(0, FMath::CeilToInt32(C->Health))), X, Y - 6, 28, Hc, 0, true);
+	P.Meter(X + 74, Y + 9, 210, 7, Hp, Hc);
+	P.Meter(X + 74, Y + 20, 210, 3, C->Stamina / 100.f, FLinearColor(.35f, .62f, .75f, .9f));
+	const TPair<const TCHAR*, float> N[] = {{TEXT("FOOD"), C->Food}, {TEXT("WATER"), C->Water}, {TEXT("SANITY"), C->Sanity}, {TEXT("ENERGY"), C->Energy}};
+	const FLinearColor Col[] = {TC::ResColor(ETCRes::Food), TC::ResColor(ETCRes::Water), FLinearColor(.72f, .55f, .98f), FLinearColor(.95f, .86f, .45f)};
+	for (int32 i = 0; i < 4; ++i)
+	{
+		const double Q = X + i * 72.0;
+		const bool bLow = N[i].Value < 25;
+		P.Text(N[i].Key, Q, Y + 36, 8, bLow ? Bad : Dim, 0, true, false);
+		P.Meter(Q, Y + 50, 62, 4, N[i].Value / 100.f, bLow ? Bad : Col[i]);
+	}
+}
+
+void STCHud::Weapon(FPen& P, const ATCCharacter* C) const
+{
+	const FTCWeaponDef* W = C->Weapon();
+	if (!W) return;
+	const double R = P.Z.X - 34, Y = P.Z.Y - 98;
+	const FTCSlot* S = C->Slot();
+	P.Text(W->Name, R, Y - 4, 13, White, 1.f, true);
+	if (W->Mag > 0 && S)
+	{
+		const bool bLow = S->Mag <= W->Mag / 4;
+		const FString Sp = FString::Printf(TEXT(" / %d"), S->Spare);
+		const double Wd = P.Measure(Sp, 14).X;
+		P.Text(Sp, R, Y + 26, 14, Dim, 1.f);
+		P.Text(FString::Printf(TEXT("%d"), S->Mag), R - Wd, Y + 14, 27, bLow ? Bad : White, 1.f, true);
+		if (C->IsReloading()) { P.Text(TEXT("RELOADING"), R, Y + 52, 9, Accent, 1.f, true); P.Meter(R - 130, Y + 66, 130, 3, C->ReloadFraction(), Accent); }
+	}
+	else
+	{
+		const UTCSettings& K = UTCSettings::Get();
+		FString H;
+		if (W->Kind == ETCWeaponKind::Manipulator) H = FString::Printf(TEXT("[%s] spawn menu   [%s] grab / place"), *K.KeyName(TEXT("Spawn")), *K.KeyName(TEXT("Fire")));
+		else if (W->Kind == ETCWeaponKind::Scanner) H = TEXT("Hold fire on a Trollge to study it");
+		else if (W->Kind == ETCWeaponKind::Medkit) H = TEXT("Left: treat others   Right: treat yourself");
+		if (!H.IsEmpty()) P.Text(H, R, Y + 20, 10, Dim, 1.f);
+	}
+	// the bag, briefly after switching
+	const float A = FMath::Clamp(Swap, 0.f, 1.f);
+	if (A > 0)
+	{
+		const float Keep = P.Alpha;
+		P.Alpha = A;
+		double Yy = Y - 24 - C->Bag.Num() * 24;
+		for (int32 i = 0; i < C->Bag.Num(); ++i)
+		{
+			const FTCWeaponDef* D = TCCat::Weapon(C->Bag[i].Id);
+			const bool b = i == C->Held;
+			if (b) P.Round(R - 218, Yy - 3, 224, 23, FLinearColor(.02f, .20f, .19f, .8f), 4);
+			P.Text(D ? D->Name : TEXT("?"), R - 24, Yy, 11, b ? White : Dim, 1.f, b);
+			P.Text(FString::Printf(TEXT("%d"), i + 1), R - 2, Yy, 11, b ? Accent : Dim, 1.f, true);
+			Yy += 24;
+		}
+		P.Alpha = Keep;
+	}
+}
+
+void STCHud::Cross(FPen& P, const ATCCharacter* C) const
+{
+	const FVector2D O = P.Z * .5;
+	const FTCWeaponDef* W = C->Weapon();
+	if (C->Vehicle)
+	{
+		if (C->Vehicle->GunsOf(C->Seat).Num())
+		{
+			P.Arc(O, 17, 0, 6.2832, FLinearColor(1, 1, 1, .65f), 1.2f);
+			P.Rect(O.X - 1, O.Y - 1, 2, 2, Bad);
+		}
+	}
+	else if (W && !C->bScoped && !C->bDown)
+	{
+		const bool bSight = C->bAim && W->Kind != ETCWeaponKind::Medkit && W->Kind != ETCWeaponKind::Manipulator && W->Kind != ETCWeaponKind::Throw && W->Kind != ETCWeaponKind::Melee && W->Kind != ETCWeaponKind::Designator;
+		if (!bSight)
+		{
+			const FLinearColor Cc(1, 1, 1, .8f), Sh(0, 0, 0, .5f);
+			if (W->Kind == ETCWeaponKind::Manipulator || W->Kind == ETCWeaponKind::Melee || W->Kind == ETCWeaponKind::Medkit) { P.Rect(O.X - 2, O.Y - 2, 4, 4, Sh); P.Rect(O.X - 1, O.Y - 1, 2, 2, Cc); }
+			else
+			{
+				const double Gp = 5 + C->SpreadNow() * 5.2, Ln = 7;
+				for (int32 k = 0; k < 2; ++k)
+				{
+					const FLinearColor X = k ? Cc : Sh;
+					const double T = k ? 1.6 : 3.2;
+					P.Rect(O.X - T / 2, O.Y - Gp - Ln, T, Ln, X); P.Rect(O.X - T / 2, O.Y + Gp, T, Ln, X);
+					P.Rect(O.X - Gp - Ln, O.Y - T / 2, Ln, T, X); P.Rect(O.X + Gp, O.Y - T / 2, Ln, T, X);
+				}
+			}
+		}
+		if (W->Kind == ETCWeaponKind::Scanner && C->ScanT > 0) { P.Arc(O, 26, -HALF_PI, -HALF_PI + 6.2832 * C->ScanT, Accent, 3); P.Text(TEXT("SCANNING"), O.X, O.Y + 36, 10, Accent, .5f, true); }
+		if (W->Kind == ETCWeaponKind::Designator)
+		{
+			static const TCHAR* N[] = {TEXT("Move to"), TEXT("Attack-move"), TEXT("Charge"), TEXT("Defend here"), TEXT("Follow me"), TEXT("Hold"), TEXT("Artillery barrage"), TEXT("Orbital lance"), TEXT("Tactical missile"), TEXT("Singularity")};
+			const ATCGameState* GS = ATCGameState::Get(C);
+			const UTCCommand* Cm = UTCCommand::Get(C);
+			double Y = O.Y - 5 * 22;
+			for (int32 i = 0; i < 10; ++i, Y += 22)
+			{
+				const bool b = i == C->Designate;
+				FString S = N[i];
+				if (i >= 6 && GS) S += GS->SuperCooldown[i - 5] > 0 ? FString::Printf(TEXT("  %.1f h"), GS->SuperCooldown[i - 5]) : FString();
+				if (b) P.Round(O.X + 210, Y - 2, 190, 21, FLinearColor(.25f, .03f, .02f, .8f), 4);
+				P.Text(S, O.X + 220, Y, 11, b ? White : Dim, 0, b);
+			}
+			P.Text(FString::Printf(TEXT("[%s] or aim + wheel: change order"), *UTCSettings::Get().KeyName(TEXT("Grid"))), O.X + 220, Y + 6, 9, Dim);
+			P.Arc(O, 22, 0, 6.2832, FLinearColor(1.f, .25f, .15f, .8f), 1.4f);
+			if (C->bAim) { const double D = FVector::Dist(C->LookPoint(250000.f), C->GetActorLocation()) / 100; P.Text(FString::Printf(TEXT("%.0f m"), D), O.X, O.Y + 30, 12, White, .5f, true); }
+		}
+	}
+	// hits given and taken
+	const float Mt = float(Now) - C->MarkTime;
+	if (Mt < .28f)
+	{
+		const float A = 1.f - Mt / .28f;
+		const double A0 = 8 + Mt * 26, A1 = A0 + 9;
+		FLinearColor Col = C->MarkKind == 2 ? Bad : C->MarkKind == 1 ? Warn : White;
+		Col.A = A;
+		for (int32 i = 0; i < 4; ++i) { const FVector2D D((i & 1 ? 1 : -1) * .7071, (i & 2 ? 1 : -1) * .7071); P.Lines({O + D * A0, O + D * A1}, Col, C->MarkKind == 2 ? 3.f : 2.f); }
+	}
+	const float Ht = float(Now) - C->HurtTime;
+	if (Ht < 1.1f)
+	{
+		const FVector D = -C->HurtDir;
+		const double Yaw = FMath::DegreesToRadians(FRotator::NormalizeAxis(D.Rotation().Yaw - C->GetControlRotation().Yaw)) - HALF_PI;
+		FLinearColor Col = Bad;
+		Col.A = 1.f - Ht / 1.1f;
+		P.Arc(O, 120, Yaw - .32, Yaw + .32, Col, 7.f);
+	}
+	if (!C->Focus.Text.IsEmpty()) P.Text(C->Focus.Text, O.X, O.Y + (C->Vehicle ? 330 : 96), 14, White, .5f, true);
+}
+
+void STCHud::Compass(FPen& P, const ATCCharacter* C) const
+{
+	const double W = FMath::Min(620.0, P.Z.X * .4), X0 = P.Z.X * .5 - W / 2, Y = 26;
+	const float Yaw = C->GetControlRotation().Yaw;
+	const double Px = W / 120.0;
+	P.Round(X0 - 10, Y - 8, W + 20, 34, FLinearColor(.01f, .014f, .017f, .52f), 6);
+	static const TCHAR* N[] = {TEXT("E"), TEXT("SE"), TEXT("S"), TEXT("SW"), TEXT("W"), TEXT("NW"), TEXT("N"), TEXT("NE")};
+	for (int32 a = 0; a < 360; a += 15)
+	{
+		const float D = FRotator::NormalizeAxis(a - Yaw);
+		if (FMath::Abs(D) > 58) continue;
+		const double X = P.Z.X * .5 + D * Px;
+		const float Fd = 1.f - FMath::Pow(FMath::Abs(D) / 60.f, 3.f);
+		if (a % 45 == 0) P.Text(N[a / 45], X, Y - 4, a % 90 == 0 ? 13 : 10, FLinearColor(1, 1, 1, (a % 90 == 0 ? 1.f : .7f) * Fd), .5f, true);
+		else P.Rect(X, Y + 3, 1, 7, FLinearColor(1, 1, 1, .4f * Fd));
+	}
+	P.Rect(P.Z.X * .5 - 1, Y + 16, 2, 7, Accent);
+	const ATCGameState* GS = ATCGameState::Get(C);
+	const FVector Me = C->Vehicle ? C->Vehicle->GetActorLocation() : C->GetActorLocation();
+	auto Mark = [&](const FVector& At, const FLinearColor& Col, const FString& T, float MinD)
+	{
+		const FVector D = At - Me;
+		const double Ds = D.Size2D();
+		if (Ds < MinD) return;
+		const float A = FRotator::NormalizeAxis(FMath::RadiansToDegrees(FMath::Atan2(D.Y, D.X)) - Yaw);
+		const double X = P.Z.X * .5 + FMath::Clamp(A, -58.f, 58.f) * Px;
+		P.Round(X - 4, Y + 19, 8, 8, Col, 4);
+		if (FMath::Abs(A) < 9) P.Text(FString::Printf(TEXT("%s  %.0f m"), *T, Ds / 100), X, Y + 31, 10, Col, .5f, true);
+	};
+	if (const ATCOffice* H = GS->HQ()) Mark(H->GetActorLocation(), Accent, TEXT("Headquarters"), 6000);
+	for (const ATCOffice* O : GS->Offices) if (O && !O->IsHQ() && O->bKnown && FVector::DistSquared2D(O->GetActorLocation(), Me) < FMath::Square(160000.0)) Mark(O->GetActorLocation(), O->Stats.Pop > 0 ? FLinearColor(.6f, .75f, .85f) : Dim, O->OfficeName, 5000);
+	for (const FTCMission& M : GS->Missions) if (M.State == 1 && M.bPlayerLed) Mark(M.Loc, TC::AlertColor(ETCAlert::Mission), M.Title, 2500);
+	for (const FFeed& F : Feed) if (F.M.Type == ETCAlert::Danger && Now - F.T < 14 && !F.M.Loc.IsZero()) Mark(F.M.Loc, Bad, TEXT("Threat"), 1500);
+}
+
+void STCHud::Status(FPen& P) const
+{
+	const ATCPlayerController* PC = Owner.Get();
+	const ATCGameState* GS = ATCGameState::Get(PC);
+	const ATCOffice* H = GS->HQ();
+	const double X = 34;
+	double Y = 24;
+	const float Hr = GS->HourOfDay();
+	P.Text(FString::Printf(TEXT("DAY %d"), GS->Day()), X, Y, 15, White, 0, true);
+	P.Text(FString::Printf(TEXT("%02d:%02d   %s"), int32(Hr), int32(FMath::Frac(Hr) * 60), TC::WeatherName(GS->Weather)), X + 82, Y + 2, 12, GS->IsNight() ? FLinearColor(.55f, .68f, .95f) : White);
+	if (!H) return;
+	Y += 28;
+	struct R { ETCRes Id; float V, D; };
+	const FTCOfficeStats& S = H->Stats;
+	const R L[] = {{ETCRes::Food, H->Stock[ETCRes::Food], S.Rate[ETCRes::Food]}, {ETCRes::Water, H->Stock[ETCRes::Water], S.Rate[ETCRes::Water]}, {ETCRes::Medicine, H->Stock[ETCRes::Medicine], S.Rate[ETCRes::Medicine]}, {ETCRes::Ammo, H->Stock[ETCRes::Ammo], S.Rate[ETCRes::Ammo]}, {ETCRes::Materials, H->Stock[ETCRes::Materials], S.Rate[ETCRes::Materials]}, {ETCRes::Money, H->Stock[ETCRes::Money], S.Rate[ETCRes::Money]}};
+	double Xx = X;
+	for (const R& I : L)
+	{
+		const bool bLow = (I.Id == ETCRes::Food || I.Id == ETCRes::Water) && I.V < S.Pop * 2.f;
+		P.Round(Xx, Y + 5, 7, 7, TC::ResColor(I.Id), 3);
+		P.Text(TC::Num(I.V), Xx + 11, Y, 11, bLow ? Bad : White, 0, true);
+		Xx += 62;
+	}
+	Y += 22;
+	const bool bPow = S.PowerRatio > .97f;
+	P.Text(FString::Printf(TEXT("%d people   %s   building %d%%"), S.Pop, bPow ? *FString::Printf(TEXT("power %.0f/%.0f kW"), S.PowerUse, S.PowerMake) : TEXT("POWER SHORTAGE"), int32(S.Condition)), X, Y, 10, bPow && S.Condition > 45 ? Dim : Warn);
+	if (H->bAlarm)
+	{
+		const float A = .55f + .45f * FMath::Sin(Now * 6);
+		P.Round(P.Z.X * .5 - 130, 78, 260, 26, FLinearColor(.5f, .02f, .01f, .8f * A), 5);
+		P.Text(S.Attackers > 0 ? FString::Printf(TEXT("ALARM   %d hostile near the office"), S.Attackers) : FString(TEXT("ALARM")), P.Z.X * .5, 82, 12, White, .5f, true);
+	}
+}
+
+void STCHud::Alerts(FPen& P) const
+{
+	double Y = 104;
+	const double R = P.Z.X - 34;
+	for (int32 i = 0; i < Feed.Num(); ++i)
+	{
+		const float Age = float(Now - Feed[i].T);
+		const float Life = Feed[i].M.Type == ETCAlert::Danger || Feed[i].M.Type == ETCAlert::Mission ? 13.f : 9.f;
+		const float A = FMath::Clamp(Life - Age, 0.f, 1.f) * FMath::Clamp(Age * 5.f, 0.f, 1.f);
+		if (A <= 0) continue;
+		P.Alpha = A;
+		// wrap to a readable column
+		TArray<FString> Words, Lines;
+		Feed[i].M.Text.ParseIntoArrayWS(Words);
+		FString L;
+		for (const FString& W : Words)
+		{
+			const FString T = L.IsEmpty() ? W : L + TEXT(" ") + W;
+			if (P.Measure(T, 12).X > 360 && !L.IsEmpty()) { Lines.Add(L); L = W; }
+			else L = T;
+		}
+		if (!L.IsEmpty()) Lines.Add(L);
+		const FLinearColor C = TC::AlertColor(Feed[i].M.Type);
+		const double H = Lines.Num() * 18 + 14, X = R - 392 + (1.f - FMath::Clamp(Age * 4.f, 0.f, 1.f)) * 60;
+		P.Round(X, Y, 392, H, FLinearColor(.012f, .017f, .021f, .80f), 6);
+		P.Rect(X, Y + 5, 3, H - 10, C);
+		for (int32 k = 0; k < Lines.Num(); ++k) P.Text(Lines[k], X + 15, Y + 6 + k * 18, 12, White, 0, false, false);
+		Y += H + 7;
+		if (Y > P.Z.Y * .62) break;
+	}
+	P.Alpha = 1.f;
+	// answers to what you just did
+	const ATCCharacter* C = Owner->Me();
+	const float N = C ? float(Now) - C->NoteTime : 99.f;
+	if (C && N < 4.2f && !C->Note.IsEmpty())
+	{
+		P.Alpha = FMath::Clamp(4.2f - N, 0.f, 1.f);
+		P.Text(C->Note, P.Z.X * .5, P.Z.Y * .5 + 132, 15, C->NoteTone == 1 ? Warn : C->NoteTone == 2 ? FLinearColor(.55f, .90f, 1.f) : White, .5f, true);
+		P.Alpha = 1.f;
+	}
+}
+
+/** Names, speech bubbles and markers glued to things in the world. */
+void STCHud::World(FPen& P, const ATCCharacter* C) const
+{
+	const ATCPlayerController* PC = Owner.Get();
+	const ATCGameState* GS = ATCGameState::Get(PC);
+	const float Sc = P.G.GetAccumulatedLayoutTransform().GetScale();
+	const FVector Cam = PC->PlayerCameraManager->GetCameraLocation();
+	auto Project = [&](const FVector& W, FVector2D& S) { FVector2D Q; if (!PC->ProjectWorldLocationToScreen(W, Q, false)) return false; S = Q / Sc; return S.X > -200 && S.Y > -100 && S.X < P.Z.X + 200 && S.Y < P.Z.Y + 100; };
+	for (TActorIterator<ATCNpc> It(PC->GetWorld()); It; ++It)
+	{
+		const ATCNpc* N = *It;
+		if (N->bDead) continue;
+		const FVector H = N->GetActorLocation() + FVector(0, 0, 198);
+		const double D = FVector::DistSquared(H, Cam);
+		if (D > FMath::Square(2600.0)) continue;
+		const bool bTalk = !N->Bubble.IsEmpty() && D < FMath::Square(1700.0) && PC->TalkNpc != N;
+		const bool bName = C->Focus.Actor == N || D < FMath::Square(420.0) || (N->SquadId && D < FMath::Square(1800.0));
+		if (!bTalk && !bName) continue;
+		if (FMath::Abs(H.Z - 60 - Cam.Z) > 260) continue;
+		FHitResult Hr;
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(HudSee), false, C);
+		if (PC->GetWorld()->LineTraceSingleByChannel(Hr, Cam, H - FVector(0, 0, 25), ECC_Visibility, Q)) continue;
+		FVector2D S;
+		if (!Project(H, S)) continue;
+		const float Fd = FMath::Clamp(1.3f - float(FMath::Sqrt(D)) / 1900.f, .25f, 1.f);
+		if (bName)
+		{
+			FLinearColor Rc = TC::RoleColor(N->Look.Role);
+			Rc.A = Fd;
+			P.Text(N->PersonName, S.X, S.Y - 14, 11, FLinearColor(1, 1, 1, Fd), .5f, true);
+			P.Text(TC::RoleName(N->Look.Role), S.X, S.Y + 1, 9, Rc, .5f);
+			if (N->HealthPct < 95) P.Meter(S.X - 24, S.Y + 15, 48, 3, N->HealthPct / 100.f, Level(N->HealthPct / 100.f));
+		}
+		if (bTalk)
+		{
+			const FVector2D M = P.Measure(N->Bubble, 12);
+			const double Yb = S.Y - (bName ? 50 : 30);
+			P.Round(S.X - M.X / 2 - 12, Yb - 5, M.X + 24, 28, FLinearColor(.012f, .017f, .021f, .82f * Fd), 9);
+			P.Text(N->Bubble, S.X, Yb, 12, FLinearColor(.96f, .98f, .98f, Fd), .5f, false, false);
+		}
+	}
+	// colleagues
+	for (TActorIterator<ATCCharacter> It(PC->GetWorld()); It; ++It)
+	{
+		if (*It == C || !It->GetPlayerState()) continue;
+		FVector2D S;
+		if (Project(It->GetActorLocation() + FVector(0, 0, 118), S)) P.Text(It->GetPlayerState()->GetPlayerName() + (It->bDown ? TEXT("  (DOWN)") : TEXT("")), S.X, S.Y - 12, 12, It->bDown ? Bad : Accent, .5f, true);
+	}
+	// missions in the world
+	for (const FTCMission& M : GS->Missions)
+	{
+		if (M.State != 1 || !M.bPlayerLed) continue;
+		FVector2D S;
+		const double D = FVector::Dist(M.Loc, Cam);
+		if (Project(FVector(M.Loc) + FVector(0, 0, 500 + D * .02), S))
+		{
+			const FLinearColor Col = TC::AlertColor(ETCAlert::Mission);
+			P.Lines({S + FVector2D(0, -9), S + FVector2D(8, 0), S + FVector2D(0, 9), S + FVector2D(-8, 0), S + FVector2D(0, -9)}, Col, 2.f);
+			P.Text(FString::Printf(TEXT("%s   %d/%d   %.0f m"), *M.Title, M.Count, M.Goal, D / 100), S.X, S.Y + 12, 11, Col, .5f, true);
+		}
+	}
+	// squad anchor
+	for (const FTCSquad& Q : GS->Squads)
+	{
+		if (Q.Mission || Q.Order == ETCSquadOrder::Follow) continue;
+		FVector2D S;
+		const double D = FVector::Dist(Q.Anchor, Cam);
+		if (D < 60000 && D > 700 && Project(FVector(Q.Anchor) + FVector(0, 0, 250), S)) P.Text(FString::Printf(TEXT("%s  %d  %s"), *Q.Name, Q.Count, TC::OrderName(Q.Order)), S.X, S.Y, 10, FLinearColor(.5f, .95f, .55f, .8f), .5f, true);
+	}
+}
+
+void STCHud::Vehicle(FPen& P, const ATCCharacter* C) const
+{
+	const ATCVehicle* V = C->Vehicle;
+	if (!V || !V->Def) return;
+	const double R = P.Z.X - 34, Y = P.Z.Y - 124;
+	P.Text(V->Def->Name, R, Y, 14, White, 1.f, true);
+	P.Text(FString::Printf(TEXT("%.0f km/h"), V->Speed() * .036f), R, Y + 22, 26, White, 1.f, true);
+	if (V->IsAir()) P.Text(FString::Printf(TEXT("%.0f m above ground"), FMath::Max(0.f, V->Altitude() / 100)), R - 170, Y + 34, 12, Accent, 1.f);
+	P.Meter(R - 210, Y + 62, 210, 6, V->HpPct, Level(V->HpPct));
+	P.Text(FString::Printf(TEXT("seat %d of %d   aboard %d"), C->Seat + 1, V->Seats.Num(), V->NumRiders()), R, Y + 72, 10, Dim, 1.f);
+	const TArray<int32> G = V->GunsOf(C->Seat);
+	for (int32 i = 0; i < G.Num(); ++i)
+	{
+		const FTCVehicleGun& D = V->Def->Guns[G[i]];
+		const float W = FMath::Clamp(1.f - V->GunWait(G[i]) / (60.f / D.Rpm), 0.f, 1.f);
+		P.Text(FString::Printf(TEXT("%s  %s"), i ? TEXT("RMB") : TEXT("LMB"), *D.Id.ToString()), P.Z.X * .5 + 60 + i * 130, P.Z.Y * .5 + 40, 10, White);
+		P.Meter(P.Z.X * .5 + 60 + i * 130, P.Z.Y * .5 + 56, 90, 3, W, Accent);
+	}
+	const UTCSettings& K = UTCSettings::Get();
+	P.Text(FString::Printf(TEXT("[%s] leave   [%s] seat   [%s] everyone out%s"), *K.KeyName(TEXT("Use")), *K.KeyName(TEXT("Seat")), *K.KeyName(TEXT("Deploy")), V->IsAir() ? *FString::Printf(TEXT("   [%s/%s] up / down"), *K.KeyName(TEXT("Jump")), *K.KeyName(TEXT("Crouch"))) : TEXT("")), P.Z.X * .5, P.Z.Y - 46, 11, Dim, .5f);
+}
+
+void STCHud::Builder(FPen& P, const ATCCharacter* C) const
+{
+	const FTCWeaponDef* W = C->Weapon();
+	if (!W || W->Kind != ETCWeaponKind::Manipulator || C->Vehicle) return;
+	const UTCSettings& K = UTCSettings::Get();
+	const FTCBuildState& B = C->Build;
+	const FTCObjectDef* D = TCCat::Object(B.Id);
+	const double X = P.Z.X * .5 + 46, Y = P.Z.Y * .5 + 18;
+	if (D)
+	{
+		P.Text(D->Name, X, Y, 14, B.bValid ? White : Bad, 0, true);
+		P.Text(FString::Printf(TEXT("%.0f materials%s   %s   %s"), D->Materials, D->Money > 0 ? *FString::Printf(TEXT(", %.0f money"), D->Money) : TEXT(""), B.bGrid ? TEXT("grid") : TEXT("free"), B.bPhysics ? TEXT("loose") : TEXT("frozen")), X, Y + 21, 11, Dim);
+		if (!B.Problem.IsEmpty()) P.Text(B.Problem, X, Y + 38, 11, Warn);
+		P.Text(FString::Printf(TEXT("[LMB] place  [RMB] cancel  [wheel/%s] turn  [%s] tilt  [%s] grid  [%s] finish  [%s] physics"), *K.KeyName(TEXT("Reload")), *K.KeyName(TEXT("Tilt")), *K.KeyName(TEXT("Grid")), *K.KeyName(TEXT("Melee")), *K.KeyName(TEXT("Physics"))), P.Z.X * .5, P.Z.Y - 46, 11, Dim, .5f);
+	}
+	else if (B.Held.IsValid()) P.Text(FString::Printf(TEXT("Moving %s   release to place   [wheel] %s"), B.Held->Def ? B.Held->Def->Name : TEXT("part"), B.bGrid ? TEXT("turn") : TEXT("distance")), P.Z.X * .5, P.Z.Y - 46, 11, White, .5f);
+	else if (const ATCBuildable* L = B.Look.Get())
+	{
+		P.Text(L->Def ? L->Def->Name : TEXT("Part"), X, Y, 14, White, 0, true);
+		P.Text(FString::Printf(TEXT("%d%%%s%s"), L->HpPct, L->bOn ? TEXT("") : TEXT("   off"), L->bPowered ? TEXT("") : TEXT("   no power")), X, Y + 21, 11, Dim);
+		P.Text(FString::Printf(TEXT("[LMB] move  [%s] copy  [%s] take apart  [%s] finish  [%s] physics"), *K.KeyName(TEXT("Copy")), *K.KeyName(TEXT("Delete")), *K.KeyName(TEXT("Melee")), *K.KeyName(TEXT("Physics"))), P.Z.X * .5, P.Z.Y - 46, 11, Dim, .5f);
+	}
+}
+
+void STCHud::Scope(FPen& P) const
+{
+	const FVector2D O = P.Z * .5;
+	const double R = P.Z.Y * .43;
+	const int32 N = 90;
+	// everything outside the tube
+	P.Rect(0, 0, O.X - R, P.Z.Y, FLinearColor::Black);
+	P.Rect(O.X + R, 0, P.Z.X - O.X - R, P.Z.Y, FLinearColor::Black);
+	for (int32 i = 0; i < N; ++i)
+	{
+		const double X = -R + 2 * R * i / N, W = 2 * R / N + .7, H = FMath::Sqrt(FMath::Max(0.0, R * R - FMath::Square(X + W * .5)));
+		P.Rect(O.X + X, 0, W, O.Y - H, FLinearColor::Black);
+		P.Rect(O.X + X, O.Y + H, W, P.Z.Y - O.Y - H, FLinearColor::Black);
+	}
+	P.L += 1;
+	P.Arc(O, R, 0, 6.2832, FLinearColor(0, 0, 0, 1), 9);
+	P.Rect(O.X - R, O.Y - .7, R - 9, 1.4, FLinearColor(0, 0, 0, .9f)); P.Rect(O.X + 9, O.Y - .7, R - 9, 1.4, FLinearColor(0, 0, 0, .9f));
+	P.Rect(O.X - .7, O.Y + 9, 1.4, R - 9, FLinearColor(0, 0, 0, .9f)); P.Rect(O.X - .7, O.Y - R, 1.4, R - 9, FLinearColor(0, 0, 0, .9f));
+	for (int32 i = 1; i < 6; ++i) { P.Rect(O.X - 6, O.Y + i * 34, 12, 1.4, FLinearColor(0, 0, 0, .9f)); P.Rect(O.X + i * 34, O.Y - 5, 1.4, 10, FLinearColor(0, 0, 0, .9f)); P.Rect(O.X - i * 34, O.Y - 5, 1.4, 10, FLinearColor(0, 0, 0, .9f)); }
+	P.Rect(O.X - 1.2, O.Y - 1.2, 2.4, 2.4, Bad);
+	const ATCCharacter* C = Owner->Me();
+	P.Text(FString::Printf(TEXT("%.0f m"), FVector::Dist(C->LookPoint(200000.f), C->GetActorLocation()) / 100), O.X + 60, O.Y + R * .62, 12, FLinearColor(.9f, .2f, .15f), 0, true, false);
+}
+
+void STCHud::Hints(FPen& P, const ATCCharacter* C) const
+{
+	if (!UTCSettings::Get().bHints || bHintDone || C->bDown) return;
+	const UTCSettings& K = UTCSettings::Get();
+	FString S;
+	switch (Hint)
+	{
+	case 0: S = FString::Printf(TEXT("Move with %s %s %s %s. Hold %s to run."), *K.KeyName(TEXT("Forward")), *K.KeyName(TEXT("Left")), *K.KeyName(TEXT("Back")), *K.KeyName(TEXT("Right")), *K.KeyName(TEXT("Sprint"))); break;
+	case 1: S = TEXT("Go inside. This office is yours to run."); break;
+	case 2: S = FString::Printf(TEXT("Talk to someone with %s. Type anything: 'follow me', 'build a lab', 'how are you?'"), *K.KeyName(TEXT("Use"))); break;
+	case 3: S = FString::Printf(TEXT("Open your tablet with %s: people, research, rooms, map, squads, radio."), *K.KeyName(TEXT("Tablet"))); break;
+	case 4: S = TEXT("Take the stairs or the elevator up to the roof."); break;
+	case 5: S = FString::Printf(TEXT("Press %s for the spawn menu and pick something to build."), *K.KeyName(TEXT("Spawn"))); break;
+	case 6: S = TEXT("Build a Radio Tower (Science & Comms) to contact other offices."); break;
+	case 7: S = TEXT("Open Radio on your tablet and call somebody."); break;
+	case 8: S = FString::Printf(TEXT("Gather soldiers with %s. %s follow or hold, %s send them, %s formation."), *K.KeyName(TEXT("Muster")), *K.KeyName(TEXT("SquadFollow")), *K.KeyName(TEXT("SquadGo")), *K.KeyName(TEXT("SquadForm"))); break;
+	case 9: S = TEXT("A Humvee, a pickup and a quad are parked in front of the entrance."); break;
+	default: return;
+	}
+	const float A = FMath::Clamp(float(Now - HintTime) * 1.5f, 0.f, 1.f);
+	P.Alpha = A;
+	const double W = P.Measure(S, 13).X;
+	P.Round(P.Z.X * .5 - W / 2 - 18, P.Z.Y - 106, W + 36, 32, FLinearColor(.012f, .03f, .032f, .82f), 7);
+	P.Rect(P.Z.X * .5 - W / 2 - 18, P.Z.Y - 100, 3, 20, Accent);
+	P.Text(S, P.Z.X * .5, P.Z.Y - 100, 13, White, .5f, false, false);
+	P.Alpha = 1.f;
+}

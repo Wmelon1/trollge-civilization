@@ -1,0 +1,222 @@
+#include "TCSave.h"
+#include "TrollgeCivilization.h"
+#include "TCBuildable.h"
+#include "TCCharacter.h"
+#include "TCCommand.h"
+#include "TCGameInstance.h"
+#include "TCTerrain.h"
+#include "TCTrollge.h"
+#include "TCVehicle.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Kismet/GameplayStatics.h"
+
+static TArray<FTCSavedPlayer> GReturning;
+
+UTCSaveIndex* UTCSaveIndex::Get()
+{
+	UTCSaveIndex* I = Cast<UTCSaveIndex>(UGameplayStatics::LoadGameFromSlot(TEXT("TCIndex"), 0));
+	return I ? I : Cast<UTCSaveIndex>(UGameplayStatics::CreateSaveGameObject(UTCSaveIndex::StaticClass()));
+}
+
+void UTCSaveIndex::Store() { UGameplayStatics::SaveGameToSlot(this, TEXT("TCIndex"), 0); }
+
+static FTCSavedPlayer PlayerRecord(const ATCCharacter* C)
+{
+	FTCSavedPlayer Q;
+	Q.Name = C->GetPlayerState() ? C->GetPlayerState()->GetPlayerName() : FString();
+	Q.At = C->Vehicle ? C->Vehicle->GetActorLocation() + FVector(0, 0, 200) : C->GetActorLocation();
+	Q.Yaw = C->GetControlRotation().Yaw;
+	Q.Health = FMath::Max(20.f, C->Health); Q.Food = C->Food; Q.Water = C->Water; Q.Sanity = C->Sanity; Q.Energy = C->Energy;
+	for (const FTCSlot& B : C->Bag) { Q.Weapons.Add(B.Id); Q.Mags.Add(B.Mag); Q.Spares.Add(B.Spare); }
+	return Q;
+}
+
+void UTCSaveGame::Remember(const ATCCharacter* C)
+{
+	if (!C || !C->GetPlayerState()) return;
+	const FTCSavedPlayer Q = PlayerRecord(C);
+	GReturning.RemoveAll([&](const FTCSavedPlayer& P) { return P.Name == Q.Name; });
+	GReturning.Add(Q);
+}
+
+void UTCSaveGame::Forget() { GReturning.Reset(); }
+
+bool UTCSaveGame::Store(UWorld* W, const FString& Slot)
+{
+	ATCGameState* GS = W ? W->GetGameState<ATCGameState>() : nullptr;
+	if (!GS || !GS->HQ() || !GS->Trolls) return false;
+	UTCSaveGame* S = Cast<UTCSaveGame>(UGameplayStatics::CreateSaveGameObject(StaticClass()));
+	S->When = FDateTime::UtcNow();
+	S->Rules = GS->Rules;
+	S->Hours = GS->Hours;
+	S->Weather = GS->Weather;
+	S->Techs = GS->Techs;
+	S->CurrentTech = GS->CurrentTech;
+	S->TechProgress = GS->TechProgress;
+	S->TechQueue = GS->TechQueue;
+	S->bAutoResearch = GS->bAutoResearch;
+	S->Kills = GS->Kills;
+	S->Deaths = GS->Deaths;
+	S->PeakTrolls = GS->PeakTrolls;
+	S->NextRaid = GS->Trolls->NextRaidHours;
+	for (float C : GS->SuperCooldown) S->SuperCooldown.Add(C);
+	const UTCCommand* Cmd = UTCCommand::Get(W);
+	for (const ATCOffice* O : GS->Offices)
+	{
+		if (!O) continue;
+		FTCSavedOffice& Q = S->Offices.AddDefaulted_GetRef();
+		Q.Index = O->Index; Q.At = O->GetActorLocation(); Q.Name = O->OfficeName; Q.Spec = O->Specialty; Q.Type = O->Type; Q.Rooms = O->Rooms; Q.Broken = O->Broken; Q.Stock = O->Stock; Q.Stats = O->Stats; Q.Auto = O->Auto; Q.Relation = O->Relation; Q.bKnown = O->bKnown; Q.Specimens = O->Specimens; Q.People = O->People; Q.NextPerson = O->NextPerson;
+		Q.bRuinSearched = Cmd && Cmd->Ruins.Contains(O->Index);
+	}
+	for (TActorIterator<ATCBuildable> It(W); It; ++It)
+	{
+		if (It->Hp <= 0.f) continue;
+		FTCSavedObject& Q = S->Objects.AddDefaulted_GetRef();
+		Q.Id = It->Id; Q.T = It->GetActorTransform(); Q.Finish = It->Finish; Q.Hp = It->HpPct; Q.bOn = It->bOn; Q.bLoose = It->bLoose; Q.State = It->State;
+	}
+	for (TActorIterator<ATCVehicle> It(W); It; ++It)
+	{
+		if (It->Hp <= 0.f || !It->Def) continue;
+		FTCSavedVehicle& Q = S->Vehicles.AddDefaulted_GetRef();
+		Q.Id = It->Id; Q.At = It->GetActorLocation() - FVector(0, 0, It->Def->BoxZ * 100); Q.Yaw = It->GetActorRotation().Yaw; Q.Hp = It->HpPct;
+	}
+	for (const FTCTroll& T : GS->Trolls->Trolls)
+	{
+		if (T.Hp <= 0.f) continue;
+		FTCSavedTroll& Q = S->Trolls.AddDefaulted_GetRef();
+		Q.P = T.P; Q.Phase = uint8(T.Phase); Q.Hp = T.Hp; Q.Timer = T.Timer; Q.State = uint8(T.State);
+	}
+	for (FConstPlayerControllerIterator It = W->GetPlayerControllerIterator(); It; ++It)
+	{
+		const ATCCharacter* C = It->Get() ? Cast<ATCCharacter>(It->Get()->GetPawn()) : nullptr;
+		if (!C || !It->Get()->PlayerState) continue;
+		S->Players.Add(PlayerRecord(C));
+	}
+	// Directors who are not here right now keep their place
+	for (const FTCSavedPlayer& P : GReturning) if (!S->Players.ContainsByPredicate([&](const FTCSavedPlayer& Q) { return Q.Name == P.Name; })) S->Players.Add(P);
+	S->Squads = GS->Squads;
+	for (FTCSquad& Q : S->Squads) Q.Leader = nullptr;
+	S->Missions = GS->Missions;
+	S->Log = GS->Log;
+	const bool bOk = UGameplayStatics::SaveGameToSlot(S, Slot, 0);
+
+	UTCSaveIndex* I = UTCSaveIndex::Get();
+	FTCSaveInfo* E = I->Saves.FindByPredicate([&](const FTCSaveInfo& Q) { return Q.Slot == Slot; });
+	if (!E) E = &I->Saves.AddDefaulted_GetRef();
+	const UTCGameInstance* GI = UTCGameInstance::Get(W);
+	E->Slot = Slot;
+	if (GI && !GI->WorldName.IsEmpty()) E->Name = GI->WorldName;
+	if (E->Name.IsEmpty()) E->Name = Slot;
+	E->Day = GS->Day(); E->Population = GS->HQ()->People.Num(); E->Trollge = GS->Trolls->Trolls.Num(); E->Difficulty = GS->Rules.Difficulty; E->bCreative = GS->Rules.bCreative; E->When = FDateTime::Now();
+	I->Store();
+	UE_LOG(LogTC, Display, TEXT("Saved %s: %d objects, %d Trollge, %d people (%s)"), *Slot, S->Objects.Num(), S->Trolls.Num(), GS->HQ()->People.Num(), bOk ? TEXT("ok") : TEXT("FAILED"));
+	return bOk;
+}
+
+bool UTCSaveGame::Load(UWorld* W, const FString& Slot)
+{
+	UTCSaveGame* S = Cast<UTCSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot, 0));
+	ATCGameState* GS = W->GetGameState<ATCGameState>();
+	if (!S || !GS || S->Offices.Num() == 0) return false;
+	GS->Rules = S->Rules;
+	GS->SetTotalHours(S->Hours);
+	GS->Weather = S->Weather;
+	for (const FName& T : S->Techs) GS->GrantTech(T, true);
+	GS->CurrentTech = S->CurrentTech;
+	GS->TechProgress = S->TechProgress;
+	GS->TechQueue = S->TechQueue;
+	GS->bAutoResearch = S->bAutoResearch;
+	GS->Kills = S->Kills;
+	GS->Deaths = S->Deaths;
+	GS->PeakTrolls = S->PeakTrolls;
+	for (int32 i = 0; i < S->SuperCooldown.Num() && i < 5; ++i) GS->SuperCooldown[i] = S->SuperCooldown[i];
+	GS->Log = S->Log;
+	UTCCommand* Cmd = UTCCommand::Get(W);
+	for (const FTCSavedOffice& Q : S->Offices)
+	{
+		ATCOffice* O = W->SpawnActor<ATCOffice>(Q.At, FRotator::ZeroRotator);
+		O->Index = Q.Index; O->OfficeName = Q.Name; O->Specialty = Q.Spec; O->Type = Q.Type; O->Rooms = Q.Rooms; O->Broken = Q.Broken; O->Stock = Q.Stock; O->Stats = Q.Stats; O->Auto = Q.Auto; O->Relation = Q.Relation; O->bKnown = Q.bKnown; O->Specimens = Q.Specimens; O->People = Q.People; O->NextPerson = Q.NextPerson;
+		if (Q.bRuinSearched && Cmd) Cmd->Ruins.Add(Q.Index);
+		if (!GS->Offices.Contains(O)) GS->Offices.Add(O);
+	}
+	GS->Offices.Sort([](const ATCOffice& A, const ATCOffice& B) { return A.Index < B.Index; });
+	for (const FTCSavedObject& Q : S->Objects)
+	{
+		if (ATCBuildable* B = ATCBuildable::Place(W, Q.Id, Q.T, Q.Finish, GS->HQ(), Q.bLoose))
+		{
+			B->HpPct = Q.Hp;
+			B->Hp *= Q.Hp / 100.f;
+			B->bOn = Q.bOn;
+			B->State = Q.State;
+		}
+	}
+	for (const FTCSavedVehicle& Q : S->Vehicles) if (ATCVehicle* V = ATCVehicle::Spawn(W, Q.Id, Q.At, Q.Yaw)) { V->HpPct = Q.Hp; V->Hp *= Q.Hp; }
+	for (const FTCSavedTroll& Q : S->Trolls)
+	{
+		const int32 I = GS->Trolls->Spawn(FVector(Q.P), ETCPhase(Q.Phase));
+		FTCTroll& T = GS->Trolls->Trolls[I];
+		T.Hp = FMath::Min(T.MaxHp, Q.Hp);
+		if (ETCTrollState(Q.State) == ETCTrollState::Reforming || ETCTrollState(Q.State) == ETCTrollState::Mutating) { T.State = ETCTrollState(Q.State); T.Timer = Q.Timer; }
+	}
+	GS->Trolls->NextRaidHours = S->NextRaid;
+	GS->Squads = S->Squads;
+	GS->Missions = S->Missions;
+	if (Cmd)
+	{
+		for (const FTCSquad& Q : GS->Squads) Cmd->NextSquad = FMath::Max(Cmd->NextSquad, Q.Id + 1);
+		for (const FTCMission& Q : GS->Missions) Cmd->NextMission = FMath::Max(Cmd->NextMission, Q.Id + 1);
+	}
+	for (FTCSquad& Q : GS->Squads) if (Q.Order == ETCSquadOrder::Follow) Q.Order = ETCSquadOrder::ReturnHome, Q.Anchor = GS->HQ()->ToWorld(FVector(0, 3300, 0));
+	GReturning = S->Players;
+	const double Gone = (FDateTime::UtcNow() - S->When).GetTotalHours();
+	if (S->Rules.OfflineHours > 0.f && Gone > .05) S->Away(W, FMath::Min(72.f, float(Gone) * S->Rules.OfflineHours));
+	UE_LOG(LogTC, Display, TEXT("Loaded %s: day %d, %d objects, %d Trollge"), *Slot, GS->Day(), S->Objects.Num(), S->Trolls.Num());
+	return true;
+}
+
+/** The staff did not stop when the Directors left. */
+void UTCSaveGame::Away(UWorld* W, float H)
+{
+	ATCGameState* GS = W->GetGameState<ATCGameState>();
+	ATCOffice* O = GS->HQ();
+	const FTCStock Before = O->Stock;
+	const int32 TechsWas = GS->Techs.Num(), PopWas = O->People.Num();
+	float Studied = 0.f;
+	for (float T = 0.f; T < H; T += 1.f)
+	{
+		FTCStock D = O->Stats.Rate;
+		D[ETCRes::Food] = O->Stats.AvgFood;
+		D[ETCRes::Water] = O->Stats.AvgWater;
+		for (int32 i = 0; i < 8; ++i) if (D.V[i] < 0) D.V[i] *= .6f;                 // people save when supplies run low
+		O->Gain(D, 1.f);
+		const float Points = FMath::Max(O->Stats.AvgResearch, O->Stats.ResearchRate * .5f) * .8f;
+		Studied += Points;
+		GS->AddResearch(Points);
+		if (FMath::FRand() < .05f && O->Stats.Beds > O->People.Num() && O->Stock[ETCRes::Food] > 100) O->AddPerson(ETCRole::Civilian, false);
+	}
+	for (FTCRoom& R : O->Rooms) if (R.Built < 1.f) R.Built = FMath::Min(1.f, R.Built + H * .08f);
+	for (FTCPerson& P : O->People) { P.Food = FMath::Max(P.Food, 60.f); P.Water = FMath::Max(P.Water, 60.f); P.Energy = FMath::Max(P.Energy, 60.f); P.Health = FMath::Min(100.f, P.Health + H * 2); }
+	GS->SetTotalHours(GS->Hours + H);
+	GS->Alert(ETCAlert::Info, FString::Printf(TEXT("While you were away, %d hours passed: %+d food, %+d water, %+d money, %+d materials, %+d research (finished projects: %d), %+d people."), int32(H), int32(O->Stock[ETCRes::Food] - Before[ETCRes::Food]), int32(O->Stock[ETCRes::Water] - Before[ETCRes::Water]), int32(O->Stock[ETCRes::Money] - Before[ETCRes::Money]), int32(O->Stock[ETCRes::Materials] - Before[ETCRes::Materials]), int32(Studied), GS->Techs.Num() - TechsWas, O->People.Num() - PopWas));
+}
+
+void UTCSaveGame::Welcome(ATCCharacter* C)
+{
+	if (!C || !C->GetPlayerState()) return;
+	const FString N = C->GetPlayerState()->GetPlayerName();
+	const int32 I = GReturning.IndexOfByPredicate([&](const FTCSavedPlayer& Q) { return Q.Name == N; });
+	if (I == INDEX_NONE) return;
+	const FTCSavedPlayer P = GReturning[I];
+	GReturning.RemoveAt(I);
+	C->Health = P.Health; C->Food = P.Food; C->Water = P.Water; C->Sanity = P.Sanity; C->Energy = P.Energy;
+	if (P.Weapons.Num())
+	{
+		C->Bag.Reset();
+		for (int32 k = 0; k < P.Weapons.Num(); ++k) { FTCSlot S; S.Id = P.Weapons[k]; S.Mag = int16(P.Mags[k]); S.Spare = int16(P.Spares[k]); C->Bag.Add(S); }
+	}
+	C->TeleportTo(P.At + FVector(0, 0, 10), FRotator(0, P.Yaw, 0), false, true);
+	if (AController* K = C->GetController()) K->SetControlRotation(FRotator(0, P.Yaw, 0));
+}

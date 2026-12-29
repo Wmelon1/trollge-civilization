@@ -1,0 +1,104 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/PlayerController.h"
+#include "TCTypes.h"
+#include "TCOffice.h"
+#include "TCCommand.h"
+#include "TCPlayerController.generated.h"
+
+class ATCCharacter;
+class ATCNpc;
+class STCRoot;
+
+UENUM()
+enum class ETCTab : uint8 { Overview, People, Research, Office, Map, Squads, Missions, Radio, Vehicles, Log, Count };
+
+UENUM()
+enum class ETCPanel : uint8 { None, Tablet, Spawn, Dialogue, Loadout, Lift, Pause, Chat, Help };
+
+/** Local input, the user interface, and the requests a Director sends to the server. */
+UCLASS()
+class ATCPlayerController : public APlayerController
+{
+	GENERATED_BODY()
+public:
+	ATCPlayerController();
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+	virtual void PlayerTick(float Dt) override;
+	virtual void PawnLeavingGame() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	ATCCharacter* Me() const;
+
+	/** Packed Trollge states (see ATCTrollgeManager::SendPackets). */
+	UFUNCTION(Client, Unreliable) void ClientTrolls(const TArray<uint8>& Data);
+
+	// ---- interface
+	ETCPanel Panel = ETCPanel::None;
+	ETCTab Tab = ETCTab::Overview;
+	void Open(ETCPanel P);
+	void OpenTab(ETCTab T);
+	void Close();
+	bool UiOpen() const { return Panel != ETCPanel::None; }
+	TWeakObjectPtr<ATCNpc> TalkNpc;
+	TWeakObjectPtr<ATCOffice> LiftOffice;
+	/** Dialogue transcript: speaker, line. */
+	TArray<TPair<FString, FString>> Talk;
+	TArray<FString> TalkOptions;
+	uint32 UiSerial = 0;
+	void OpenDialogue(ATCNpc* N);
+	/** The office whose tablet is shown (always the HQ for now). */
+	ATCOffice* Home() const;
+	FString LastReply;
+	float LastReplyTime = -100.f;
+
+	// ---- requests
+	UFUNCTION(Server, Reliable) void ServerTalk(ATCNpc* N, const FString& Text);
+	UFUNCTION(Server, Reliable) void ServerEndTalk(ATCNpc* N);
+	UFUNCTION(Client, Reliable) void ClientTalk(const FString& Reply, const TArray<FString>& Options);
+	UFUNCTION(Server, Reliable) void ServerResearch(FName Id, uint8 Mode);
+	UFUNCTION(Server, Reliable) void ServerAutoResearch(bool b);
+	UFUNCTION(Server, Reliable) void ServerRoom(FTCRoom R);
+	UFUNCTION(Server, Reliable) void ServerDig();
+	UFUNCTION(Server, Reliable) void ServerDemolish(int32 RoomId);
+	UFUNCTION(Server, Reliable) void ServerAssign(int32 Person, ETCRole NewRole);
+	UFUNCTION(Server, Reliable) void ServerAutopilot(FTCAutopilot A);
+	UFUNCTION(Server, Reliable) void ServerAlarm(bool b);
+	UFUNCTION(Server, Reliable) void ServerMuster(int32 Count);
+	UFUNCTION(Server, Reliable) void ServerSquad(int32 Squad, ETCSquadOrder O, FVector_NetQuantize At, float Yaw);
+	UFUNCTION(Server, Reliable) void ServerFormation(int32 Squad, ETCFormation F);
+	UFUNCTION(Server, Reliable) void ServerDisband(int32 Squad);
+	UFUNCTION(Server, Reliable) void ServerSquadAdd(int32 Squad, int32 Person);
+	UFUNCTION(Server, Reliable) void ServerMission(int32 Id, int32 Squad, bool bLead);
+	UFUNCTION(Server, Reliable) void ServerCancelMission(int32 Id);
+	UFUNCTION(Server, Reliable) void ServerRadio(int32 Office, ETCRadio What, ETCRes Res, float Amount);
+	UFUNCTION(Server, Reliable) void ServerVehicle(FName Id);
+	UFUNCTION(Server, Reliable) void ServerSuper(int32 Kind, FVector_NetQuantize At, float Yaw);
+	UFUNCTION(Server, Reliable) void ServerSuperSoldier(int32 Person);
+	UFUNCTION(Server, Reliable) void ServerCheat(const FString& Cmd);
+	UFUNCTION(Client, Reliable) void ClientReply(const FString& Text, uint8 Tone);
+	/** People list of the HQ, sent on demand while the tablet shows it. */
+	UFUNCTION(Server, Reliable) void ServerWantPeople();
+	UFUNCTION(Client, Reliable) void ClientPeople(const TArray<FTCPerson>& P);
+	TArray<FTCPerson> PeopleView;
+	float PeopleTime = -100.f;
+	UFUNCTION(Server, Reliable) void ServerChat(const FString& Text);
+	/** Somebody takes the wheel of the vehicle I sit in and brings us to that office. */
+	UFUNCTION(Server, Reliable) void ServerAutoDrive(int32 Office);
+	UFUNCTION(NetMulticast, Reliable) void MulticastChat(const FString& From, const FString& Text);
+	UFUNCTION(Client, Reliable) void ClientChat(const FString& From, const FString& Text);
+	TArray<TPair<FString, float>> ChatLog;
+
+	/** Squad the quick commands talk to (0 = first one). */
+	int32 ActiveSquad = 0;
+	FTCSquad* CurrentSquad() const;
+	bool bStats = false;
+
+private:
+	void ReadInput(float Dt);
+	void ApplyMode();
+	TSharedPtr<STCRoot> Root;
+	float PeopleWait = 0.f;
+	int32 LastSlot = 0;
+};
