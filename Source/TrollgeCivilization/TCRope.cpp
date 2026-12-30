@@ -5,6 +5,7 @@
 #include "TCFx.h"
 #include "TCGameState.h"
 #include "TCNpc.h"
+#include "TCSoldier.h"
 #include "TCOffice.h"
 #include "TCTerrain.h"
 #include "TCTrollge.h"
@@ -470,7 +471,7 @@ FVector ATCRope::Knot(int32 E, const FVector& Toward, float Dt)
 				Up = S.GetUnitAxis(EAxis::X);
 				Fwd = Q.Actor->GetActorForwardVector();
 			}
-			Size = N ? (N->Look.Role == ETCRole::Supersoldier ? 1.42f : TC::IsCombatRole(N->Look.Role) ? 1.06f : .92f) : 1.02f;
+			Size = N ? (N->Sup ? 1.06f * N->Sup->Tall * (1.f + N->Sup->Bulk * .26f) : N->Look.Role == ETCRole::Supersoldier ? 1.42f : TC::IsCombatRole(N->Look.Role) ? 1.06f : .92f) : 1.02f;
 		}
 		Fwd = (Fwd - Up * (Fwd | Up)).GetSafeNormal();
 		if (Fwd.IsNearlyZero()) Fwd = Up.GetSafeNormal().Cross(FVector::RightVector).GetSafeNormal();

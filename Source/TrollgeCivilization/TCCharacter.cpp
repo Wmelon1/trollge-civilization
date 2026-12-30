@@ -5,6 +5,7 @@
 #include "TCCommand.h"
 #include "TCFx.h"
 #include "TCGameState.h"
+#include "TCLab.h"
 #include "TCNpc.h"
 #include "TCOffice.h"
 #include "TCPlayerController.h"
@@ -159,6 +160,7 @@ void ATCCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME_CONDITION(ATCCharacter, bLamp, COND_SkipOwner);
 	DOREPLIFETIME(ATCCharacter, Vehicle);
 	DOREPLIFETIME(ATCCharacter, Seat);
+	DOREPLIFETIME_CONDITION(ATCCharacter, Handed, COND_OwnerOnly);
 }
 
 ATCPlayerController* ATCCharacter::PC() const { return Cast<ATCPlayerController>(GetController()); }
@@ -188,6 +190,7 @@ void ATCCharacter::BeginPlay()
 void ATCCharacter::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (HasAuthority() && Vehicle) Vehicle->Leave(this);
+	if (HasAuthority() && IsValid(Handed) && Handed->bHeld) { Handed->bHeld = false; Handed->SetLoose(false); }        // left the game with a desk in the beam
 	Super::EndPlay(Reason);
 }
 
@@ -857,6 +860,12 @@ static FString VehicleNote(const ATCVehicle* V)
 	return S;
 }
 
+static const TCHAR* UseText(ETCUse U)
+{
+	static const TCHAR* T[] = {TEXT(""), TEXT("Change loadout"), TEXT("Refill ammunition"), TEXT("Open research"), TEXT("Open radio"), TEXT("Plan missions"), TEXT("Treat wounds"), TEXT("Eat"), TEXT("Drink"), TEXT("Sleep"), TEXT("Elevator"), TEXT("Relax"), TEXT("Study the specimen")};
+	return T[int32(U)];
+}
+
 void ATCCharacter::TickFocus()
 {
 	FocusWait -= GetWorld()->GetDeltaSeconds();
@@ -876,12 +885,38 @@ void ATCCharacter::TickFocus()
 	const bool b = GetWorld()->LineTraceSingleByChannel(H, A, A + D * 330.f, ECC_GameTraceChannel3, Q);
 	AActor* On = b ? H.GetActor() : nullptr;
 	const FVector P = b ? H.ImpactPoint : A + D * 200.f;
+	// the console of the Soldier Lab, unless somebody stands in front of it
+	const ATCOffice* HQ = ATCOffice::Closest(this, A, 14000.f);
+	if (ATCSoldierLab* L = HQ ? HQ->LabActor.Get() : nullptr)
+	{
+		float Far = 0.f;
+		L->Hover = Cast<ATCNpc>(On) ? INDEX_NONE : L->Aim(A, D, 290.f, &Far);
+		if (L->Hover != INDEX_NONE && (!b || H.Distance > Far - 22.f))
+		{
+			const FString Why = L->Trouble(L->Hover);
+			F.Lab = L;
+			F.Button = L->Hover;
+			F.Text = Why.IsEmpty() ? FString::Printf(TEXT("[%s] %s"), *E, *L->Prompt(L->Hover)) : FString::Printf(TEXT("%s   (%s)"), *L->Prompt(L->Hover), *Why);
+			Focus = F;
+			return;
+		}
+		L->Hover = INDEX_NONE;
+	}
 	if (ATCNpc* N = Cast<ATCNpc>(On)) { if (!N->bDead) { F.Actor = N; F.Text = FString::Printf(TEXT("[%s] Talk to %s, %s"), *E, *N->PersonName, TC::RoleName(N->Look.Role)); } }
 	else if (ATCVehicle* V = Cast<ATCVehicle>(On)) { if (V->Hp > 0 || !HasAuthority()) { F.Actor = V; F.Text = FString::Printf(TEXT("[%s] Enter %s (%d/%d)%s"), *E, V->Def ? V->Def->Name : TEXT("vehicle"), V->NumRiders(), V->Seats.Num(), *VehicleNote(V)); } }
 	else if (ATCLoot* L = Cast<ATCLoot>(On)) { F.Actor = L; F.Text = FString::Printf(TEXT("[%s] Take: %s"), *E, *L->Describe()); }
 	else if (ATCCharacter* C = Cast<ATCCharacter>(On)) { if (C->bDown) { F.Actor = C; F.Text = FString::Printf(TEXT("[%s] Help up"), *E); } }
 	else if (ATCBuildable* B = Cast<ATCBuildable>(On))
 	{
+		// a fridge or a radio that was carried somewhere else still works
+		if (const FTCKit* K = B->UseNear(P); K && B->Office && !(Weapon() && Weapon()->Kind == ETCWeaponKind::Manipulator))
+		{
+			F.Use = {ETCUse(K->Type), B->Office->ToLocal(P), K->Size};
+			F.Office = B->Office;
+			F.Text = FString::Printf(TEXT("[%s] %s"), *E, UseText(F.Use.Type));
+			Focus = F;
+			return;
+		}
 		const FString Pr = B->Prompt();
 		if (!Pr.IsEmpty() && !(Weapon() && Weapon()->Kind == ETCWeaponKind::Manipulator)) { F.Actor = B; F.Text = FString::Printf(TEXT("[%s] %s"), *E, *Pr); }
 	}
@@ -905,9 +940,8 @@ void ATCCharacter::TickFocus()
 				if (O->InCab(Camera->GetComponentLocation())) F.Use.Type = ETCUse::Elevator;
 				if (F.Use.Type != ETCUse::None)
 				{
-					static const TCHAR* T[] = {TEXT(""), TEXT("Change loadout"), TEXT("Refill ammunition"), TEXT("Open research"), TEXT("Open radio"), TEXT("Plan missions"), TEXT("Treat wounds"), TEXT("Eat"), TEXT("Drink"), TEXT("Sleep"), TEXT("Elevator"), TEXT("Relax"), TEXT("Study the specimen")};
 					F.Office = O;
-					F.Text = FString::Printf(TEXT("[%s] %s"), *E, T[int32(F.Use.Type)]);
+					F.Text = FString::Printf(TEXT("[%s] %s"), *E, UseText(F.Use.Type));
 				}
 			}
 		}
@@ -920,6 +954,7 @@ void ATCCharacter::Interact()
 	ATCPlayerController* C = PC();
 	if (!C || bDown) return;
 	if (Vehicle) { ServerUseActor(Vehicle); return; }
+	if (Focus.Lab.IsValid()) { ServerLabPress(Focus.Lab.Get(), uint8(Focus.Button)); return; }
 	if (ATCNpc* N = Cast<ATCNpc>(Focus.Actor.Get())) { C->OpenDialogue(N); return; }
 	if (ATCBuildable* B = Cast<ATCBuildable>(Focus.Actor.Get()))
 	{
@@ -951,6 +986,14 @@ void ATCCharacter::Interact()
 		default: ServerUseSpot(Focus.Office.Get(), uint8(Focus.Use.Type), Focus.Office->ToWorld(Focus.Use.P)); return;
 		}
 	}
+}
+
+void ATCCharacter::ServerLabPress_Implementation(ATCSoldierLab* L, uint8 Button)
+{
+	if (!L || bDown || !Reach(L->ButtonAt(Button), 480.f)) return;
+	bool bOk = false;
+	const FString Say = L->Press(Button, this, bOk);
+	ClientNote(Say, bOk ? 0 : 1);
 }
 
 void ATCCharacter::ServerTestMove_Implementation(FVector_NetQuantize At)

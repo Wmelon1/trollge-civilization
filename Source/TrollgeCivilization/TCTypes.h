@@ -91,6 +91,7 @@ enum class ETCRoom : uint8
 	SuperweaponLab,
 	Counseling,
 	Garage,
+	SoldierLab,
 	Count UMETA(Hidden)
 };
 
@@ -126,7 +127,8 @@ enum class ETCTask : uint8
 	Repair,
 	Board,
 	Talk,
-	Dead
+	Dead,
+	Lab
 };
 
 UENUM(BlueprintType)

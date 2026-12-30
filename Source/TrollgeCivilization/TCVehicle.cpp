@@ -752,7 +752,7 @@ void ATCVehicle::Bump(float Dt)
 float ATCVehicle::Held(float Dt)
 {
 	Claws *= FMath::Exp(-Dt / 1.6f);
-	return 1.f / (1.f + Claws * 1100.f / Def->Mass);
+	return 1.f / (1.f + Claws * ClawHold / Def->Mass);
 }
 
 bool ATCVehicle::OnSupplyRun() const
@@ -881,15 +881,10 @@ void ATCVehicle::AiCrew(float Dt)
 		const FVector M = GunMuzzle(G);
 		if (AiWait <= 0.f)
 		{
-			AiFoe = INDEX_NONE;
-			const int32 I = GS->Trolls->Nearest(M, 16000.f, true);
-			if (I != INDEX_NONE)
-			{
-				FHitResult H;
-				FCollisionQueryParams Q(SCENE_QUERY_STAT(VehSee), false, this);
-				if (!GetWorld()->LineTraceSingleByChannel(H, M, GS->Trolls->AimPoint(I), TC::Shot, Q)) AiFoe = I;
-			}
+			const ATCTrollgeManager* TM = GS->Trolls;
+			AiFoeId = TM->PickFoe(M, 16000.f, AiFoeId, AiFrom, 4, [&](int32 I) { return FVector::Dist(FVector(TM->Trolls[I].P), M); }, [&](int32 I) { return TM->ClearLine(M, TM->AimPoint(I), this); });
 		}
+		AiFoe = AiFoeId ? GS->Trolls->IndexOf(AiFoeId) : INDEX_NONE;
 		if (AiFoe != INDEX_NONE && GS->Trolls->At(AiFoe))
 		{
 			const FVector T = GS->Trolls->AimPoint(AiFoe);
@@ -1127,8 +1122,8 @@ void ATCVehicle::TCDamage(const FTCHit& Hit)
 	if (!HasAuthority() || Hp <= 0.f || !Def) return;
 	// heavy armour shrugs off claws
 	const float Armor = Id == TEXT("Tank") ? .28f : Id == TEXT("APC") || Id == TEXT("Bus") || Id == TEXT("Hovership") ? .5f : 1.f;
-	if (Hit.FromPhase != ETCPhase::Count && OnSupplyRun()) Claws += Hit.FromPhase == ETCPhase::Tangled ? 8.f : 1.f;
-	Hp -= Hit.Damage * (Hit.bExplosive ? 1.f : Armor) * (Hit.FromPhase != ETCPhase::Count && OnSupplyRun() ? 2.3f : 1.f);
+	if (Hit.FromPhase != ETCPhase::Count && OnSupplyRun()) Claws += Hit.FromPhase == ETCPhase::Tangled ? 4.f : 1.f;
+	Hp -= Hit.Damage * (Hit.bExplosive ? 1.f : Armor) * (Hit.FromPhase != ETCPhase::Count && OnSupplyRun() ? ClawHarm : 1.f);
 	HpPct = FMath::Clamp(Hp / Def->Hp, 0.f, 1.f);
 	if (Hp <= 0.f)
 	{

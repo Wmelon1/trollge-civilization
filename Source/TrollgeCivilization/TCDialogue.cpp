@@ -4,6 +4,7 @@
 #include "TCCommand.h"
 #include "TCConvoy.h"
 #include "TCGameState.h"
+#include "TCLab.h"
 #include "TCNpc.h"
 #include "TCOffice.h"
 #include "TCPlayerController.h"
@@ -51,7 +52,7 @@ namespace
 	ETCRoom RoomIn(const FString& T)
 	{
 		struct K { const TCHAR* W; ETCRoom R; };
-		static const K L[] = {{TEXT("lobby"), ETCRoom::Lobby}, {TEXT("entrance"), ETCRoom::Lobby}, {TEXT("cafeteria"), ETCRoom::Cafeteria}, {TEXT("kitchen"), ETCRoom::Cafeteria}, {TEXT("canteen"), ETCRoom::Cafeteria}, {TEXT("superweapon"), ETCRoom::SuperweaponLab}, {TEXT("lab"), ETCRoom::Lab}, {TEXT("infirmary"), ETCRoom::Infirmary}, {TEXT("hospital"), ETCRoom::Infirmary}, {TEXT("medbay"), ETCRoom::Infirmary}, {TEXT("barracks"), ETCRoom::Barracks}, {TEXT("dorm"), ETCRoom::Dormitory}, {TEXT("bedroom"), ETCRoom::Dormitory}, {TEXT("armory"), ETCRoom::Armory}, {TEXT("armoury"), ETCRoom::Armory}, {TEXT("storage"), ETCRoom::Storage}, {TEXT("warehouse"), ETCRoom::Storage}, {TEXT("radio"), ETCRoom::Radio}, {TEXT("workshop"), ETCRoom::Workshop}, {TEXT("recreation"), ETCRoom::Recreation}, {TEXT("rec room"), ETCRoom::Recreation}, {TEXT("server"), ETCRoom::ServerRoom}, {TEXT("containment"), ETCRoom::Containment}, {TEXT("cell"), ETCRoom::Containment}, {TEXT("hydroponic"), ETCRoom::Hydroponics}, {TEXT("power plant"), ETCRoom::PowerPlant}, {TEXT("generator room"), ETCRoom::PowerPlant}, {TEXT("water plant"), ETCRoom::WaterPlant}, {TEXT("bunker"), ETCRoom::Bunker}, {TEXT("shelter"), ETCRoom::Bunker}, {TEXT("counsel"), ETCRoom::Counseling}, {TEXT("garage"), ETCRoom::Garage}, {TEXT("command"), ETCRoom::Command}, {TEXT("war room"), ETCRoom::Command}, {TEXT("meeting"), ETCRoom::Meeting}, {TEXT("restroom"), ETCRoom::Restroom}, {TEXT("toilet"), ETCRoom::Restroom}, {TEXT("office"), ETCRoom::OpenOffice}, {TEXT("corridor"), ETCRoom::Corridor}, {TEXT("hallway"), ETCRoom::Corridor}};
+		static const K L[] = {{TEXT("lobby"), ETCRoom::Lobby}, {TEXT("entrance"), ETCRoom::Lobby}, {TEXT("cafeteria"), ETCRoom::Cafeteria}, {TEXT("kitchen"), ETCRoom::Cafeteria}, {TEXT("canteen"), ETCRoom::Cafeteria}, {TEXT("superweapon"), ETCRoom::SuperweaponLab}, {TEXT("soldier lab"), ETCRoom::SoldierLab}, {TEXT("lab"), ETCRoom::Lab}, {TEXT("infirmary"), ETCRoom::Infirmary}, {TEXT("hospital"), ETCRoom::Infirmary}, {TEXT("medbay"), ETCRoom::Infirmary}, {TEXT("barracks"), ETCRoom::Barracks}, {TEXT("dorm"), ETCRoom::Dormitory}, {TEXT("bedroom"), ETCRoom::Dormitory}, {TEXT("armory"), ETCRoom::Armory}, {TEXT("armoury"), ETCRoom::Armory}, {TEXT("storage"), ETCRoom::Storage}, {TEXT("warehouse"), ETCRoom::Storage}, {TEXT("radio"), ETCRoom::Radio}, {TEXT("workshop"), ETCRoom::Workshop}, {TEXT("recreation"), ETCRoom::Recreation}, {TEXT("rec room"), ETCRoom::Recreation}, {TEXT("server"), ETCRoom::ServerRoom}, {TEXT("containment"), ETCRoom::Containment}, {TEXT("cell"), ETCRoom::Containment}, {TEXT("hydroponic"), ETCRoom::Hydroponics}, {TEXT("power plant"), ETCRoom::PowerPlant}, {TEXT("generator room"), ETCRoom::PowerPlant}, {TEXT("water plant"), ETCRoom::WaterPlant}, {TEXT("bunker"), ETCRoom::Bunker}, {TEXT("shelter"), ETCRoom::Bunker}, {TEXT("counsel"), ETCRoom::Counseling}, {TEXT("garage"), ETCRoom::Garage}, {TEXT("command"), ETCRoom::Command}, {TEXT("war room"), ETCRoom::Command}, {TEXT("meeting"), ETCRoom::Meeting}, {TEXT("restroom"), ETCRoom::Restroom}, {TEXT("toilet"), ETCRoom::Restroom}, {TEXT("office"), ETCRoom::OpenOffice}, {TEXT("corridor"), ETCRoom::Corridor}, {TEXT("hallway"), ETCRoom::Corridor}};
 		for (const K& X : L) if (Has(T, X.W)) return X.R;
 		return ETCRoom::None;
 	}
@@ -129,6 +130,7 @@ namespace
 		if (P.Role == ETCRole::Cook) O.Add(TEXT("I'm hungry"));
 		if (P.Role == ETCRole::RadioOperator) O.Append({TEXT("Who is out there?"), TEXT("Any calls for help?"), TEXT("Where are our transports?")});
 		if (TC::IsCombatRole(P.Role)) O.Append({P.Squad ? TEXT("Leave the squad") : TEXT("Join my squad"), TEXT("Guard this place"), TEXT("Patrol here"), TEXT("Take us home")});
+		if (GS->HQ() && GS->HQ()->LabActor.IsValid() && !P.Lab && ATCSoldierLab::Fits(P)) O.Add(TEXT("Go to the Soldier Lab"));
 		if (P.Role == ETCRole::Civilian) O.Append({TEXT("Become a soldier"), TEXT("Become an engineer"), TEXT("Become a farmer"), TEXT("Become a researcher")});
 		O.Append({P.Order == ETCTask::Follow ? TEXT("Stop following me") : TEXT("Follow me"), P.Order != ETCTask::Idle || P.OrderRoom != ETCRoom::None ? TEXT("Go back to your routine") : TEXT("Wait here"), TEXT("How are you?"), TEXT("Who are you?"), TEXT("Goodbye")});
 		if (O.Num() > 9) { const FString Bye = O.Last(); O.SetNum(8); O.Add(Bye); }
@@ -183,6 +185,18 @@ FString TCDialogue::Reply(ATCNpc* N, ATCCharacter* Who, const FString& Raw, TArr
 		if (Any(T, {TEXT("need"), TEXT("want")})) return Home->Stock[ETCRes::Food] < Home->Stats.Pop * 4 ? TEXT("Food. Anything. Our stores are nearly gone.") : Home->Stock[ETCRes::Medicine] < 25 ? TEXT("Medicine, if you can spare some. Radio us, or bring it by truck.") : TEXT("We manage. A trade now and then would be welcome.");
 		if (Any(T, {TEXT("how"), TEXT("things")})) return FString::Printf(TEXT("%d of us here. %s"), Home->Stats.Pop, Home->Relation > 65 ? TEXT("Knowing you are out there helps, honestly.") : TEXT("We keep to ourselves. It has kept us alive."));
 		return Lore(T, GS);
+	}
+
+	// ---- the Soldier Lab
+	if (Any(T, {TEXT("soldier lab"), TEXT("supersoldier"), TEXT("super soldier"), TEXT("pedestal"), TEXT("experiment")}) && !Any(T, {TEXT("build"), TEXT("dig"), TEXT("construct"), TEXT("research")}))
+	{
+		if (P->Lab) return Done(TEXT("I am in the middle of it, Director."));
+		if (!Home->LabActor.IsValid()) return Done(GS->HasTech(TEXT("sup_soldier")) ? TEXT("What lab? You would have to build a Soldier Lab first. In the basement, I hope.") : TEXT("The researchers whisper about something like that. They have not figured it out yet."));
+		FString Why;
+		if (!Home->LabActor->Invite(N, Why)) return Done(Why);
+		N->EndTalk();
+		static const TCHAR* const L[] = {TEXT("Me? If it helps the others... I'm going."), TEXT("I knew you would ask one day. Tell my family I was brave."), TEXT("The room with the glass wall? All right. All right.")};
+		return Done(P->Mods ? FString(TEXT("Again? Good. I was hoping you would say that.")) : Pick(L));
 	}
 
 	UTCCommand* Cmd = UTCCommand::Get(N);

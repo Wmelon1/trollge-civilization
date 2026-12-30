@@ -28,7 +28,7 @@ namespace TCPlan
 			switch (T)
 			{
 			case E::Lobby: case E::Corridor: return F < 0 ? TEXT("Concrete") : TEXT("Tile");
-			case E::Lab: case E::Infirmary: case E::Restroom: case E::Cafeteria: return TEXT("TileWhite");
+			case E::Lab: case E::Infirmary: case E::Restroom: case E::Cafeteria: case E::SoldierLab: return TEXT("TileWhite");
 			case E::Workshop: case E::Garage: case E::Storage: case E::Bunker: return TEXT("Concrete");
 			case E::ServerRoom: case E::Containment: case E::PowerPlant: case E::WaterPlant: case E::SuperweaponLab: case E::Armory: return TEXT("MetalPlate");
 			case E::Hydroponics: return TEXT("ConcreteDark");
@@ -49,7 +49,7 @@ namespace TCPlan
 			{
 			case E::Lab: case E::Infirmary: case E::ServerRoom: return FLinearColor(.86f, .95f, 1.f);
 			case E::Hydroponics: return FLinearColor(.80f, .42f, 1.f);
-			case E::Containment: case E::SuperweaponLab: return FLinearColor(.62f, .90f, 1.f);
+			case E::Containment: case E::SuperweaponLab: case E::SoldierLab: return FLinearColor(.62f, .90f, 1.f);
 			case E::Recreation: case E::Counseling: case E::Lobby: case E::Cafeteria: return FLinearColor(1.f, .86f, .68f);
 			case E::Bunker: case E::PowerPlant: case E::Workshop: case E::Garage: return FLinearColor(1.f, .84f, .62f);
 			case E::Command: return FLinearColor(.80f, .88f, 1.f);
@@ -77,6 +77,9 @@ namespace TCPlan
 			TArray<FWall> Walls;
 			/** Random floors: what somebody has to reach keeps free space in front of it. The fixed floors stay as they always were. */
 			bool bRoomy = false;
+			/** What was put up last, and the chair that belongs to it: places and uses are tied to them. */
+			uint32 Main = 0, Seat = 0;
+			TMap<uint32, int32> Nth;
 
 			FBuilder(FTCLayout& InL, const FTCRoom& InR, int32 Seed) : L(InL), Rm(InR), Rng(Seed)
 			{
@@ -146,8 +149,18 @@ namespace TCPlan
 				P.Mesh = Mesh;
 				P.T = FTransform(FRotator(0, Yaw, 0), FVector(X, Y, Z + Up), FVector(Scale));
 				P.Floor = Rm.Floor;
-				P.Kind = Kind;
+				P.Kind = FCString::Strcmp(Mesh, TEXT("Furniture/SM_Fur_TrashBin")) == 0 ? uint8(2) : Kind;         // nobody walks around a bin
+				if (Rm.Built < 1.f) return;                                    // a building site: gone tomorrow
+				// "the third desk of room 12": stays the same when the room gets other furniture
+				uint32 Name = 2166136261u;
+				for (const TCHAR* c = Mesh; *c; ++c) Name = (Name ^ uint32(*c)) * 16777619u;
+				Name = (Name ^ (Name >> 15)) & 0x7FFFu;
+				P.Key = (uint32(Rm.Id & 0x3FF) << 22) | (uint32(Nth.FindOrAdd(Name)++ & 0x7F) << 15) | Name;
+				if (FCString::Strcmp(Mesh, TEXT("Furniture/SM_Fur_OfficeChair")) == 0) { P.Host = Main; Seat = P.Key; }
+				else { Main = P.Key; Seat = 0; }
 			}
+			/** The next places have nothing to do with any furniture. */
+			void Loose() { Main = Seat = 0; }
 			/** Places when free; Hx/Hy are half extents of the unrotated mesh. */
 			bool Try(const TCHAR* Mesh, double X, double Y, float Yaw, double Hx, double Hy, double Pad = 0, uint8 Kind = 1)
 			{
@@ -174,10 +187,12 @@ namespace TCPlan
 				S.Room = Rm.Id;
 				S.RoomType = Rm.Type;
 				S.Floor = Rm.Floor;
+				S.Key = Main;
+				S.Seat = Seat;
 			}
 			void Use(ETCUse T, double X, double Y, double Up, float Radius = 100.f)
 			{
-				L.Uses.Add({T, FVector(X, Y, Z + Up), Radius, Rm.Id});
+				L.Uses.Add({T, FVector(X, Y, Z + Up), Radius, Rm.Id, Main});
 			}
 			/** Finds room along a wall for something Depth deep and Width wide with its back to the wall. */
 			bool WallPos(double Depth, double Width, bool bLow, double Clear, double& X, double& Y, float& Yaw, int32 From = -1)
@@ -353,10 +368,11 @@ namespace TCPlan
 						if (!Free(X, Y, 85, 105, 0, 60)) continue;
 						Block(X, Y, 85, 105, 0);
 						Put(TEXT("Objects/SM_Obj_LabBench"), X + 41, Y, 0);
-						Put(TEXT("Objects/SM_Obj_LabBench"), X - 41, Y, 180);
+						const uint32 Bench = Main;
 						Spot(ETCSpot::Lab, X, Y, 0, 118, -30, 180, TEXT("Work"));
+						Put(TEXT("Objects/SM_Obj_LabBench"), X - 41, Y, 180);
 						Spot(ETCSpot::Lab, X, Y, 0, -118, 30, 0, TEXT("Work"));
-						if (Rng.FRand() < .6f) Put(TEXT("Furniture/SM_Fur_Specimen"), X + 30, Y + Rng.FRandRange(-20, 50), 0, 92.5, 2);
+						if (Rng.FRand() < .6f) { Put(TEXT("Furniture/SM_Fur_Specimen"), X + 30, Y + Rng.FRandRange(-20, 50), 0, 92.5, 2); L.Pieces.Last().Host = Bench; }
 					}
 				}
 				Wall(TEXT("Objects/SM_Obj_ServerRack"), 104, 68, false, 60);
@@ -441,7 +457,7 @@ namespace TCPlan
 						Put(TEXT("Furniture/SM_Fur_Weights"), CX(), CY(), 0);
 						Spot(ETCSpot::Train, CX(), CY(), 0, 160, 0, 180, TEXT("Pushups"));
 					}
-					else if (Rm.Area() >= 6) Spot(ETCSpot::Train, CX(), CY(), 0, 0, 0, 0, TEXT("Pushups"));
+					else if (Rm.Area() >= 6) { Loose(); Spot(ETCSpot::Train, CX(), CY(), 0, 0, 0, 0, TEXT("Pushups")); }
 				}
 				else
 				{
@@ -639,6 +655,7 @@ namespace TCPlan
 						Keep(X + 65, Y, 135 + 65, 115 + 80);                // the way to its window
 						Put(TEXT("Objects/SM_Obj_Cell"), X, Y, 0);
 						L.Cells.Add(FVector(X, Y, Z + 36));
+						L.CellKeys.Add(Main);
 						Spot(ETCSpot::Lab, X, Y, 0, 185, 0, 180, TEXT("Clipboard"));
 						Use(ETCUse::Specimen, X, Y, 130, 160);
 					}
@@ -698,6 +715,7 @@ namespace TCPlan
 			{
 				Beds(1 + Rm.Area() / 3);
 				for (int32 i = 0; i < 2; ++i) Wall(TEXT("Furniture/SM_Fur_ShelfFood"), 58, 204, false, 60);
+				Loose();
 				for (double Y = Y0 + 150; Y < Y1 - 120; Y += 130)
 				{
 					for (double X = X0 + 150; X < X1 - 120; X += 130)
@@ -753,6 +771,7 @@ namespace TCPlan
 			/** Places where two people stand together and talk. */
 			void Chats(int32 N)
 			{
+				Loose();
 				for (int32 i = 0, k = 0; i < 40 && k < N; ++i)
 				{
 					const double X = Rng.FRandRange(X0 + 130, X1 - 130), Y = Rng.FRandRange(Y0 + 130, Y1 - 130);
@@ -772,8 +791,8 @@ namespace TCPlan
 					Block(DX, DY - 40, 130, 205, 90);
 					Put(TEXT("Furniture/SM_Fur_ReceptionDesk"), DX, DY, 90);
 					Put(TEXT("Furniture/SM_Fur_OfficeChair"), DX - 60, DY - 62, 90, 0, 2);
-					Put(TEXT("Furniture/SM_Fur_OfficeChair"), DX + 60, DY - 62, 90, 0, 2);
 					Spot(ETCSpot::Console, DX, DY, 90, -62, 60, 0, TEXT("SitType"), 0, -55, 0);
+					Put(TEXT("Furniture/SM_Fur_OfficeChair"), DX + 60, DY - 62, 90, 0, 2);
 					Spot(ETCSpot::Console, DX, DY, 90, -62, -60, 0, TEXT("SitType"), 0, -55, 0);
 				}
 				for (int32 s = -1; s <= 1; s += 2)
@@ -843,6 +862,55 @@ namespace TCPlan
 				}
 				Spot(ETCSpot::Bench, CX(), CY(), bLane && !bX ? 90 : 0, 150, bLane ? 30 : 60, 180, TEXT("Repair"));
 			}
+			/** The Soldier Lab: a side for the watchers with the console, a wall of glass, and a bare chamber with a pedestal. All of it is part of the building.
+			    The same numbers are in ATCSoldierLab and in SourceArt/Blender/build_lab.py. */
+			void SoldierLab()
+			{
+				const FWall* Way = Walls.FindByPredicate([](const FWall& W) { return W.Kind == 3; });
+				const FVector2D N = Way ? Way->N : FVector2D(1, 0);
+				const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(N.Y, N.X));
+				L.Lab = FTransform(FRotator(0, Yaw, 0), FVector(CX(), CY(), Z));
+				L.LabRoom = Rm.Id;
+				auto Fix = [&](const TCHAR* Mesh, double Ox, double Oy, float Turn = 0.f, double Up = 0, uint8 Kind = 0)
+				{
+					const FVector2D O = Rot(Ox, Oy, Yaw);
+					FTCPiece& P = L.Pieces.AddDefaulted_GetRef();
+					P.Mesh = Mesh;
+					P.T = FTransform(FRotator(0, Yaw + Turn, 0), FVector(CX() + O.X, CY() + O.Y, Z + Up));
+					P.Floor = Rm.Floor;
+					P.Kind = Kind;
+				};
+				Fix(TEXT("Lab/SM_Lab_Window"), -200, 0);
+				Fix(TEXT("Lab/SM_Lab_Console"), -330, -100);
+				Fix(TEXT("Lab/SM_Lab_Display"), -275, -430, 18);
+				Fix(TEXT("Lab/SM_Lab_Display"), -275, 220, -18);
+				Fix(TEXT("Lab/SM_Lab_FloorMark"), 200, 0, 0, 0, 2);
+				Fix(TEXT("Lab/SM_Lab_Pedestal"), 200, 0);
+				Fix(TEXT("Lab/SM_Lab_Rails"), 200, 0);
+				Fix(TEXT("Lab/SM_Lab_Halo"), 200, 0, 0, 395, 2);
+				for (float A : {40.f, 140.f, 220.f, 320.f}) { const FVector2D O = Rot(205, 0, A); Fix(TEXT("Lab/SM_Lab_ArmBase"), 200 + O.X, O.Y, A + 180); }
+				for (int32 s = -1; s <= 1; s += 2) { Fix(TEXT("Lab/SM_Lab_Bank"), 546, s * 340); Fix(TEXT("Lab/SM_Lab_Coil"), 520, s * 538); }
+				Fix(TEXT("Lab/SM_Lab_Heart"), 534, 0);
+				Loose();
+				Spot(ETCSpot::Subject, CX(), CY(), Yaw, 200, 0, 180, TEXT("AtEase"), 36, -165, 0);
+				Spot(ETCSpot::Lab, CX(), CY(), Yaw, -455, -440, 0, TEXT("Clipboard"));
+				const FVector2D Lamp = Rot(200, 0, Yaw), D = Rot(-200, 488, Yaw), Eg = Rot(-200, 400, Yaw);
+				FTCLampDef& Lm = L.Lamps.AddDefaulted_GetRef();
+				Lm.P = FVector(CX() + Lamp.X, CY() + Lamp.Y, Z + 330);
+				Lm.C = FLinearColor(.80f, .95f, 1.f);
+				Lm.Lumens = 4200.f;
+				Lm.Floor = Rm.Floor;
+				// the glass door between both sides hangs on an edge inside the room, which nothing else uses
+				FTCDoorDef& Q = L.Doors.AddDefaulted_GetRef();
+				const bool bX = FMath::Abs(N.X) > .5;
+				const double Ex = CX() + Eg.X, Ey = CY() + Eg.Y;
+				Q.Edge = bX ? Edge(Rm.Floor, FMath::RoundToInt32(Ex / C) - 1, FMath::FloorToInt32(Ey / C), 0) : Edge(Rm.Floor, FMath::FloorToInt32(Ex / C), FMath::RoundToInt32(Ey / C) - 1, 1);
+				Q.P = FVector(CX() + D.X, CY() + D.Y, Z);
+				Q.Yaw = Yaw;
+				Q.Kind = 4;
+				Q.Floor = Rm.Floor;
+				Q.Room = Rm.Id;
+			}
 			void Furnish()
 			{
 				using E = ETCRoom;
@@ -874,8 +942,10 @@ namespace TCPlan
 				case E::Garage: Garage(); break;
 				case E::Lobby: Lobby(); break;
 				case E::Corridor: Hallway(); break;
+				case E::SoldierLab: SoldierLab(); return;
 				default: break;
 				}
+				Loose();
 				// a few standing places so people can meet anywhere
 				if (Rm.Type != E::Stairs && Rm.Type != E::Corridor)
 				{
@@ -1200,6 +1270,18 @@ namespace TCPlan
 		return bAll;
 	}
 
+	void Clear(FTCLayout& L, const TArray<uint32>& Taken)
+	{
+		if (Taken.Num() == 0) return;
+		const TSet<uint32> Gone(Taken);
+		L.Pieces.RemoveAll([&Gone](const FTCPiece& P) { return P.Key && Gone.Contains(P.Key); });
+		L.Spots.RemoveAll([&Gone](const FTCSpotDef& S) { return S.Key && Gone.Contains(S.Key); });
+		L.Uses.RemoveAll([&Gone](const FTCUseDef& U) { return U.Key && Gone.Contains(U.Key); });
+		for (int32 i = L.CellKeys.Num() - 1; i >= 0; --i) if (Gone.Contains(L.CellKeys[i])) { L.CellKeys.RemoveAt(i); L.Cells.RemoveAt(i); }
+		// without the chair they stand
+		for (FTCSpotDef& S : L.Spots) if (S.Seat && Gone.Contains(S.Seat)) { S.Seat = 0; S.Anim = S.Anim == TEXT("SitTalk") ? TEXT("Talk") : S.Anim == TEXT("SitIdle") ? TEXT("CrossArms") : TEXT("Console"); }
+	}
+
 	int32 Lowest(const TArray<FTCRoom>& Rooms)
 	{
 		int32 L = 0;
@@ -1305,6 +1387,11 @@ namespace TCPlan
 		if (Q.Floor > 1) { Reason = TEXT("Only two floors above ground: the roof is yours to build on."); return false; }
 		if (D->bUnderOnly && Q.Floor >= 0) { Reason = TEXT("This room must be underground."); return false; }
 		if (Q.Type == ETCRoom::Garage && Q.Floor != 0) { Reason = TEXT("A garage needs the ground floor."); return false; }
+		if (Q.Type == ETCRoom::SoldierLab)
+		{
+			if (Rooms.ContainsByPredicate([&Q](const FTCRoom& O) { return O.Type == ETCRoom::SoldierLab && O.Id != Q.Id; })) { Reason = TEXT("There is a Soldier Lab already. One is all an office can have."); return false; }
+			if (Q.W != 3 || Q.H != 3) { Reason = TEXT("The Soldier Lab is always 3 x 3 cells."); return false; }
+		}
 		if (!((Q.W >= D->MinW && Q.H >= D->MinH) || (Q.W >= D->MinH && Q.H >= D->MinW))) { Reason = FString::Printf(TEXT("Needs at least %d x %d cells."), D->MinW, D->MinH); return false; }
 		const int32 Low = Lowest(Rooms);
 		if (Q.Floor < Low) { Reason = TEXT("Dig a new basement level first."); return false; }
@@ -1565,7 +1652,15 @@ namespace TCPlan
 				if (Rooms[r].Type == E::Stairs || IsHall(Rooms[r].Type)) continue;
 				if (TArray<int32>* Cd = DoorCand.Find(r))
 				{
-					if (Layout == 0 || F < 0)
+					if (Rooms[r].Type == E::SoldierLab)
+					{
+						// one door, and always the same one whatever is dug next to it later: everything inside is built around it
+						int32 Best = INDEX_NONE;
+						auto Next = [&](int32 i) { return Rooms[Inner[i].A == r ? Inner[i].B : Inner[i].A].Id; };
+						for (int32 i : *Cd) if (Best == INDEX_NONE || Next(i) < Next(Best) || (Next(i) == Next(Best) && Inner[i].Key < Inner[Best].Key)) Best = i;
+						Doors.Add(Best);
+					}
+					else if (Layout == 0 || F < 0)
 					{
 						FRandomStream Rs(Seed + Rooms[r].Id * 31);
 						const int32 Mid = Cd->Num() / 2;
@@ -1600,7 +1695,7 @@ namespace TCPlan
 					for (int32 i = 0; i < Inner.Num(); ++i)
 					{
 						const int32 o = Inner[i].A == r ? Inner[i].B : Inner[i].B == r ? Inner[i].A : INDEX_NONE;
-						if (o == INDEX_NONE || !Reached.Contains(o) || Rooms[o].Type == E::Stairs) continue;
+						if (o == INDEX_NONE || !Reached.Contains(o) || Rooms[o].Type == E::Stairs || Rooms[o].Type == E::SoldierLab) continue;
 						Cd.Add(i);
 						// rather from a corridor than from a room, and no way through the bunker if there is another one
 						if (bHallway ? Rooms[o].Type != E::Bunker : IsHall(Rooms[o].Type)) Nicer.Add(i);

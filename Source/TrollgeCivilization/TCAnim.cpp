@@ -244,12 +244,40 @@ void FTCAnimProxy::CacheIndices(const FBoneContainer& BC)
 		Straight[k] = T.GetRotation();
 	}
 	Upper.Init(0.f, NumBones);
+	Grow.Init(FVector3f(-1.f), NumBones);
+	Up.Init(INDEX_NONE, NumBones);
 	for (int32 i = 0; i < NumBones; ++i)
 	{
 		const FCompactPoseBoneIndex P = i > 0 ? BC.GetParentBoneIndex(FCompactPoseBoneIndex(i)) : FCompactPoseBoneIndex(INDEX_NONE);
-		const float Up = P.IsValid() ? Upper[P.GetInt()] : 0.f;
-		Upper[i] = i == B[Spine1] ? .25f : i == B[Spine2] ? .5f : i == B[Spine3] ? .85f : Up > .8f ? 1.f : Up;
+		TCBulk::Of(BC.GetReferenceSkeleton().GetBoneName(BC.MakeMeshPoseIndex(FCompactPoseBoneIndex(i)).GetInt()), Grow[i]);
+		Up[i] = P.IsValid() ? P.GetInt() : INDEX_NONE;
+		const float Above = P.IsValid() ? Upper[P.GetInt()] : 0.f;
+		Upper[i] = i == B[Spine1] ? .25f : i == B[Spine2] ? .5f : i == B[Spine3] ? .85f : Above > .8f ? 1.f : Above;
 	}
+}
+
+// ------------------------------------------------------------------ muscles
+bool TCBulk::Of(FName Bone, FVector3f& G)
+{
+	static const TMap<FName, FVector3f> M = {
+		{TEXT("spine_02"), {0, .06f, .08f}}, {TEXT("spine_03"), {0, .14f, .16f}}, {TEXT("spine_04"), {0, .26f, .26f}}, {TEXT("spine_05"), {0, .32f, .32f}}, {TEXT("neck_01"), {0, .34f, .34f}}, {TEXT("neck_02"), {0, .24f, .24f}}, {TEXT("head"), {0, 0, 0}},
+		{TEXT("clavicle_l"), {.08f, .34f, .34f}}, {TEXT("clavicle_r"), {.08f, .34f, .34f}}, {TEXT("upperarm_l"), {0, .47f, .47f}}, {TEXT("upperarm_r"), {0, .47f, .47f}}, {TEXT("lowerarm_l"), {0, .37f, .37f}}, {TEXT("lowerarm_r"), {0, .37f, .37f}}, {TEXT("hand_l"), {.14f, .16f, .16f}}, {TEXT("hand_r"), {.14f, .16f, .16f}},
+		{TEXT("thigh_l"), {0, .32f, .32f}}, {TEXT("thigh_r"), {0, .32f, .32f}}, {TEXT("calf_l"), {0, .28f, .28f}}, {TEXT("calf_r"), {0, .28f, .28f}}, {TEXT("foot_l"), {.06f, .10f, .10f}}, {TEXT("foot_r"), {.06f, .10f, .10f}}};
+	const FVector3f* F = M.Find(Bone);
+	if (F) G = *F;
+	return F != nullptr;
+}
+
+FVector TCBulk::Axes(FName Bone, float Bulk)
+{
+	FVector3f G;
+	return Of(Bone, G) ? FVector(FVector3f(1.f) + G * Bulk) : FVector::OneVector;
+}
+
+float TCBulk::Mean(FName Bone, float Bulk)
+{
+	FVector3f G;
+	return Bulk > 0.f && Of(Bone, G) ? 1.f + Bulk * (G.Y + G.Z) * .5f * .74f : 1.f;
 }
 
 static void SamplePose(const UAnimSequence* S, float Time, bool bLoop, FPoseContext& Out)
@@ -442,6 +470,19 @@ bool FTCAnimProxy::Evaluate(FPoseContext& Output)
 	}
 	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPosesSafe(CS, Output.Pose);
 	Output.Pose.NormalizeRotations();
+	if (In.Bulk > .01f)
+	{
+		// every bone's own thickness, whatever the one above it has
+		TArray<FVector3f, TInlineAllocator<128>> K;
+		K.SetNumUninitialized(NumBones);
+		for (int32 i = 0; i < NumBones; ++i)
+		{
+			const FVector3f Above = Up[i] != INDEX_NONE ? K[Up[i]] : FVector3f(1.f);
+			K[i] = Grow[i].X < 0.f ? Above : FVector3f(1.f) + Grow[i] * In.Bulk;
+			FTransform& T = Output.Pose[FCompactPoseBoneIndex(i)];
+			T.SetScale3D(T.GetScale3D() * FVector(K[i] / Above));
+		}
+	}
 	return true;
 }
 

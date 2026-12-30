@@ -50,6 +50,9 @@ struct FTCFocus
 	/** Copy, because the office may rebuild its plan at any moment. */
 	FTCUseDef Use;
 	TWeakObjectPtr<ATCOffice> Office;
+	/** A button of the Soldier Lab. */
+	TWeakObjectPtr<class ATCSoldierLab> Lab;
+	int32 Button = INDEX_NONE;
 	FString Text;
 	bool operator==(const FTCFocus& O) const { return Actor == O.Actor && Use.Type == O.Use.Type && Text == O.Text; }
 };
@@ -73,6 +76,13 @@ struct FTCBuildState
 	FTransform HeldOffset;
 	TWeakObjectPtr<ATCBuildable> Look;
 	float Refund = 0.f;
+	/** Furniture that still belongs to the plan of an office (FTCPiece::Key), 0 = none. */
+	uint32 Piece = 0;
+	TWeakObjectPtr<ATCOffice> PieceOf;
+	FString PieceName;
+	/** Where it was grabbed, until the server hands it over. */
+	FVector GrabAt = FVector::ZeroVector;
+	float Asked = 0.f;
 };
 
 /** A Director: first person body, needs, weapons, build tool. */
@@ -170,6 +180,11 @@ public:
 	UFUNCTION(Server, Reliable) void ServerMoveObject(ATCBuildable* B, const FTransform& T, bool bDrop, bool bLoose);
 	UFUNCTION(Server, Reliable) void ServerRemove(ATCBuildable* B);
 	UFUNCTION(Server, Reliable) void ServerFinish(ATCBuildable* B, uint8 Finish);
+	/** Office furniture. How: 0 into the beam, 1 let it fall where it is, 2 throw it away. */
+	UFUNCTION(Server, Reliable) void ServerTakePiece(ATCOffice* O, uint32 Key, uint8 How);
+	/** What the server just took out of an office for this player. */
+	UPROPERTY(Replicated) TObjectPtr<ATCBuildable> Handed;
+	UFUNCTION(Server, Reliable) void ServerLabPress(class ATCSoldierLab* L, uint8 Button);
 
 	// ---- ropes
 	/** What the rope gun points at. */
@@ -291,6 +306,8 @@ private:
 	void ShotFx(const FTCWeaponDef& W, const FVector& Muzzle, const TArray<FVector_NetQuantize>& Ends, bool bOwn);
 	void Recover();
 	FTransform SnapGhost(const FVector& P, const FVector& N, AActor* On);
+	void GrabObject(ATCBuildable* B, const FVector& At);
+	TWeakObjectPtr<ATCBuildable> WasHanded;
 
 	bool bBody = false;
 	bool bTrigger = false, bAlt = false, bFresh = false;

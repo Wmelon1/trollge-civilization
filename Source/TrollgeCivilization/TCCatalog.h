@@ -176,6 +176,8 @@ namespace TCCat
 	const FTCVehicleDef* Vehicle(FName Id);
 	const TArray<FTCObjectDef>& Objects();
 	const FTCObjectDef* Object(FName Id);
+	/** Which object looks like this mesh, None if there is none. */
+	FName ByMesh(const FString& Mesh);
 	const TArray<FTCTechDef>& Techs();
 	const FTCTechDef* Tech(FName Id);
 	const TArray<FTCRoomDef>& Rooms();

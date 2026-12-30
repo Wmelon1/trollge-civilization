@@ -5,6 +5,7 @@
 #include "TCCommand.h"
 #include "TCConvoy.h"
 #include "TCGameInstance.h"
+#include "TCLab.h"
 #include "TCNpc.h"
 #include "TCRope.h"
 #include "TCTerrain.h"
@@ -77,6 +78,9 @@ bool UTCSaveGame::Store(UWorld* W, const FString& Slot)
 		Q.Index = O->Index; Q.At = O->GetActorLocation(); Q.Name = O->OfficeName; Q.Spec = O->Specialty; Q.Type = O->Type; Q.Rooms = O->Rooms; Q.Broken = O->Broken; Q.Stock = O->Stock; Q.Stats = O->Stats; Q.Auto = O->Auto; Q.Relation = O->Relation; Q.bKnown = O->bKnown; Q.Specimens = O->Specimens; Q.People = O->People; Q.NextPerson = O->NextPerson;
 		Q.bRuinSearched = Cmd && Cmd->Ruins.Contains(O->Index);
 		Q.Layout = O->Layout;
+		Q.Taken = O->Taken;
+		// procedures in the Soldier Lab start over after loading, so their price goes back into the box
+		if (const ATCSoldierLab* Lab = O->LabActor.Get()) for (uint8 I : Lab->Queue) Q.Stock.Add(TCLab::Cost(Lab, I));
 	}
 	S->Version = 3;
 	TMap<const AActor*, int32> ObjectAt, VehicleAt;
@@ -86,6 +90,7 @@ bool UTCSaveGame::Store(UWorld* W, const FString& Slot)
 		ObjectAt.Add(*It, S->Objects.Num());
 		FTCSavedObject& Q = S->Objects.AddDefaulted_GetRef();
 		Q.Id = It->Id; Q.T = It->GetActorTransform(); Q.Finish = It->Finish; Q.Hp = It->HpPct; Q.bOn = It->bOn; Q.bLoose = It->bLoose; Q.State = It->State;
+		Q.Key = It->Key; Q.Kit = It->Kit; Q.Base = It->Office ? It->Office->Index : 0;
 	}
 	for (TActorIterator<ATCVehicle> It(W); It; ++It)
 	{
@@ -137,7 +142,7 @@ bool UTCSaveGame::Store(UWorld* W, const FString& Slot)
 	{
 		if (T.Hp <= 0.f) continue;
 		FTCSavedTroll& Q = S->Trolls.AddDefaulted_GetRef();
-		Q.P = T.P; Q.Phase = uint8(T.Phase); Q.Hp = T.Hp; Q.Timer = T.Timer; Q.State = uint8(T.State);
+		Q.P = T.P; Q.Phase = uint8(T.Phase); Q.Hp = T.Hp; Q.Timer = T.Timer; Q.State = uint8(T.State); Q.bLoner = T.bLoner;
 	}
 	for (FConstPlayerControllerIterator It = W->GetPlayerControllerIterator(); It; ++It)
 	{
@@ -166,7 +171,7 @@ bool UTCSaveGame::Store(UWorld* W, const FString& Slot)
 	return bOk;
 }
 
-bool UTCSaveGame::Load(UWorld* W, const FString& Slot)
+bool UTCSaveGame::Load(UWorld* W, const FString& Slot, FDateTime* Since)
 {
 	UTCSaveGame* S = Cast<UTCSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot, 0));
 	ATCGameState* GS = W->GetGameState<ATCGameState>();
@@ -190,7 +195,7 @@ bool UTCSaveGame::Load(UWorld* W, const FString& Slot)
 		// offices nobody has ever set foot in get rooms of their own, even in older worlds
 		const bool bNew = S->Version < 3 && Q.Index > 0 && Q.People.Num() == 0 && !Q.bRuinSearched;
 		ATCOffice* O = W->SpawnActor<ATCOffice>(bNew ? ATCOffice::Footing(Q.At - FVector(0, 0, 20)) : Q.At, FRotator::ZeroRotator);
-		O->Index = Q.Index; O->OfficeName = Q.Name; O->Specialty = Q.Spec; O->Type = Q.Type; O->Rooms = Q.Rooms; O->Broken = Q.Broken; O->Stock = Q.Stock; O->Stats = Q.Stats; O->Auto = Q.Auto; O->Relation = Q.Relation; O->bKnown = Q.bKnown; O->Specimens = Q.Specimens; O->People = Q.People; O->NextPerson = Q.NextPerson; O->Layout = Q.Layout;
+		O->Index = Q.Index; O->OfficeName = Q.Name; O->Specialty = Q.Spec; O->Type = Q.Type; O->Rooms = Q.Rooms; O->Broken = Q.Broken; O->Stock = Q.Stock; O->Stats = Q.Stats; O->Auto = Q.Auto; O->Relation = Q.Relation; O->bKnown = Q.bKnown; O->Specimens = Q.Specimens; O->People = Q.People; O->NextPerson = Q.NextPerson; O->Layout = Q.Layout; O->Taken = Q.Taken;
 		if (bNew)
 		{
 			O->Layout = FMath::RandRange(1, 999999);
@@ -205,7 +210,9 @@ bool UTCSaveGame::Load(UWorld* W, const FString& Slot)
 	TArray<TWeakObjectPtr<AActor>> Objects, Cars;
 	for (const FTCSavedObject& Q : S->Objects)
 	{
-		ATCBuildable* B = ATCBuildable::Place(W, Q.Id, Q.T, Q.Finish, GS->HQ(), Q.bLoose);
+		ATCOffice* Of = Q.Base > 0 && GS->Offices.IsValidIndex(Q.Base) && GS->Offices[Q.Base] ? GS->Offices[Q.Base].Get() : GS->HQ();
+		ATCBuildable* B = ATCBuildable::Place(W, Q.Id, Q.T, Q.Finish, Of, Q.bLoose, Q.Key, &Q.Kit, Q.State);
+		if (B && B->Key && Q.State && B->Def && B->Def->Func == ETCFunc::Cell) ++Of->SpecOut;
 		Objects.Add(B);
 		if (B)
 		{
@@ -280,6 +287,7 @@ bool UTCSaveGame::Load(UWorld* W, const FString& Slot)
 		const int32 I = GS->Trolls->Spawn(FVector(Q.P), ETCPhase(Q.Phase));
 		FTCTroll& T = GS->Trolls->Trolls[I];
 		T.Hp = FMath::Min(T.MaxHp, Q.Hp);
+		T.bLoner = Q.bLoner;
 		if (ETCTrollState(Q.State) == ETCTrollState::Reforming || ETCTrollState(Q.State) == ETCTrollState::Mutating) { T.State = ETCTrollState(Q.State); T.Timer = Q.Timer; }
 	}
 	GS->Trolls->NextRaidHours = S->NextRaid;
@@ -293,10 +301,18 @@ bool UTCSaveGame::Load(UWorld* W, const FString& Slot)
 	for (FTCSquad& Q : GS->Squads) if (Q.Order == ETCSquadOrder::Follow) Q.Order = ETCSquadOrder::ReturnHome, Q.Anchor = GS->HQ()->ToWorld(FVector(0, 3300, 0));
 	GReturning = S->Players;
 	GOldBags = S->Version < 2;
-	const double Gone = (FDateTime::UtcNow() - S->When).GetTotalHours();
-	if (S->Rules.OfflineHours > 0.f && Gone > .05) S->Away(W, FMath::Min(72.f, float(Gone) * S->Rules.OfflineHours));
+	if (Since) *Since = S->Players.Num() ? S->When : FDateTime::MinValue();
+	else CatchUp(W, S->When);
 	UE_LOG(LogTC, Display, TEXT("Loaded %s: day %d, %d objects, %d Trollge"), *Slot, GS->Day(), S->Objects.Num(), S->Trolls.Num());
 	return true;
+}
+
+void UTCSaveGame::CatchUp(UWorld* W, const FDateTime& Since)
+{
+	const ATCGameState* GS = W->GetGameState<ATCGameState>();
+	double Gone = (FDateTime::UtcNow() - Since).GetTotalHours(), More = 0.0;
+	if (FParse::Value(FCommandLine::Get(), TEXT("-TCAway="), More)) Gone += More;      // tests
+	if (GS && GS->Rules.OfflineHours > 0.f && Gone > .05) Away(W, FMath::Min(72.f, float(Gone) * GS->Rules.OfflineHours));
 }
 
 /** The staff did not stop when the Directors left. */

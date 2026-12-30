@@ -185,6 +185,11 @@ private:
 	FQuat NetQ = FQuat::Identity;
 	float NetAge = 0.f;
 	bool bNet = false;
-	int32 AiFoe = INDEX_NONE;
+	int32 AiFoe = INDEX_NONE, AiFrom = 0;
+public:
+	/** How much every claw holds a transport back, and how much more it hurts one. They sprint, so whatever is held too long never gets away. */
+	static inline float ClawHold = 550.f, ClawHarm = 1.f;
+private:
+	uint32 AiFoeId = 0;
 	friend class ATCCharacter;
 };

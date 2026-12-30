@@ -1,10 +1,12 @@
 #include "TCTrollge.h"
 #include "TCOffice.h"
 #include "TrollgeCivilization.h"
+#include "TCBuildable.h"
 #include "TCCatalog.h"
 #include "TCFx.h"
 #include "TCGameState.h"
 #include "TCNpc.h"
+#include "TCSoldier.h"
 #include "TCTerrain.h"
 #include "Components/AudioComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -104,6 +106,7 @@ void ATCTrollgeManager::SetPhase(FTCTroll& T, ETCPhase P)
 	T.Freeze = 0.f;
 	T.Target.Reset();
 	Paths.Remove(T.Id);
+	Hails.Remove(T.Id);
 }
 
 int32 ATCTrollgeManager::Spawn(const FVector& P, ETCPhase Phase, int32 GroupId)
@@ -118,7 +121,9 @@ int32 ATCTrollgeManager::Spawn(const FVector& P, ETCPhase Phase, int32 GroupId)
 	T.Group = GroupId;
 	T.Think = FMath::FRand();
 	SetPhase(T, Phase);
-	T.State = GroupId != INDEX_NONE ? ETCTrollState::March : ETCTrollState::Wander;
+	T.bLoner = Phase == ETCPhase::Docile && FMath::FRand() < .5f;
+	if (T.bLoner) T.Group = INDEX_NONE;
+	T.State = T.Group != INDEX_NONE ? ETCTrollState::March : ETCTrollState::Wander;
 	const int32 I = Trolls.Add(T);
 	IdMap.Add(T.Id, I);
 	return I;
@@ -132,6 +137,7 @@ void ATCTrollgeManager::Remove(int32 I)
 	}
 	IdMap.Remove(Trolls[I].Id);
 	Paths.Remove(Trolls[I].Id);
+	Hails.Remove(Trolls[I].Id);
 	Trolls.RemoveAtSwap(I, EAllowShrinking::No);
 	if (Trolls.IsValidIndex(I))
 	{
@@ -308,6 +314,7 @@ void ATCTrollgeManager::GatherTargets()
 		R.R = I->TCRadius();
 		R.Threat = I->TCThreat();
 		R.bHuman = I->TCIsHuman();
+		if (const ATCNpc* N = Cast<ATCNpc>(A)) if (N->Sup) { R.Notice = N->Sup->Notice(); R.bMimic = N->Sup->S.Has(ETCMod::Face); }
 		if (const ATCVehicle* V = Cast<ATCVehicle>(A)) if (V->Def) { R.Fwd = FVector2D(V->GetActorForwardVector()).GetSafeNormal(); R.Half = FVector2D(V->Def->Box.X, V->Def->Box.Y) * 50.0; if (V->OnSupplyRun() && !V->IsAir()) { R.bSupplies = true; R.Vel = V->Velocity; } }
 		if (R.bHuman) for (const ATCOffice* O : GS->Offices) if (O && FVector::DistSquaredXY(R.P, O->GetActorLocation()) < FMath::Square(17000.0) && O->IsSheltered(R.P)) { R.bHidden = true; break; }
 	}
@@ -324,6 +331,8 @@ void ATCTrollgeManager::GatherTargets()
 	Interest.Add(FVector(0, 0, NearRange));
 	// whoever drives through the wild is hunted there, whether a Director watches or not
 	for (const FTargetRef& R : Targets) if (R.bHuman) if (const ATCVehicle* V = Cast<ATCVehicle>(R.Actor.Get())) if (V->bRail || V->Haul) Interest.Add(FVector(R.P.X, R.P.Y, 13000.0));
+	// and soldiers out of the lab fight wherever they were sent
+	for (const FTargetRef& R : Targets) if (R.P.SizeSquared2D() > FMath::Square(16000.0)) if (const ATCNpc* N = Cast<ATCNpc>(R.Actor.Get())) if (N->Sup) Interest.Add(FVector(R.P.X, R.P.Y, 9000.0));
 	for (FTCTroll& T : Trolls)
 	{
 		T.bNear = false;
@@ -384,6 +393,14 @@ void ATCTrollgeManager::Rehash()
 	}
 }
 
+/** On the last stretch of a raid. */
+bool ATCTrollgeManager::Storms(const FTCTroll& T) const
+{
+	if (!T.bNear || T.Group == INDEX_NONE || T.State != ETCTrollState::March) return false;
+	const FTCGroup* G = Groups.FindByPredicate([&T](const FTCGroup& Q) { return Q.Id == T.Group; });
+	return G && G->Stage == ETCGroupStage::Assault;
+}
+
 float ATCTrollgeManager::SpeedOf(const FTCTroll& T) const
 {
 	const ATCGameState* GS = ATCGameState::Get(this);
@@ -391,10 +408,11 @@ float ATCTrollgeManager::SpeedOf(const FTCTroll& T) const
 	float S = 110.f;
 	switch (T.Phase)
 	{
-	case ETCPhase::Docile: S = T.Group != INDEX_NONE ? 170.f : 105.f; break;
-	case ETCPhase::Hostile: S = T.State == ETCTrollState::Chase ? (bNight ? 505.f : 430.f) : T.State == ETCTrollState::March ? 330.f : 160.f; break;
+	case ETCPhase::Docile: S = T.Group != INDEX_NONE || T.bSeek ? 170.f : 105.f; break;
+	// after somebody they sprint: a Director without an exoskeleton (640) does not get away on foot
+	case ETCPhase::Hostile: S = T.State == ETCTrollState::Chase || Storms(T) ? (bNight ? 780.f : 700.f) : T.State == ETCTrollState::March ? 330.f : 160.f; break;
 	case ETCPhase::Reformed: S = 52.f; break;
-	default: S = T.State == ETCTrollState::Chase ? 660.f : 360.f; break;
+	default: S = T.State == ETCTrollState::Chase || Storms(T) ? 960.f : 360.f; break;
 	}
 	S *= .9f + T.Seed / 255.f * .22f;
 	if (!T.bNear && T.Phase == ETCPhase::Hostile && T.State == ETCTrollState::Wander) for (const FHaunt& Q : Haunts) if (T.Goal == Q.P) S *= 3.f;
@@ -595,6 +613,8 @@ void ATCTrollgeManager::ThinkDocile(FTCTroll& T)
 			return;
 		}
 	}
+	const bool bLoner = T.bLoner && T.Phase == ETCPhase::Docile;
+	if (bLoner) T.Group = INDEX_NONE;
 	if (T.Group != INDEX_NONE)
 	{
 		if (const FTCGroup* G = Group(T.Group))
@@ -622,6 +642,7 @@ void ATCTrollgeManager::ThinkDocile(FTCTroll& T)
 			}
 		}
 	}
+	if (bLoner) { Stroll(T); return; }
 	if (FVector2f::DistSquared(P, T.Goal) < FMath::Square(150.f) || FMath::FRand() < .06f)
 	{
 		// the reformed drift away from the noise of the living instead of piling up at the doors
@@ -640,6 +661,51 @@ void ATCTrollgeManager::ThinkDocile(FTCTroll& T)
 			G.Y = FMath::Clamp(G.Y, -375000.f, 375000.f);
 			T.Goal = Terrain->InLake(G.X, G.Y) ? P : G;
 		}
+	}
+}
+
+/** Half of the docile ones keep to themselves: they wander at random and stand still for a few seconds now and then.
+    Whoever has nobody of his kind within 100 m goes to the closest one until he has, and wanders on from there. */
+void ATCTrollgeManager::Stroll(FTCTroll& T)
+{
+	constexpr float Close = 10000.f;
+	const FVector2f P(T.P.X, T.P.Y);
+	T.Think = FMath::FRandRange(.6f, 1.2f) * (T.bNear ? 1.f : 4.f);
+	const FTCTroll* Mate = nullptr;
+	float Least = 1e30f;
+	for (const FTCTroll& Q : Trolls)
+	{
+		if (Q.Id == T.Id || Q.Phase != ETCPhase::Docile || Q.Hp <= 0.f) continue;
+		const float D = FVector2f::DistSquared(P, FVector2f(Q.P.X, Q.P.Y));
+		if (D >= Least) continue;
+		Least = D;
+		Mate = &Q;
+		if (D < Close * Close) break;
+	}
+	if (Mate && Least > Close * Close)
+	{
+		T.bSeek = true;
+		T.Goal = FVector2f(Mate->P.X, Mate->P.Y);
+		return;
+	}
+	const bool bThere = T.bSeek || FVector2f::DistSquared(P, T.Goal) < FMath::Square(150.f);
+	T.bSeek = false;
+	if (!bThere && FMath::FRand() > .03f) return;                           // now and then a new idea, or somebody stands at a wall for good
+	if (bThere && !T.bRested && FMath::FRand() < .4f)
+	{
+		T.bRested = true;
+		T.Goal = P;
+		T.Think = FMath::FRandRange(3.f, 5.f);
+		return;
+	}
+	T.bRested = false;
+	for (int32 k = 0; k < 6; ++k)
+	{
+		const float A = FMath::FRand() * 2 * PI, D = FMath::FRandRange(1200.f, 7000.f);
+		const FVector2f G(FMath::Clamp(P.X + FMath::Cos(A) * D, -375000.f, 375000.f), FMath::Clamp(P.Y + FMath::Sin(A) * D, -375000.f, 375000.f));
+		if (Terrain->InLake(G.X, G.Y)) continue;
+		T.Goal = G;
+		break;
 	}
 }
 
@@ -668,11 +734,14 @@ void ATCTrollgeManager::ThinkHostile(FTCTroll& T, int32 I)
 			const float DZ = float(R.P.Z - P.Z);
 			// behind blast doors: whoever saw them go in hammers at the door for a while, nobody else notices
 			if (R.bHidden && (T.Target.Get() != R.Actor.Get() || T.Seen > 25.f)) continue;
+			// one of them, as far as they can tell; only those who were hit, or saw it, know better for a while
+			const bool bKnows = T.Rage > 0.f && T.Target.Get() == R.Actor.Get();
+			if (R.bMimic && !bKnows) continue;
 			// guns on the roof and aircraft are out of reach for anything that cannot leap
 			if (!R.bHuman && FMath::Abs(DZ) > 330.f && T.Phase != ETCPhase::Tangled) continue;
 			// people deep underground or behind many floors are hard to sense
 			const float D = FVector::Dist2D(R.P, P) + FMath::Abs(DZ) * 3.f;
-			if (D > Aggro)
+			if (D > Aggro * (bKnows ? 1.f : R.Notice))
 			{
 				continue;
 			}
@@ -836,7 +905,7 @@ void ATCTrollgeManager::Move(FTCTroll& T, int32 I, const FVector2D& InDir, float
 	const FVector Step(Dir * Speed * Dt, 0);
 	T.Yaw = FMath::FixedTurn(T.Yaw, FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X)), (T.State == ETCTrollState::Chase ? 420.f : 150.f) * Dt);
 	const float Ground = Terrain->Height(P.X, P.Y);
-	const bool bSolid = T.bNear && (FVector::DistSquaredXY(P, FVector::ZeroVector) < FMath::Square(15000.0) || Terrain->Cleared(P.X, P.Y) > .5f || T.bOffTerrain || ((Frame + I) & 7) == 0);
+	const bool bSolid = T.bNear && (FVector::DistSquaredXY(P, FVector::ZeroVector) < FMath::Square(15000.0) || Terrain->Cleared(P.X, P.Y) > .5f || T.bOffTerrain || ((Frame + I) & (T.State == ETCTrollState::Chase ? 3u : 7u)) == 0);
 	FVector Q = P + Step;
 	if (bSolid)
 	{
@@ -1026,7 +1095,7 @@ void ATCTrollgeManager::Strike(FTCTroll& T, const FTargetRef* Target, AActor* Bl
 			Q.AddIgnoredActor(R.Actor.Get());
 			if (GetWorld()->LineTraceSingleByChannel(W, Mid, R.P + FVector(0, 0, 60), TrollChannel, Q) && W.GetActor() != R.Actor.Get()) continue;
 			Hit.Direction = (R.P - FVector(T.P)).GetSafeNormal();
-			Hit.Damage = (R.bSupplies ? 100.f : R.bHuman ? 46.f : 170.f) * Mul;
+			Hit.Damage = (R.bSupplies ? 60.f : R.bHuman ? 46.f : 170.f) * Mul;
 			R.I->TCDamage(Hit);
 			if (++Hits >= 4) break;
 		}
@@ -1060,6 +1129,16 @@ void ATCTrollgeManager::Strike(FTCTroll& T, const FTargetRef* Target, AActor* Bl
 }
 
 // ------------------------------------------------------------------ damage
+int32 ATCTrollgeManager::Hail(uint32 Id, const AActor* By)
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	TArray<TPair<const AActor*, float>>& L = Hails.FindOrAdd(Id);
+	L.RemoveAllSwap([Now](const TPair<const AActor*, float>& X) { return Now - X.Value > 3.f; }, EAllowShrinking::No);
+	if (TPair<const AActor*, float>* Q = L.FindByPredicate([By](const TPair<const AActor*, float>& X) { return X.Key == By; })) Q->Value = Now;
+	else L.Add({By, Now});
+	return L.Num();
+}
+
 void ATCTrollgeManager::Damage(int32 I, float Amount, const FVector& From, AActor* Inst, uint32 Flags)
 {
 	if (!HasAuthority() || !Trolls.IsValidIndex(I))
@@ -1096,6 +1175,24 @@ void ATCTrollgeManager::Damage(int32 I, float Amount, const FVector& From, AActo
 	if (T.Freeze > .9f && !(Flags & TCDmg_Cryo))
 	{
 		Amount *= 1.5f;
+	}
+	if (IsHostile(T.Phase) && Inst && !(Flags & TCDmg_Full))
+	{
+		// the ink hardens where everybody aims: one shooter does full damage, a firing squad gets less and less out of every bullet
+		const int32 N = Hail(T.Id, Inst);
+		// heavy hits still get through: a rocket or a rail loses far less than a rifle bullet
+		Amount *= FMath::Pow(Softened(float(N), T.Phase, GS->Rules.Difficulty), FMath::GetMappedRangeValueClamped(FVector2f(60.f, 400.f), FVector2f(1.f, .4f), Amount));
+		if (N >= 6 && T.Phase == ETCPhase::Tangled && !bHardNoted)
+		{
+			bHardNoted = true;
+			const_cast<ATCGameState*>(GS)->Alert(ETCAlert::Research, TEXT("The lab reports: the more of us fire at the same one, the harder its ink gets. Heavy guns get through better than rifles."));
+		}
+	}
+	if (bTally && T.Phase == ETCPhase::Tangled)
+	{
+		const ATCNpc* N = Cast<ATCNpc>(Inst);
+		const ATCBuildable* B = Cast<ATCBuildable>(Inst);
+		Tally.FindOrAdd(N ? FString::Printf(TEXT("%s with %s"), TC::RoleName(N->Look.Role), *N->Look.Weapon.ToString()) : B && B->Def ? FString(B->Def->Name) : Inst ? Inst->GetClass()->GetName() : FString(TEXT("fire, mines and falls"))) += FMath::Min(Amount, T.Hp);
 	}
 	T.Hp -= Amount;
 	T.Flash = 1.f;
@@ -1532,7 +1629,7 @@ void ATCTrollgeManager::PlanMigrations(float Dt)
 	}
 	const int32 Seed = FMath::RandRange(0, Trolls.Num() - 1);
 	const FTCTroll& S = Trolls[Seed];
-	if (S.Group != INDEX_NONE || S.Hp <= 0.f || S.Target.IsValid() || S.Phase == ETCPhase::Reformed)
+	if (S.Group != INDEX_NONE || S.Hp <= 0.f || S.Target.IsValid() || S.Phase == ETCPhase::Reformed || (S.bLoner && S.Phase == ETCPhase::Docile))
 	{
 		MigrateTimer = 3.f;
 		return;
@@ -1559,7 +1656,7 @@ void ATCTrollgeManager::PlanMigrations(float Dt)
 	for (int32 I : L)
 	{
 		FTCTroll& T = Trolls[I];
-		if (T.Group == INDEX_NONE && IsHostile(T.Phase) == bHostile && T.Phase != ETCPhase::Reformed && T.Hp > 0.f && N < 60)
+		if (T.Group == INDEX_NONE && IsHostile(T.Phase) == bHostile && T.Phase != ETCPhase::Reformed && T.Hp > 0.f && N < 60 && !(T.bLoner && T.Phase == ETCPhase::Docile))
 		{
 			T.Group = Id;
 			T.State = ETCTrollState::March;
@@ -1607,6 +1704,8 @@ void ATCTrollgeManager::SlowTick(float Dt)
 	{
 		G.Count = GC.FindRef(G.Id);
 	}
+
+	for (auto It = Hails.CreateIterator(); It; ++It) if (!It.Value().ContainsByPredicate([Now = GetWorld()->GetTimeSeconds()](const TPair<const AActor*, float>& X) { return Now - X.Value <= 3.f; })) It.RemoveCurrent();
 
 	// ---- multiplying: logistic growth, faster at night and much faster in ink rain
 	const float H = Dt * GS->HoursPerSecond();
@@ -1815,6 +1914,56 @@ FVector ATCTrollgeManager::AimPoint(int32 I) const
 	}
 	const FTCTroll& T = Trolls[I];
 	return FVector(T.P) + FVector(0, 0, T.Phase == ETCPhase::Tangled ? 300.f : 120.f);
+}
+
+bool ATCTrollgeManager::ClearLine(const FVector& A, const FVector& B, const AActor* Me, const AActor* Also, bool bWallsOnly) const
+{
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(TrollClear), false, Me);
+	if (Also) Q.AddIgnoredActor(Also);
+	// window panes let the shots of Directors through, only the channel of the Trollge knows them; furniture is the other way round
+	return !GetWorld()->LineTraceTestByChannel(A, B, TrollChannel, Q) && (bWallsOnly || !GetWorld()->LineTraceTestByChannel(A, B, TC::Shot, Q));
+}
+
+bool ATCTrollgeManager::ClearShot(const FVector& A, int32 I, FVector& Out, const AActor* Me, const AActor* Also) const
+{
+	if (!Trolls.IsValidIndex(I)) return false;
+	Out = AimPoint(I);
+	if (ClearLine(A, Out, Me, Also)) return true;
+	if (Trolls[I].Phase != ETCPhase::Tangled) return false;
+	// the big ones often stand behind something that hides only half of them
+	const FVector3f P = Trolls[I].P;
+	Out = FVector(P.X, P.Y, FMath::Clamp(A.Z, P.Z + 110.0, P.Z + 560.0));
+	return ClearLine(A, Out, Me, Also);
+}
+
+uint32 ATCTrollgeManager::PickFoe(const FVector& Eye, float Range, uint32 Was, int32& From, int32 Looks, TFunctionRef<double(int32)> Score, TFunctionRef<bool(int32)> Clear) const
+{
+	TArray<int32> L;
+	InRadius(Eye, Range, L);
+	TArray<TPair<double, int32>> Q;
+	for (int32 I : L)
+	{
+		const FTCTroll& T = Trolls[I];
+		if (!IsHostile(T.Phase) || T.Hp <= 0.f || T.State == ETCTrollState::Reforming || T.State == ETCTrollState::Mutating) continue;
+		const double S = Score(I);
+		if (S >= 0.0) Q.Add({S, I});
+	}
+	Q.Sort([](const TPair<double, int32>& X, const TPair<double, int32>& Y) { return X.Key < Y.Key; });
+	uint32 Best = 0;
+	double Least = 1e30;
+	// whoever is in the sights already stays there unless somebody else is a good deal closer
+	const int32 Old = Was ? IndexOf(Was) : INDEX_NONE;
+	if (const TPair<double, int32>* O = Old == INDEX_NONE ? nullptr : Q.FindByPredicate([Old](const TPair<double, int32>& X) { return X.Value == Old; })) if (Clear(Old)) { Best = Was; Least = O->Key * .7; }
+	int32 Done = 0;
+	for (int32 n = 0; n < Q.Num() && Q[n].Key < Least; ++n)
+	{
+		// the two closest ones at every look, the others in turns
+		if (Q[n].Value == Old || (n >= 2 && n < 2 + From)) continue;
+		if (Done++ == Looks) { From += FMath::Max(1, Looks - 2); return Best; }
+		if (Clear(Q[n].Value)) { Best = Trolls[Q[n].Value].Id; break; }
+	}
+	From = 0;
+	return Best;
 }
 
 bool ATCTrollgeManager::RayCast(const FVector& A, const FVector& B, float Fat, FTCTrollHit& Out, const TSet<int32>* Skip) const

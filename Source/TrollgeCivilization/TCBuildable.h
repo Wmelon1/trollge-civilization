@@ -14,6 +14,25 @@ class ULocalLightComponent;
 class UAudioComponent;
 class UMaterialInstanceDynamic;
 
+/** Something that goes with a piece of office furniture when it is carried off: its chair, a place where somebody works, something a player can use there. */
+USTRUCT()
+struct FTCKit
+{
+	GENERATED_BODY()
+	/** 0 another mesh, 1 a place for the staff (ETCSpot), 2 a use for players (ETCUse) */
+	UPROPERTY() uint8 Kind = 0;
+	UPROPERTY() uint8 Type = 0;
+	/** The mesh, or what people do there. */
+	UPROPERTY() FName Name;
+	/** Relative to the furniture. */
+	UPROPERTY() FVector P = FVector::ZeroVector;
+	UPROPERTY() FVector Entry = FVector::ZeroVector;
+	UPROPERTY() float Yaw = 0.f;
+	/** Scale of the mesh, radius of the use. */
+	UPROPERTY() float Size = 1.f;
+	UPROPERTY() ETCRoom Room = ETCRoom::None;
+};
+
 /** Anything the manipulation gun can place: basic parts, furniture, machines, turrets, superweapons. */
 UCLASS()
 class ATCBuildable : public AActor, public ITCTarget
@@ -25,7 +44,7 @@ public:
 	virtual void Tick(float Dt) override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
-	static ATCBuildable* Place(UWorld* W, FName Id, const FTransform& T, uint8 Finish, ATCOffice* Office, bool bLoose = false);
+	static ATCBuildable* Place(UWorld* W, FName Id, const FTransform& T, uint8 Finish, ATCOffice* Office, bool bLoose = false, uint32 Key = 0, const TArray<FTCKit>* Kit = nullptr, uint8 State = 0);
 
 	virtual bool TCIsAlive() const override { return Hp > 0.f; }
 	virtual float TCThreat() const override;
@@ -45,6 +64,11 @@ public:
 	UPROPERTY(Replicated) FVector2f Aim = FVector2f::ZeroVector;
 	/** Machine specific number: specimen phase, stored charge, cooldown. */
 	UPROPERTY(ReplicatedUsing = OnRep_Look) uint8 State = 0;
+	/** Furniture that belonged to an office (FTCPiece::Key): it gives no bonus, costs nothing and pays nothing back. 0 = placed by somebody. */
+	UPROPERTY(ReplicatedUsing = OnRep_Look) uint32 Key = 0;
+	UPROPERTY(ReplicatedUsing = OnRep_Look) TArray<FTCKit> Kit;
+	/** What a player can use here, close to a point. */
+	const FTCKit* UseNear(const FVector& At) const;
 	const FTCObjectDef* Def = nullptr;
 	float Hp = 100.f;
 	bool Works() const { return bOn && Hp > 0.f && !bLoose && (bPowered || !Def || Def->Power >= 0.f); }
@@ -63,6 +87,10 @@ public:
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Head;
 	bool bHeld = false;
 	bool IsTurret() const { return Def && (Def->Func == ETCFunc::Turret || Def->Func == ETCFunc::FlameTurret || Def->Func == ETCFunc::Tesla); }
+	/** Where the sight of a sentry sits. */
+	FVector SightPoint() const;
+	/** So far down that no barrel can point there: whoever stands at the wall is safe from the guns on the roof. */
+	bool TooLow(const FVector& P) const;
 
 	UFUNCTION(NetMulticast, Unreliable) void MulticastFire(FVector_NetQuantize End, uint8 Kind);
 	UFUNCTION(NetMulticast, Unreliable) void MulticastArc(const TArray<FVector_NetQuantize>& Pts);
@@ -79,10 +107,13 @@ private:
 	UPROPERTY() TArray<TObjectPtr<ULocalLightComponent>> Glow;
 	UPROPERTY() TObjectPtr<UAudioComponent> Hum;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Extra;
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Chairs;
+	bool bListed = false;
 	FName BuiltId;
 	FVector HeadAt = FVector::ZeroVector;
 	bool bHeadZ = false;
 	FVector2f AimShown = FVector2f::ZeroVector;
 	uint32 FoeId = 0;
+	int32 LookFrom = 0;
 	float SeekWait = 0.f, FireWait = 0.f, FieldWait = 0.f, Heat = 0.f, Spin = 0.f, SleepWait = 0.f;
 };

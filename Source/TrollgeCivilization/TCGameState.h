@@ -31,6 +31,13 @@ struct FTCRules
 	UPROPERTY() float OfflineHours = 24.f;
 	/** The offices keep the names they always had; otherwise every world makes up its own. */
 	UPROPERTY() bool bOriginalNames = false;
+
+	void SetDifficulty(uint8 D)
+	{
+		static const float Hp[] = {.8f, 1.f, 1.25f, 1.6f}, Dm[] = {.6f, 1.f, 1.35f, 1.8f}, Gw[] = {.6f, 1.f, 1.4f, 2.f};
+		Difficulty = FMath::Min<uint8>(D, 3);
+		TrollHealth = Hp[Difficulty]; TrollDamage = Dm[Difficulty]; Growth = Gw[Difficulty];
+	}
 };
 
 USTRUCT()

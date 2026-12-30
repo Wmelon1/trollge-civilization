@@ -1,6 +1,6 @@
 # Trollge Civilization
 
-**Run the last offices of humanity.** Trollge Civilization is an apocalypse sandbox made with Unreal Engine 5.9: part shooter, part colony builder, part strategy game, alone or together over LAN.
+**Run the last offices of humanity.** Trollge Civilization is an apocalypse sandbox made with Unreal Engine 5.9: part shooter, part colony builder, part strategy game, alone, together over LAN, or on a server of your own.
 
 The Trollge have infected the world. The only people left live in office buildings, and you are a Director of the biggest one. You walk its corridors yourself, talk to your staff in your own words, dig new floors under the building, put turrets on the roof, research your way from rifles to a weapon that opens a black hole, and drive or fly out to find the other offices before they fall. The world keeps moving without you: the staff work and research, the Trollge multiply, and other offices thrive or go silent.
 
@@ -22,22 +22,26 @@ More pictures are in `Docs/Screenshots`.
 
 You need a graphics card with DirectX 12. On an NVIDIA RTX card the game also offers DLSS and Frame Generation, see [Graphics and speed](#graphics-and-speed). It was built and measured on an RTX 5070 Ti Laptop; on weaker cards start with *Quality: Low* or *Medium*.
 
-To play together over LAN, everybody needs the same version of the game.
+To play together, everybody needs the same version of the game.
 
 Every new world is different: the rooms and corridors of every office are rolled anew, and so are the names of the offices. If you prefer Northgate, Harlow and Fort Kessler, choose *The original ones* when you create the world.
 
-In the menu choose *Play* for a solo world, *Host a LAN game* to let others in, or *Join a LAN game* to find a host on your network (or type the address shown in the host's pause menu). The first time, Windows or your antivirus program may ask whether the game may use the network: allow it on both computers, otherwise the list stays empty. Worlds save themselves every few minutes and whenever you quit. While a world is closed, the staff keep working: when you come back you get a report of what happened.
+In the menu choose *Play* for a solo world, *Host a LAN game* to let others in, or *Join a game* to find a host on your network. There you can also type an address: the one shown in the host's pause menu, or that of a [server of your own](Docs/SERVER.md) on the internet, with its password. The first time, Windows or your antivirus program may ask whether the game may use the network: allow it on both computers, otherwise the list stays empty. Worlds save themselves every few minutes and whenever you quit. While a world is closed, the staff keep working: when you come back you get a report of what happened.
 
 ## The Trollge
 
 | Phase | Behaviour |
 |---|---|
 | 1 Docile | Walks and stares. Never attacks by itself. Hurt it, or let the hive call it, and it turns. |
-| 2 Hostile | Runs at people, breaks windows, doors and walls. When it dies it folds together and becomes phase 3. |
+| 2 Hostile | Sprints at people, breaks windows, doors and walls. When it dies it folds together and becomes phase 3. |
 | 3 Reformed | Slow and calm. Leave it alone, or catch it with the net gun. If it dies again, it becomes phase 4. |
-| 4 Tangled | Three times your height, extremely hostile, leaps over walls and onto roofs. Dies for good. |
+| 4 Tangled | Three times your height, extremely hostile, even faster, leaps over walls and onto roofs. Dies for good. |
 
-They start with a few dozen and multiply into the thousands. They wander, migrate in herds, hunt, and gather for planned raids on any office on the map. From the fourth day on, packs also tear reformed ones apart, so Tangled ones appear without your help, and after the first week the hostile ones take more and more bullets.
+They start with a few dozen and multiply into the thousands. They wander, migrate in herds, hunt, and gather for planned raids on any office on the map. Every second docile one is born a loner: it strolls about at random, stands still for a few seconds now and then, and goes looking for the next docile one when there is nobody within 100 m. From the fourth day on, packs also tear reformed ones apart, so Tangled ones appear without your help, and after the first week the hostile ones take more and more bullets.
+
+**You cannot outrun them.** Hostile ones sprint at about 25 km/h (28 at night), Tangled ones at 35. A Director without an exoskeleton makes 23, so have a door, a vehicle or a loaded gun close by.
+
+**Their ink hardens under fire.** A single shooter does full damage. The more people and sentries hit the same hostile or Tangled one at the same time, the less every bullet does: down to a quarter on Calm and Normal, down to a fifth on Hard and Nightmare. Rockets, rails and cannons lose less, superweapons nothing.
 
 Research and special weapons change what a death means: fire makes reforming rarer, the Obliterator, the singularity and some technologies erase them for good.
 
@@ -46,6 +50,8 @@ Research and special weapons change what a death means: fire makes reforming rar
 Sirens, red light, civilians run to the bunker, guards and soldiers go to the doors. A small pack stops at the entrance, a big one comes through the walls and uses the stairs.
 
 - **Safe bunkers** in the basement hide people. The blast doors close by themselves when something comes down the corridor. Only a Trollge that saw somebody slip in will hammer at the door, and it loses interest after a while.
+- Soldiers, guards and sentries only fire when nothing is in the way: no wall, no furniture, no closed window. That goes for every office.
+- Sentries cannot point further down than 25 degrees. One on the roof hits nothing closer than about 20 m, so put some on the ground to cover the walls and the entrance.
 - Raiders that find nobody left to hunt leave the building and move on. Engineers then repair doors and walls.
 - If you go down you wake up in the infirmary, in the bunker, or, when the office is lost, outside. Survivors keep arriving as long as there are beds and food, so a fallen office can start again.
 
@@ -54,10 +60,11 @@ Sirens, red light, civilians run to the bunker, guards and soldiers go to the do
 - **Keep the office alive.** Food, water, medicine, materials, ammo, power, money, sanity and the condition of the building itself. Everybody has needs: you, every inhabitant and the building.
 - **Lead people.** Walk up to anyone and press **E**. Pick an answer or type what you want in your own words, for example *"make 3 soldiers"*, *"send four guards to the roof"*, *"build a lab"*, *"research lasers"*, *"form a phalanx"*, *"drive us to Larkmere"*, *"how is everyone doing?"* or *"dance"*.
 - **Let the staff decide, or do it yourself.** On the tablet you choose what they may do alone: give people jobs, build rooms, take in survivors, defend, choose research.
-- **Build on the roof and in the yard.** The manipulation gun (**8**) places about 190 different objects: turrets, power, greenhouses, radio towers, furniture, trees, office walls and basic parts in 30 finishes, on a grid or completely free.
+- **Build on the roof and in the yard.** The manipulation gun (**8**) places about 190 different objects: turrets, power, greenhouses, radio towers, furniture, trees, office walls and basic parts in 30 finishes, on a grid or completely free. It also moves every piece of furniture inside the offices: desks, beds, fridges, posters. Walls, doors and stairs stay where they are.
 - **Tie things together.** The rope gun (**9**) shoots a grapple at one thing and then at another: ground, walls, objects, vehicles, people, Trollge. A real rope holds them together. See below.
 - **Grow the building.** Tablet > Office: drag to order rooms, right-click to clear one, make the building wider, and dig as many basement levels as you like. Above ground there are two floors. A room that would shut off another one, or the front door, is refused.
-- **Research** 60 projects in seven branches, up to supersoldiers, attack helicopters, the hovership and four superweapons.
+- **Research** 60 projects in seven branches, up to the Soldier Lab, attack helicopters, the hovership and four superweapons.
+- **Design your own supersoldiers.** Forty procedures turn a civilian into whatever you can pay for: a winged giant, a burning brawler, a soldier with a Trollge's face. See [the Soldier Lab](#the-soldier-lab).
 - **Command squads.** Gather soldiers and guards, choose phalanx, line, column, wedge, circle or loose order, load them into vehicles, or send them on missions alone.
 - **Find the others.** Build a radio tower to reach twelve more offices. Trade, ask for help, send aid, plan joint missions, or drive and fly there. They live their own lives and can fall. Ruins can be searched and reclaimed.
 - **Move supplies by road.** Nothing arrives by magic: soldiers board a vehicle, load up, drive to the other office, unload and drive back. Whether they make it depends on what they meet on the way.
@@ -79,7 +86,7 @@ There is no scripted ending. You start with 80 people and a few dozen Trollge, a
 - Watch the power. *Renewables* unlocks wind turbines. Below ground you can add a Power Plant.
 - Survivors only come while there are free beds and enough food: build Dormitories.
 - Keep Engineers and materials. The building wears down, and raids break walls.
-- Place the first turrets and make sure the basement has a **Bunker** for everybody.
+- Place the first turrets, on the roof for the distance and on the ground for whatever reaches the walls, and make sure the basement has a **Bunker** for everybody.
 - Use the **Field Scanner** on every new Trollge. Rarer phases give much more research, and sometimes an ink sample.
 - Order a **Supply Truck** as soon as you can afford it. The three vehicles you start with carry 360 supplies together, the truck alone carries 600, and it survives more on the road.
 
@@ -100,7 +107,7 @@ There is no scripted ending. You start with 80 people and a few dozen Trollge, a
 
 ### 5. The long game
 
-- **Supersoldiers:** *Troll Serum*, then the *Supersoldier Program* and the *Titan Protocol*.
+- **Supersoldiers:** *Troll Serum*, then *Soldier Labs* and the *Titan Protocol*. Build the lab in the basement, save money and ink samples, and make one that a Tangled runs from.
 - **Superweapons:** artillery, the orbital lance, the tactical missile and finally the **Singularity**, whose victims never reform.
 - ***Origin Theory*** cuts the growth of the Trollge in half.
 - The hovership carries thirty soldiers to any place on the map.
@@ -128,7 +135,7 @@ Money, food, water, medicine, materials, ammo, power and ink samples. Samples co
 | Living | Dormitory, Cafeteria, Restroom, Recreation, Counseling, Infirmary |
 | Supplies | Storage, Workshop, Hydroponics*, Water Plant*, Power Plant*, Garage |
 | Progress and money | Lab, Server Room (faster research), Open Office, Meeting Room, Radio |
-| Defence | Barracks, Armory, Bunker, Command, Containment*, Superweapon Lab* |
+| Defence | Barracks, Armory, Bunker, Command, Containment*, Superweapon Lab*, Soldier Lab* |
 
 \* needs research
 
@@ -143,8 +150,28 @@ Money, food, water, medicine, materials, ammo, power and ink samples. Samples co
 | Defense | Mines, radar, turrets from minigun to laser and rail battery, shields |
 | Engineering | Cheaper building, faster digging, wind and nuclear power, armour, aircraft, hovership |
 | Life Support | More food and water, better doctors, nanomedicine |
-| Supersoldiers | Training, phalanx, armour, exoskeletons, supersoldiers, titans |
+| Supersoldiers | Training, phalanx, armour, exoskeletons, the Soldier Lab, titans |
 | Superweapons | Artillery, orbital lance, tactical missile, singularity |
+
+### The Soldier Lab
+
+Research *Soldier Labs*, then order the room on *Tablet > Office*: underground, 3 x 3 cells, only one, and only in your own office. Behind a wall of glass stands a pedestal, in front of it a console with forty buttons and two screens.
+
+1. Bring a civilian: press **Call a civilian**, pick somebody on *Tablet > People*, or tell them to *"go to the Soldier Lab"*.
+2. Point at a button to read what it does and what it costs, and press it with **E**. Everything is paid in advance. Ten upgrades are the most a body can take.
+3. Several Directors can work on the same soldier. Orders wait in line.
+4. When you are done, press **Let them go**, say *"follow me"*, take them into a squad, or pull them out with the rope gun. If they leave early, unfinished procedures are paid back. They can come back later for more.
+
+| Group | Procedures |
+|---|---|
+| Body | Vitality Serum, Second Heart, Muscle Graft, Titan Muscles, Growth Hormone, Giant Frame, Dense Bones, Quick Fibres |
+| Protection | Skin Plating, Diamond Skin, Regeneration, Thorns, Energy Barrier, Phoenix Heart, Adrenal Overdrive, Endless Metabolism |
+| Attacks | Living Torch, Fire Breath, Laser Eyes, Lightning Hands, Frost Aura, Ground Slam, Sonic Scream, Gravity Fist |
+| Trollge | Trollface Graft (they take him for one of them until he strikes), Ink Tendrils, Bone Blades, Ink Veil |
+| Movement and senses | Spring Tendons (super jumps), Wings, Blink, Hawk Eyes, Fast Reflexes, Pheromones |
+| Weapons, one at a time | Shotgun, Minigun, Flamethrower, Rocket Launcher, Railgun, Obliterator |
+
+Simple procedures cost $1,500 to $2,600, the complex ones up to $17,500 and many ink samples. Three cheap ones are just enough to survive a single Tangled. Ten good ones beat three of them at once.
 
 ### Weapons and tools
 
@@ -222,6 +249,8 @@ A map of about 8 x 8 km with hills, lakes, forests and roads, day and night, rai
 ### Playing together
 
 Up to eight Directors share one office over LAN. The host's world is the one that is saved.
+
+For a world that is always there, run a dedicated server on a Linux machine: friends join over the internet by address and password, and while nobody is online the staff keep working without raids, for up to three game days. [How to set one up](Docs/SERVER.md).
 
 ## Views
 

@@ -231,7 +231,7 @@ TArray<int32> UTCConvoys::Hands(ATCOffice* O, const FVector& Near, int32 Max) co
 	TArray<TPair<double, int32>> L;
 	for (const FTCPerson& P : O->People)
 	{
-		if (P.bRoad || P.Squad || P.Health < 45.f || P.Order != ETCTask::Idle) continue;
+		if (P.bRoad || P.Squad || P.Lab || P.Health < 45.f || P.Order != ETCTask::Idle) continue;
 		const int32 Rank = P.Role == ETCRole::Soldier ? 0 : P.Role == ETCRole::Guard ? 1 : P.Role == ETCRole::Supersoldier ? 2 : O->IsHQ() ? 9 : P.Role == ETCRole::Engineer ? 3 : P.Role == ETCRole::Civilian ? 4 : 9;
 		if (Rank > 8) continue;
 		const ATCNpc* N = O->Actor(P.Id);

@@ -494,12 +494,12 @@ static FAutoConsoleCommandWithWorldAndArgs CHost(TEXT("tc.host"), TEXT("tc.host 
 	if (UTCGameInstance* G = UTCGameInstance::Get(W)) { G->LoadSlot = A.IsValidIndex(1) ? A[1] : FString(); G->SaveSlot = A.IsValidIndex(1) ? A[1] : FString(TEXT("Test")); G->WorldName = TEXT("Test world"); G->StartWorld(Arg(A, 0, 1) > 0); }
 }));
 static FAutoConsoleCommandWithWorldAndArgs CFind(TEXT("tc.find"), TEXT("search LAN games"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { if (UTCGameInstance* G = UTCGameInstance::Get(W)) G->FindGames(); }));
-static FAutoConsoleCommandWithWorldAndArgs CJoin(TEXT("tc.join"), TEXT("tc.join <index | address>"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+static FAutoConsoleCommandWithWorldAndArgs CJoin(TEXT("tc.join"), TEXT("tc.join <index | address> [password]"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
 {
 	UTCGameInstance* G = UTCGameInstance::Get(W);
 	if (!G) return;
 	for (const FTCServerRow& Q : G->Found) UE_LOG(LogTC, Display, TEXT("TCTEST found game '%s' host %s day %d players %d/%d ping %d"), *Q.Name, *Q.Host, Q.Day, Q.Players, Q.MaxPlayers, Q.Ping);
-	if (A.Num() && A[0].Contains(TEXT("."))) G->JoinIp(A[0]); else G->JoinFound(int32(Arg(A, 0, 0)));
+	if (A.Num() && (A[0].Contains(TEXT(".")) || A[0].Contains(TEXT(":")))) G->JoinIp(A[0], A.IsValidIndex(1) ? A[1] : FString()); else G->JoinFound(int32(Arg(A, 0, 0)));
 }));
 static FAutoConsoleCommandWithWorldAndArgs CNet(TEXT("tc.net"), TEXT("log what this computer knows about the shared world"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
 {
@@ -635,14 +635,6 @@ static FAutoConsoleCommandWithWorldAndArgs CObjs(TEXT("tc.objects"), TEXT("tc.ob
 	int32 N = 0;
 	for (TActorIterator<ATCBuildable> It(W); It; ++It) if (!A.Num() || It->Id == FName(*A[0])) { ++N; const FVector P = It->GetActorLocation(); UE_LOG(LogTC, Display, TEXT("TCTEST object %s at %.0f %.0f %.0f rot %s loose %d finish %d hp %.0f"), *It->Id.ToString(), P.X, P.Y, P.Z, *It->GetActorRotation().ToCompactString(), It->bLoose, It->Finish, It->Hp); }
 	UE_LOG(LogTC, Display, TEXT("TCTEST objects %d"), N);
-}));
-static FAutoConsoleCommandWithWorldAndArgs CSuperS(TEXT("tc.supersoldier"), TEXT("turn the first soldier into a supersoldier"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
-{
-	ATCGameState* G = GSOf(W);
-	ATCPlayerController* PC = Cast<ATCPlayerController>(W->GetFirstPlayerController());
-	if (!G || !G->HQ() || !PC) return;
-	for (const FTCPerson& P : G->HQ()->People) if (P.Role == ETCRole::Soldier) { PC->ServerSuperSoldier(P.Id); break; }
-	UE_LOG(LogTC, Display, TEXT("TCTEST supersoldiers %d: %s"), G->HQ()->CountRole(ETCRole::Supersoldier), *PC->LastReply);
 }));
 static FAutoConsoleCommandWithWorldAndArgs COrderV(TEXT("tc.order"), TEXT("tc.order <vehicle id>: buy it like on the tablet"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
 {
@@ -1793,4 +1785,454 @@ static FAutoConsoleCommandWithWorldAndArgs CStairs(TEXT("tc.stairs"), TEXT("tc.s
 		const FVector E = P && P->PathPoints.Num() ? O->ToLocal(P->PathPoints.Last()) : FVector::ZeroVector;
 		UE_LOG(LogTC, Display, TEXT("TCTEST stairs of office %d at z %.0f: walk to floor %d ends at %.0f %.0f %.0f%s, building %d"), Oi, O->GetActorLocation().Z, F, E.X, E.Y, E.Z, FVector::Dist(E, FVector(600, 200, Z)) < 150 ? TEXT(" (there)") : TEXT(" (NOT there)"), Nav->IsNavigationBuildInProgress());
 	}
+}));
+
+// ------------------------------------------------------------------ the Soldier Lab and movable furniture
+#include "TCLab.h"
+#include "TCSoldier.h"
+static ATCSoldierLab* LabOf(UWorld* W) { ATCGameState* G = GSOf(W); return G && G->HQ() ? G->HQ()->LabActor.Get() : nullptr; }
+static ATCNpc* Crafted(UWorld* W, int32 I = 0)
+{
+	ATCGameState* G = GSOf(W);
+	if (ATCSoldierLab* L = LabOf(W)) if (L->Subject) return L->Subject;
+	if (G) for (const TWeakObjectPtr<ATCNpc>& N : G->Npcs) if (N.IsValid() && N->Look.Mods && I-- == 0) return N.Get();
+	return nullptr;
+}
+static FAutoConsoleCommandWithWorldAndArgs CLab(TEXT("tc.lab"), TEXT("tc.lab [paid 0|1]: the technology and a finished Soldier Lab in the basement"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	ATCOffice* O = G ? G->HQ() : nullptr;
+	if (!O) return;
+	if (!G->HasTech(TEXT("sup_soldier"))) W->Exec(W, TEXT("tc.grant sup_soldier"));
+	FTCRoom R;
+	FString Why;
+	for (int32 k = 0; k < 4 && !O->AutoPlace(ETCRoom::SoldierLab, 3, 3, R); ++k)
+	{
+		if (O->AutoPlace(ETCRoom::Corridor, 1, 4, R)) O->AddRoom(R, true, Why);
+		else O->DigFloor(true, Why);
+	}
+	const bool b = O->AutoPlace(ETCRoom::SoldierLab, 3, 3, R) && O->AddRoom(R, Arg(A, 0, 0) <= 0, Why);
+	FTCRoom Two = R;
+	Two.X += 5;
+	FString No;
+	const bool bTwo = TCPlan::CanPlace(O->Rooms, Two, true, No);
+	UE_LOG(LogTC, Display, TEXT("TCTEST lab %s at %d %d floor %d %s | a second one: %d (%s)"), b ? TEXT("built") : TEXT("NOT built"), R.X, R.Y, R.Floor, *Why, bTwo, *No);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CLabPress(TEXT("tc.labpress"), TEXT("tc.labpress <button 0-41> ...: press buttons as the player would (reach is not checked)"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCSoldierLab* L = LabOf(W);
+	if (!L) { UE_LOG(LogTC, Display, TEXT("TCTEST labpress: no lab")); return; }
+	for (const FString& S : A)
+	{
+		bool bOk = false;
+		const float Was = L->Office->Stock[ETCRes::Money];
+		const FString Say = L->Press(FCString::Atoi(*S), nullptr, bOk);
+		UE_LOG(LogTC, Display, TEXT("TCTEST labpress %s: %d, %s (money %.0f -> %.0f, queue %d)"), *S, bOk, *Say, Was, L->Office->Stock[ETCRes::Money], L->Queue.Num());
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CLabNow(TEXT("tc.labnow"), TEXT("tc.labnow [mods...]: somebody stands on the pedestal at once, with these upgrades done"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCSoldierLab* L = LabOf(W);
+	ATCGameState* G = GSOf(W);
+	if (!L || !G) return;
+	ATCNpc* N = L->Subject;
+	if (!N)
+	{
+		for (FTCPerson& P : G->HQ()->People)
+		{
+			ATCNpc* Q = P.Role == ETCRole::Civilian && !P.Lab ? G->HQ()->Actor(P.Id) : nullptr;
+			FString Why;
+			if (!Q || Q->bDead || !L->Invite(Q, Why)) continue;
+			P.Lab = 2;
+			Q->Replan();
+			N = Q;
+			break;
+		}
+	}
+	FTCPerson* P = N ? N->Data() : nullptr;
+	if (!P) { UE_LOG(LogTC, Display, TEXT("TCTEST labnow: nobody")); return; }
+	for (const FString& S : A) P->Mods |= TCLab::Bit(FMath::Clamp(FCString::Atoi(*S), 0, 39));
+	if (P->Mods) { P->Role = ETCRole::Supersoldier; P->Skill = .7f; P->Health = 100.f; N->ApplyRole(*P); }
+	UE_LOG(LogTC, Display, TEXT("TCTEST labnow %s: %s"), *N->PersonName, *TCLab::Names(P->Mods));
+}));
+static FAutoConsoleCommandWithWorldAndArgs CLabStat(TEXT("tc.labstat"), TEXT("tc.labstat [label]: who is in the lab and what the soldiers from it are doing"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	if (!G) return;
+	const ATCSoldierLab* L = LabOf(W);
+	UE_LOG(LogTC, Display, TEXT("TCTEST labstat %s: lab %d, on the pedestal %s, coming %s, queue %d, progress %.2f"), A.Num() ? *A[0] : TEXT(""), L != nullptr, L && L->Subject ? *L->Subject->PersonName : TEXT("-"), L && L->Coming ? *L->Coming->PersonName : TEXT("-"), L ? L->Queue.Num() : 0, L ? L->Progress() : 0.f);
+	for (TActorIterator<ATCNpc> It(W); It; ++It)
+	{
+		if (!It->Look.Mods) continue;
+		const FTCSum S = TCLab::Sum(It->Look.Mods);
+		const FTCPerson* P = It->Data();
+		const FVector Q = G->HQ()->ToLocal(It->GetActorLocation());
+		UE_LOG(LogTC, Display, TEXT("TCTEST  soldier %s: role %s, %d upgrades, health %d%% of %.0f, strength %.1f, height %.2f (shown %.2f), bulk %.2f, gun %s, task %s, air %d, shield %d, squad %d, lab %d, kills %d, at %.0f %.0f %.0f, dead %d, dealt %.0f, wounds %.0f%%"),
+			*It->PersonName, TC::RoleName(It->Look.Role), S.Num, It->HealthPct, 100.f * ATCNpc::HealthScale(*It, It->Look.Role, It->Look.Mods), S.Strength, S.Height, It->Sup ? It->Sup->Tall : 0.f, It->Sup ? It->Sup->Bulk : 0.f, *It->Look.Weapon.ToString(), TC::TaskName(It->Task), It->AirMode, It->ShieldPct, It->SquadId, P ? P->Lab : -1, P ? P->Kills : 0, Q.X, Q.Y, Q.Z, It->bDead, It->Sup ? It->Sup->Dealt : 0.f, It->Sup ? It->Sup->Taken : 0.f);
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CLabView(TEXT("tc.labview"), TEXT("tc.labview <x> <y> <z> <to x> <to y> <to z>: stand in the lab and look at a point, in cm (X into the chamber, Y to the right)"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const ATCSoldierLab* L = LabOf(W);
+	APlayerController* PC = W->GetFirstPlayerController();
+	APawn* Me = PC ? PC->GetPawn() : nullptr;
+	if (!L || !Me) return;
+	const FTransform T = L->GetActorTransform();
+	const FVector At = T.TransformPosition(FVector(Arg(A, 0, -480), Arg(A, 1, 0), Arg(A, 2, 92))), To = T.TransformPosition(FVector(Arg(A, 3, 200), Arg(A, 4, 0), Arg(A, 5, 130)));
+	if (!Me->HasAuthority()) if (ATCCharacter* C = Cast<ATCCharacter>(Me)) C->ServerTestMove(At);
+	Me->TeleportTo(At, FRotator(0, (To - At).Rotation().Yaw, 0), false, true);
+	PC->SetControlRotation((To - (At + FVector(0, 0, 64))).Rotation());
+}));
+static FAutoConsoleCommandWithWorldAndArgs CLabAim(TEXT("tc.labaim"), TEXT("tc.labaim <button 0-41>: stand at the console and look at this button"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const ATCSoldierLab* L = LabOf(W);
+	APlayerController* PC = W->GetFirstPlayerController();
+	ATCCharacter* C = PC ? Cast<ATCCharacter>(PC->GetPawn()) : nullptr;
+	if (!L || !C) return;
+	const FTransform T = L->GetActorTransform();
+	const FVector B = L->ButtonAt(FMath::Clamp(int32(Arg(A, 0, 0)), 0, 41)), Q = T.InverseTransformPosition(B), At = T.TransformPosition(FVector(-445, Q.Y, 92));
+	if (!C->HasAuthority()) C->ServerTestMove(At);
+	C->TeleportTo(At, FRotator(0, T.Rotator().Yaw, 0), false, true);
+	PC->SetControlRotation((B - (At + FVector(0, 0, 64))).Rotation());
+}));
+static FAutoConsoleCommandWithWorldAndArgs CSoldierAt(TEXT("tc.soldierat"), TEXT("tc.soldierat <x> <y> [n] [follow|squad|free]: the n-th soldier from the lab stands there, in HQ space"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	ATCNpc* N = Crafted(W, int32(Arg(A, 2, 0)));
+	APlayerController* PC = W->GetFirstPlayerController();
+	if (!G || !N) return;
+	const FVector P = G->HQ()->ToWorld(FVector(Arg(A, 0, 0), Arg(A, 1, 0), 0)), At = UTCTerrain::Get(W)->Ground(P.X, P.Y);
+	const FString How = A.IsValidIndex(3) ? A[3] : FString(TEXT("hold"));
+	if (How == TEXT("follow")) N->OrderFollow(PC->GetPawn());
+	else if (How == TEXT("squad")) UTCCommand::Get(W)->CreateSquad({N->PersonId}, PC->GetPawn());
+	else if (How == TEXT("free")) N->OrderFree();
+	else N->OrderHold(At, true);
+	N->SetActorLocationAndRotation(At, FRotator(0, 90, 0));
+	UE_LOG(LogTC, Display, TEXT("TCTEST soldierat %s %s"), *N->PersonName, *How);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CLabRid(TEXT("tc.labrid"), TEXT("tc.labrid: soldiers from the lab vanish without a trace"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	if (!G || !G->HQ()) return;
+	for (int32 i = G->HQ()->People.Num() - 1; i >= 0; --i)
+	{
+		if (!G->HQ()->People[i].Mods) continue;
+		const int32 Id = G->HQ()->People[i].Id;
+		if (ATCNpc* N = G->HQ()->Actor(Id)) { N->QuitLab(); N->Destroy(); }
+		G->HQ()->Actors.Remove(Id);
+		G->HQ()->People.RemoveAt(i);
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CLabDo(TEXT("tc.labdo"), TEXT("tc.labdo <follow|squad|free> [n]: tell whoever is on the pedestal (or the n-th soldier from the lab) to do this, without moving them"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCNpc* N = Crafted(W, int32(Arg(A, 1, 0)));
+	APawn* Me = W->GetFirstPlayerController() ? W->GetFirstPlayerController()->GetPawn() : nullptr;
+	if (!N || !Me || !A.Num()) return;
+	const float Was = N->Home->Stock[ETCRes::Money];
+	if (A[0] == TEXT("follow")) N->OrderFollow(Me);
+	else if (A[0] == TEXT("squad")) UTCCommand::Get(W)->CreateSquad({N->PersonId}, Me);
+	else N->OrderFree();
+	UE_LOG(LogTC, Display, TEXT("TCTEST labdo %s %s, money %.0f -> %.0f"), *N->PersonName, *A[0], Was, N->Home->Stock[ETCRes::Money]);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CDuel(TEXT("tc.duel"), TEXT("tc.duel <phase> <count> <distance m> <seconds> <mods...>: a new soldier with these upgrades far out in the open against so many Trollge; the result is logged"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	ATCOffice* O = G ? G->HQ() : nullptr;
+	const UTCTerrain* T = UTCTerrain::Get(W);
+	if (!O || !T || A.Num() < 5) return;
+	static int32 N = 0;
+	const FVector P = O->GetActorLocation() + FVector(-52000 + 9000 * (N % 12), 60000 + 9000 * (N / 12), 0), At = T->Ground(P.X, P.Y);
+	++N;
+	const int32 Id = O->AddPerson(ETCRole::Civilian, false);
+	FTCPerson* Q = O->Person(Id);
+	for (int32 i = 4; i < A.Num(); ++i) Q->Mods |= TCLab::Bit(FMath::Clamp(FCString::Atoi(*A[i]), 0, 39));
+	Q->Role = ETCRole::Supersoldier;
+	Q->Skill = .55f;
+	Q->Health = 100.f;
+	Q->Order = ETCTask::Guard;
+	Q->OrderAt = At;
+	ATCNpc* S = O->Embody(*Q, At);
+	const ETCPhase Ph = ETCPhase(FMath::Clamp(int32(Arg(A, 0, 1)), 0, 3));
+	const int32 C = int32(Arg(A, 1, 1));
+	TArray<uint32> Ids;
+	for (int32 i = 0; i < C; ++i) { const float a = i * 2.4f; const FVector X = At + FVector(FMath::Cos(a), FMath::Sin(a), 0) * (Arg(A, 2, 25) * 100.f + i * 12.f); Ids.Add(G->Trolls->Trolls[G->Trolls->Spawn(T->Ground(X.X, X.Y), Ph)].Id); }
+	const TWeakObjectPtr<ATCNpc> S0 = S;
+	const TSharedRef<float> Won = MakeShared<float>(-1.f);
+	const double T0 = W->GetTimeSeconds();
+	for (float t = 1.f; t <= Arg(A, 3, 30); t += 1.f)
+	{
+		FTimerHandle H;
+		const bool bLast = t + 1.f > Arg(A, 3, 30);
+		W->GetTimerManager().SetTimer(H, FTimerDelegate::CreateLambda([=]
+		{
+			int32 Left = 0;
+			for (uint32 X : Ids) { const int32 I = G->Trolls->IndexOf(X); if (I != INDEX_NONE && ATCTrollgeManager::IsHostile(G->Trolls->Trolls[I].Phase) && G->Trolls->Trolls[I].Hp > 0.f) ++Left; }
+			if (Left == 0 && *Won < 0.f) *Won = float(W->GetTimeSeconds() - T0);
+			if (bLast) UE_LOG(LogTC, Display, TEXT("TCTEST duel vs %d x %s: %s, %d left, %s, health %d%%, wounds %.0f%%, dealt %.0f, kills %d | %s"), C, TC::PhaseName(Ph), *Won >= 0.f ? *FString::Printf(TEXT("won after %.0f s"), *Won) : TEXT("not won"), Left, S0.IsValid() && !S0->bDead ? TEXT("alive") : TEXT("DEAD"),
+				S0.IsValid() ? S0->HealthPct : 0, S0.IsValid() && S0->Sup ? S0->Sup->Taken : 0.f, S0.IsValid() && S0->Sup ? S0->Sup->Dealt : 0.f, S0.IsValid() && S0->Data() ? S0->Data()->Kills : -1, S0.IsValid() ? *TCLab::Names(S0->Look.Mods) : TEXT("gone"));
+		}), t, false);
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CPieces(TEXT("tc.pieces"), TEXT("tc.pieces: can every piece of furniture in every office be told apart and taken?"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	if (!G) return;
+	int32 All = 0, Twice = 0, NoObject = 0, Fixed = 0;
+	TMap<FString, int32> Left;
+	for (const ATCOffice* O : G->Offices)
+	{
+		if (!O) continue;
+		FTCLayout L;
+		TCPlan::Build(O->Rooms, {}, TCPlan::FurnishSeed(O->Index), O->Type, O->IsHQ(), L, O->Layout);
+		TSet<uint32> Seen;
+		for (const FTCPiece& P : L.Pieces)
+		{
+			if (!P.Key) { if (P.Kind) { ++Fixed; ++Left.FindOrAdd(P.Mesh); } continue; }
+			++All;
+			bool b = false;
+			Seen.Add(P.Key, &b);
+			Twice += b;
+			NoObject += TCCat::ByMesh(P.Mesh).IsNone();
+		}
+	}
+	FString S;
+	for (const auto& X : Left) S += FString::Printf(TEXT(" %s x%d"), *X.Key, X.Value);
+	UE_LOG(LogTC, Display, TEXT("TCTEST pieces: %d movable in %d offices, %d with the same number, %d unknown, %d fixed:%s"), All, G->Offices.Num(), Twice, NoObject, Fixed, *S);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CClaws(TEXT("tc.claws"), TEXT("tc.claws <hold> <harm>: how well Trollge stop transports"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCVehicle::ClawHold = Arg(A, 0, ATCVehicle::ClawHold); ATCVehicle::ClawHarm = Arg(A, 1, ATCVehicle::ClawHarm);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CDeadZone(TEXT("tc.deadzone"), TEXT("tc.deadzone: from how far away the sentries of the HQ can hit what comes straight at them, in metres from the sentry"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	const UTCTerrain* T = UTCTerrain::Get(W);
+	if (!G || !G->HQ() || !G->Trolls || !T) return;
+	for (TActorIterator<ATCBuildable> It(W); It; ++It)
+	{
+		if (!It->IsTurret() || It->Office != G->HQ()) continue;
+		const FVector At = It->GetActorLocation(), Fwd = It->GetActorForwardVector().GetSafeNormal2D(), L = G->HQ()->ToLocal(At);
+		FString S;
+		for (double H : {120.0, 300.0})
+		{
+			int32 Sight = 0, Both = 0;
+			for (int32 d = 90; d > 0; --d)
+			{
+				const FVector P = T->Ground(At.X + Fwd.X * d * 100, At.Y + Fwd.Y * d * 100) + FVector(0, 0, H);
+				const bool bSee = G->Trolls->ClearLine(It->SightPoint(), P, *It);
+				if (bSee) Sight = d;
+				if (bSee && !It->TooLow(P)) Both = d;
+			}
+			S += FString::Printf(TEXT(" | %s: in sight from %d m, hit from %d m"), H < 200 ? TEXT("hostile") : TEXT("Tangled"), Sight, Both);
+		}
+		UE_LOG(LogTC, Display, TEXT("TCTEST deadzone %s at %.0f %.0f %.0f%s"), It->Def->Name, L.X, L.Y, L.Z, *S);
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CSlope(TEXT("tc.slope"), TEXT("tc.slope <hostile> <tangled>: how quickly the damage falls the more shooters there are, on the difficulty of this world"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	using M = ATCTrollgeManager;
+	M::SlopeHostile = Arg(A, 0, M::SlopeHostile); M::SlopeTangled = Arg(A, 1, M::SlopeTangled);
+	const uint8 Df = GSOf(W) ? GSOf(W)->Rules.Difficulty : 1;
+	FString S;
+	for (int32 n : {1, 2, 3, 5, 8, 12, 20, 40}) S += FString::Printf(TEXT("  %d: %.0f/%.0f%%"), n, 100 * M::Softened(n, ETCPhase::Hostile, Df), 100 * M::Softened(n, ETCPhase::Tangled, Df));
+	UE_LOG(LogTC, Display, TEXT("TCTEST slope, hostile/tangled by shooters:%s"), *S);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CWhoKills(TEXT("tc.whokills"), TEXT("tc.whokills <x> <y> <count> <seconds> [phase]: Tangled ones at this place in HQ space; how long they last and who hurts them"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	const UTCTerrain* T = UTCTerrain::Get(W);
+	ATCOffice* O = G && G->Offices.IsValidIndex(int32(Arg(A, 5, 0))) ? G->Offices[int32(Arg(A, 5, 0))].Get() : nullptr;
+	if (!O || !G->Trolls || !T) return;
+	TArray<uint32> Ids;
+	const int32 N = FMath::Max(1, int32(Arg(A, 2, 1)));
+	const ETCPhase Ph = ETCPhase(FMath::Clamp(int32(Arg(A, 4, 3)), 0, 3));
+	for (int32 i = 0; i < N; ++i)
+	{
+		const FVector P = O->ToWorld(FVector(Arg(A, 0, 0) + (i - N / 2) * 700, Arg(A, 1, 12000), 0));
+		Ids.Add(G->Trolls->Trolls[G->Trolls->Spawn(T->Ground(P.X, P.Y), Ph)].Id);
+	}
+	G->Trolls->Tally.Reset();
+	G->Trolls->bTally = true;
+	const int32 PopWas = O->People.Num();
+	const TSharedRef<TArray<float>> Hit = MakeShared<TArray<float>>(), Dead = MakeShared<TArray<float>>(), Close = MakeShared<TArray<float>>();
+	Hit->Init(-1.f, N); Dead->Init(-1.f, N); Close->Init(1e9f, N);
+	const double T0 = W->GetTimeSeconds();
+	const float Sec = Arg(A, 3, 60);
+	for (float t = .1f; t <= Sec; t += .1f)
+	{
+		FTimerHandle H;
+		const bool bLast = t + .1f > Sec;
+		W->GetTimerManager().SetTimer(H, FTimerDelegate::CreateLambda([=]
+		{
+			const float Now = float(W->GetTimeSeconds() - T0);
+			for (int32 i = 0; i < N; ++i)
+			{
+				const int32 I = G->Trolls->IndexOf(Ids[i]);
+				const FTCTroll* Q = G->Trolls->At(I);
+				const bool bLives = Q && Q->Hp > 0.f && Q->Phase == Ph;
+				if (bLives && FMath::Fmod(Now, 1.f) < .1f)
+				{
+					const FVector X = O->ToLocal(FVector(Q->P));
+					UE_LOG(LogTC, Display, TEXT("TCTEST    %d at %.0f s: %.0f %.0f %.0f, state %d, %.0f health%s"), i, Now, X.X, X.Y, X.Z, int32(Q->State), Q->Hp, O->IsInside(FVector(Q->P), 0.f) ? TEXT(", INSIDE") : TEXT(""));
+				}
+				if (bLives)
+				{
+					if ((*Hit)[i] < 0.f && Q->Hp < Q->MaxHp) (*Hit)[i] = Now;
+					const FIntRect& B = O->Plan.Bounds;
+					const FVector L = O->ToLocal(FVector(Q->P));
+					const double Dx = FMath::Max3(B.Min.X * 400.0 - L.X, 0.0, L.X - B.Max.X * 400.0), Dy = FMath::Max3(B.Min.Y * 400.0 - L.Y, 0.0, L.Y - B.Max.Y * 400.0);
+					(*Close)[i] = FMath::Min((*Close)[i], float(FMath::Sqrt(Dx * Dx + Dy * Dy) / 100.0));
+				}
+				else if ((*Dead)[i] < 0.f) (*Dead)[i] = Now;
+			}
+			if (!bLast) return;
+			G->Trolls->bTally = false;
+			FString S;
+			for (int32 i = 0; i < N; ++i) S += FString::Printf(TEXT(" [first hit after %.1f s, %s, came as close as %.0f m]"), (*Hit)[i], (*Dead)[i] < 0.f ? TEXT("still alive") : *FString::Printf(TEXT("dead %.1f s later"), (*Dead)[i] - FMath::Max(0.f, (*Hit)[i])), (*Close)[i]);
+			UE_LOG(LogTC, Display, TEXT("TCTEST whokills:%s | people %d -> %d"), *S, PopWas, O->People.Num());
+			float Life = 0.f; int32 Fell = 0, Hits = 0;
+			for (int32 i = 0; i < N; ++i) if ((*Hit)[i] >= 0.f) { ++Hits; if ((*Dead)[i] >= 0.f) { ++Fell; Life += (*Dead)[i] - (*Hit)[i]; } }
+			UE_LOG(LogTC, Display, TEXT("TCTEST lasted %.1f s on average after the first hit (%d of %d hit ones fell) | people %d -> %d"), Life / FMath::Max(1, Fell), Fell, Hits, PopWas, O->People.Num());
+			float Sum = 0.f;
+			for (const auto& X : G->Trolls->Tally) if (!X.Key.StartsWith(TEXT("~"))) Sum += X.Value;
+			TArray<TPair<FString, float>> L;
+			for (const auto& X : G->Trolls->Tally) L.Add({X.Key, X.Value});
+			L.Sort([](const auto& X, const auto& Y) { return X.Value > Y.Value; });
+			for (const auto& X : L) if (X.Key.StartsWith(TEXT("~"))) UE_LOG(LogTC, Display, TEXT("TCTEST    %s: %.0f"), *X.Key.Mid(1), X.Value) else UE_LOG(LogTC, Display, TEXT("TCTEST    %s: %.0f damage, %.0f%%"), *X.Key, X.Value, 100.f * X.Value / FMath::Max(1.f, Sum));
+		}), t, false);
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CLoners(TEXT("tc.loners"), TEXT("tc.loners <label> [seconds to watch]: how docile Trollge are spread, and how long the lonely ones stand still"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	if (!G || !G->Trolls) return;
+	auto Report = [G](const FString& Label)
+	{
+		int32 N[2] = {0, 0}, Alone[2] = {0, 0}, Seek = 0, Herd = 0;
+		double Sum[2] = {0, 0};
+		for (const FTCTroll& T : G->Trolls->Trolls)
+		{
+			if (T.Phase != ETCPhase::Docile || T.Hp <= 0.f) continue;
+			double L = 1e18;
+			for (const FTCTroll& Q : G->Trolls->Trolls) if (Q.Id != T.Id && Q.Phase == ETCPhase::Docile && Q.Hp > 0.f) L = FMath::Min(L, FVector::DistSquared2D(FVector(T.P), FVector(Q.P)));
+			L = FMath::Sqrt(L);
+			++N[T.bLoner];
+			Alone[T.bLoner] += L > 11000.0;
+			Sum[T.bLoner] += FMath::Min(L, 1e6);
+			Seek += T.bLoner && T.bSeek;
+			Herd += T.Group != INDEX_NONE;
+		}
+		UE_LOG(LogTC, Display, TEXT("TCTEST loners %s: %d wander alone (%d further than 110 m from the next, %.0f m on average, %d on the way to somebody), %d as before (%d in herds, %d further than 110 m)"), *Label, N[1], Alone[1], N[1] ? Sum[1] / N[1] / 100.0 : 0.0, Seek, N[0], Herd, Alone[0]);
+	};
+	Report(A.Num() ? A[0] : FString());
+	const float Sec = Arg(A, 1, 0);
+	if (Sec <= 0.f) return;
+	struct FWatch { FVector3f P; float Still = 0.f; };
+	const TSharedRef<TMap<uint32, FWatch>> Was = MakeShared<TMap<uint32, FWatch>>();
+	const TSharedRef<TArray<float>> Breaks = MakeShared<TArray<float>>();
+	for (float t = .1f; t <= Sec; t += .1f)
+	{
+		FTimerHandle H;
+		const bool bLast = t + .1f > Sec;
+		W->GetTimerManager().SetTimer(H, FTimerDelegate::CreateLambda([=]
+		{
+			for (const FTCTroll& T : G->Trolls->Trolls)
+			{
+				if (!T.bLoner || T.Phase != ETCPhase::Docile || !T.bNear) continue;
+				FWatch* Q = Was->Find(T.Id);
+				if (!Q) { Was->Add(T.Id, {T.P, -100.f}); continue; }                    // only breaks seen from the start count
+				if (FVector3f::DistSquared2D(Q->P, T.P) < 4.f) Q->Still += .1f;
+				else { if (Q->Still > .35f) Breaks->Add(Q->Still); Q->Still = 0.f; }
+				Q->P = T.P;
+			}
+			if (!bLast) return;
+			Breaks->Sort();
+			double S = 0;
+			for (float B : *Breaks) S += B;
+			UE_LOG(LogTC, Display, TEXT("TCTEST loners watched for %.0f s: %d of them near, %d breaks, shortest %.1f s, middle %.1f s, longest %.1f s"), Sec, Was->Num(), Breaks->Num(), Breaks->Num() ? (*Breaks)[0] : 0.f, Breaks->Num() ? (*Breaks)[Breaks->Num() / 2] : 0.f, Breaks->Num() ? Breaks->Last() : 0.f);
+		}), t, false);
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CFloaters(TEXT("tc.floaters"), TEXT("tc.floaters <seconds>: watch for people inside the HQ who do not stand on the floor"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const TSharedRef<TMap<FString, int32>> Seen = MakeShared<TMap<FString, int32>>();
+	for (float t = .5f; t <= Arg(A, 0, 30); t += .5f)
+	{
+		FTimerHandle H;
+		const bool bLast = t + .5f > Arg(A, 0, 30);
+		W->GetTimerManager().SetTimer(H, FTimerDelegate::CreateLambda([=]
+		{
+			const ATCGameState* G = GSOf(W);
+			for (const TWeakObjectPtr<ATCNpc>& N : G->Npcs)
+			{
+				if (!N.IsValid() || N->bDead || N->bLimp || N->Vehicle || N->AirMode || N->Activity != NAME_None) continue;
+				const FVector L = G->HQ()->ToLocal(N->GetActorLocation());
+				if (!G->HQ()->IsInside(N->GetActorLocation()) || (FMath::Abs(L.X) < 430 && FMath::Abs(L.Y) < 430)) continue;        // the stairs
+				const double Off = L.Z - FMath::FloorToDouble((L.Z + 40.0) / 440.0) * 440.0;
+				if (Off < 28.0) continue;
+				int32& C = Seen->FindOrAdd(N->PersonName);
+				if (C++ == 0)
+				{
+					FHitResult Hit;
+					FCollisionQueryParams Q(SCENE_QUERY_STAT(Floaters), false, N.Get());
+					const FVector P = N->GetActorLocation();
+					const bool b = W->LineTraceSingleByChannel(Hit, P + FVector(0, 0, 95), P - FVector(0, 0, 190), ECC_GameTraceChannel2, Q);
+					UE_LOG(LogTC, Display, TEXT("TCTEST floater %s %s at %.0f %.0f, %.0f cm up, over %s %s inside %d | %s"), *N->PersonName, TC::TaskName(N->Task), L.X, L.Y, Off, b ? *GetNameSafe(Hit.GetActor()) : TEXT("nothing"), b && Hit.GetComponent() && Cast<UStaticMeshComponent>(Hit.GetComponent()) ? *GetNameSafe(Cast<UStaticMeshComponent>(Hit.GetComponent())->GetStaticMesh()) : TEXT("-"), Hit.bStartPenetrating, *N->TravelInfo());
+				}
+			}
+			if (bLast) { int32 S = 0; for (const auto& X : *Seen) S += X.Value; UE_LOG(LogTC, Display, TEXT("TCTEST floaters: %d people, %d sightings"), Seen->Num(), S); }
+		}), t, false);
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CFacePiece(TEXT("tc.facepiece"), TEXT("tc.facepiece <mesh name part> [distance] [n-th closest] [height]: stand in front of a piece of office furniture and look at it"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	APlayerController* PC = W->GetFirstPlayerController();
+	ATCCharacter* C = PC ? Cast<ATCCharacter>(PC->GetPawn()) : nullptr;
+	const ATCOffice* O = C ? ATCOffice::Closest(W, C->GetActorLocation()) : nullptr;
+	if (!O || !A.Num()) return;
+	TArray<TPair<double, const FTCPiece*>> L;
+	for (const FTCPiece& P : O->Plan.Pieces) if (P.Key && FString(P.Mesh).Contains(A[0])) L.Add({FVector::DistSquared(O->ToWorld(P.T.GetLocation()), C->GetActorLocation()), &P});
+	L.Sort([](const auto& X, const auto& Y) { return X.Key < Y.Key; });
+	const int32 N = int32(Arg(A, 2, 0));
+	if (!L.IsValidIndex(N)) return;
+	const FTCPiece& P = *L[N].Value;
+	const FVector At = O->ToWorld(P.T.GetLocation() + P.T.GetRotation().RotateVector(FVector(Arg(A, 1, 260), 0, 0)));
+	if (!C->HasAuthority()) C->ServerTestMove(At + FVector(0, 0, 92));
+	C->TeleportTo(At + FVector(0, 0, 92), FRotator::ZeroRotator, false, true);
+	const UStaticMesh* M = TCCat::Mesh(P.Mesh);
+	const FVector To = O->ToWorld(P.T.TransformPosition(M ? M->GetBoundingBox().GetCenter() : FVector::ZeroVector)) + FVector(0, 0, Arg(A, 3, 0));
+	PC->SetControlRotation((To - (At + FVector(0, 0, 156))).Rotation());
+	UE_LOG(LogTC, Display, TEXT("TCTEST facepiece %s at %s"), P.Mesh, *P.T.GetLocation().ToCompactString());
+}));
+static FAutoConsoleCommandWithWorldAndArgs CToolState(TEXT("tc.tool"), TEXT("tc.tool [label]: what the manipulation gun sees and holds"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const ATCCharacter* C = MeOf(W);
+	if (!C) return;
+	const FTCBuildState& B = C->Build;
+	UE_LOG(LogTC, Display, TEXT("TCTEST tool %s: weapon %s, piece %u %s, look %s, held %s at %s"), A.Num() ? *A[0] : TEXT(""), C->Slot() ? *C->Slot()->Id.ToString() : TEXT("-"), B.Piece, B.Piece ? *B.PieceName : TEXT("-"), B.Look.IsValid() ? *B.Look->Id.ToString() : TEXT("-"), B.Held.IsValid() ? *B.Held->Id.ToString() : TEXT("-"), B.Held.IsValid() ? *B.Held->GetActorLocation().ToCompactString() : TEXT("-"));
+}));
+static FAutoConsoleCommandWithWorldAndArgs CTake(TEXT("tc.take"), TEXT("tc.take <mesh name part> <dx> <dy> [turn] [how 0-2]: take the piece of furniture closest to me and put it down somewhere else, through the server calls of the tool"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	ATCCharacter* C = W->GetFirstPlayerController() ? Cast<ATCCharacter>(W->GetFirstPlayerController()->GetPawn()) : nullptr;
+	ATCOffice* O = C ? ATCOffice::Closest(W, C->GetActorLocation()) : nullptr;
+	if (!O || !A.Num()) return;
+	const FTCPiece* Best = nullptr;
+	double Least = 1e18;
+	for (const FTCPiece& P : O->Plan.Pieces)
+	{
+		if (!P.Key || !FString(P.Mesh).Contains(A[0])) continue;
+		const double D = FVector::DistSquared(O->ToWorld(P.T.GetLocation()), C->GetActorLocation());
+		if (D < Least) { Least = D; Best = &P; }
+	}
+	if (!Best) { UE_LOG(LogTC, Display, TEXT("TCTEST take: no %s here"), *A[0]); return; }
+	const uint32 Key = Best->Key;
+	const FTransform T = Best->T;
+	const int32 SpotsWas = O->Spots.Num(), PiecesWas = O->Plan.Pieces.Num();
+	const double T0 = FPlatformTime::Seconds();
+	C->ServerTakePiece_Implementation(O, Key, uint8(Arg(A, 4, 0)));
+	const double Ms = (FPlatformTime::Seconds() - T0) * 1000.0;
+	ATCBuildable* B = C->Handed;
+	if (B && B->Key == Key) C->ServerMoveObject_Implementation(B, FTransform(T.GetRotation() * FQuat(FRotator(0, Arg(A, 3, 0), 0)), O->ToWorld(T.GetLocation() + FVector(Arg(A, 1, 0), Arg(A, 2, 0), 0))), true, false);
+	UE_LOG(LogTC, Display, TEXT("TCTEST take %s: %s, pieces %d -> %d, places %d -> %d (its own %d), %.1f ms"), *A[0], B && B->Key == Key ? *B->Id.ToString() : TEXT("gone"), PiecesWas, O->Plan.Pieces.Num(), SpotsWas, O->Spots.Num(), B ? B->Kit.Num() : 0, Ms);
 }));

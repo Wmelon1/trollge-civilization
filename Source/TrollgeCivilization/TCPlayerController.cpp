@@ -8,6 +8,7 @@
 #include "TCDialogue.h"
 #include "TCFx.h"
 #include "TCGameState.h"
+#include "TCLab.h"
 #include "TCNpc.h"
 #include "TCNvidia.h"
 #include "Camera/PlayerCameraManager.h"
@@ -377,7 +378,11 @@ void ATCPlayerController::ServerDemolish_Implementation(int32 Id)
 }
 void ATCPlayerController::ServerAssign_Implementation(int32 P, ETCRole NewRole)
 {
-	if (NewRole < ETCRole::Count && NewRole != ETCRole::Supersoldier) { Home()->Assign(P, NewRole); ServerWantPeople_Implementation(); }
+	if (NewRole >= ETCRole::Count || NewRole == ETCRole::Supersoldier) return;
+	const FTCPerson* Q = Home()->Person(P);
+	if (Q && Q->Mods) { ClientReply(TEXT("Whoever comes out of the Soldier Lab stays a soldier."), 1); return; }
+	Home()->Assign(P, NewRole);
+	ServerWantPeople_Implementation();
 }
 void ATCPlayerController::ServerAutopilot_Implementation(FTCAutopilot A) { Home()->Auto = A; }
 void ATCPlayerController::ServerAlarm_Implementation(bool b) { Home()->SetAlarm(b); }
@@ -455,18 +460,16 @@ void ATCPlayerController::ServerSuper_Implementation(int32 Kind, FVector_NetQuan
 	if (!R.IsEmpty()) ClientReply(R, 1);
 }
 
-void ATCPlayerController::ServerSuperSoldier_Implementation(int32 Id)
+void ATCPlayerController::ServerToLab_Implementation(int32 Id)
 {
-	ATCGameState* GS = ATCGameState::Get(this);
+	const ATCGameState* GS = ATCGameState::Get(this);
 	ATCOffice* O = GS->HQ();
-	FTCPerson* P = O->Person(Id);
-	if (!P || P->Role != ETCRole::Soldier) { ClientReply(TEXT("Only trained soldiers can enter the program."), 1); return; }
-	if (!GS->HasTech(TEXT("sup_soldier"))) { ClientReply(TEXT("Research the Supersoldier Program first."), 1); return; }
-	if (!GS->Rules.bCreative && !O->Spend(FTCStock::Make(1500, 0, 0, 25, 120, 0, 0, 5))) { ClientReply(TEXT("Needs 1500 money, 25 medicine, 120 materials and 5 samples."), 1); return; }
-	O->Assign(Id, ETCRole::Supersoldier);
-	P->Skill = FMath::Max(P->Skill, .7f);
-	P->Health = 100.f;
-	GS->Alert(ETCAlert::Research, FString::Printf(TEXT("%s has become a supersoldier."), *P->Name));
+	ATCSoldierLab* L = O ? O->LabActor.Get() : nullptr;
+	if (!L) { ClientReply(GS->HasTech(TEXT("sup_soldier")) ? TEXT("Build a Soldier Lab in the basement first.") : TEXT("Research Soldier Labs first."), 1); return; }
+	ATCNpc* N = O->Actor(Id);
+	FString Why = TEXT("Not in the office right now.");
+	if (N && L->Invite(N, Why)) ClientReply(FString::Printf(TEXT("%s is on the way to the Soldier Lab."), *N->PersonName), 0);
+	else ClientReply(Why, 1);
 	ServerWantPeople_Implementation();
 }
 

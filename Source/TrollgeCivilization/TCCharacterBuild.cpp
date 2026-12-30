@@ -60,21 +60,25 @@ void ATCCharacter::BuildKey(FName A)
 {
 	UTCFx* Fx = UTCFx::Get(this);
 	ATCBuildable* L = Build.Look.Get();
+	ATCOffice* Of = L ? nullptr : Build.Piece && Build.Id.IsNone() ? Build.PieceOf.Get() : nullptr;
 	if (A == TEXT("Reload")) Build.Yaw = FRotator::NormalizeAxis(Build.Yaw + (Build.bGrid ? 90.f : 45.f));
 	else if (A == TEXT("Tilt")) Build.Pitch = FRotator::NormalizeAxis(Build.Pitch + (Build.bGrid ? 90.f : 15.f));
 	else if (A == TEXT("Grid")) { Build.bGrid = !Build.bGrid; ClientNote_Implementation(Build.bGrid ? TEXT("Grid on") : TEXT("Free placement"), 0); }
 	else if (A == TEXT("Physics"))
 	{
 		if (L && Build.Id.IsNone()) { const bool bFree = !L->bLoose; ServerMoveObject(L, L->GetActorTransform(), true, bFree); ClientNote_Implementation(bFree ? TEXT("Physics on") : TEXT("Frozen"), 0); }
+		else if (Of) { ServerTakePiece(Of, Build.Piece, 1); ClientNote_Implementation(TEXT("Physics on"), 0); }
 		else { Build.bPhysics = !Build.bPhysics; ClientNote_Implementation(Build.bPhysics ? TEXT("New parts are loose") : TEXT("New parts are frozen"), 0); }
 	}
 	else if (A == TEXT("Copy"))
 	{
 		if (L) { Build.Id = L->Id; Build.Finish = L->Finish; const FRotator R = L->GetActorRotation(); Build.Yaw = R.Yaw; Build.Pitch = R.Pitch; Build.Roll = R.Roll; ClientNote_Implementation(FString::Printf(TEXT("Copied %s"), L->Def ? L->Def->Name : TEXT("part")), 0); }
+		else if (Of) if (const FTCPiece* P = Of->Plan.Pieces.FindByPredicate([this](const FTCPiece& Q) { return Q.Key == Build.Piece; })) { Build.Id = TCCat::ByMesh(P->Mesh); Build.Yaw = P->T.Rotator().Yaw; Build.Pitch = Build.Roll = 0.f; ClientNote_Implementation(FString::Printf(TEXT("Copied %s"), *Build.PieceName), 0); }
 	}
 	else if (A == TEXT("Delete"))
 	{
 		if (L) { ServerRemove(L); Build.Look.Reset(); if (Fx) Fx->Play2D(TEXT("Zap"), .4f, 1.2f); }
+		else if (Of) { ServerTakePiece(Of, Build.Piece, 2); Build.Piece = 0; if (Fx) Fx->Play2D(TEXT("Zap"), .4f, 1.2f); }
 		else Build.Id = NAME_None;
 	}
 	else if (A == TEXT("Melee"))
@@ -93,9 +97,15 @@ FTransform ATCCharacter::SnapGhost(const FVector& Hit, const FVector& N, AActor*
 	const FTCObjectDef* D = H ? H->Def : TCCat::Object(Build.Id);
 	const UStaticMesh* M = D ? TCCat::Mesh(D->Mesh) : nullptr;
 	if (!M) return FTransform(Hit);
+	// what hangs on a wall faces away from it
+	bool bHangs = false;
+	for (const TCHAR* K : {TEXT("_Poster"), TEXT("_Clock"), TEXT("_Whiteboard"), TEXT("_WallScreen"), TEXT("_Extinguisher")}) bHangs |= D->Mesh.Contains(K);
+	if (bHangs && FMath::Abs(N.Z) < .3f) { Build.Yaw = float(FMath::RoundToDouble(N.Rotation().Yaw)); Build.Pitch = Build.Roll = 0.f; }
 	const FQuat Q = (FQuat(FRotator(0, Build.Yaw, 0)) * FQuat(FRotator(Build.Pitch, 0, 0)) * FQuat(FRotator(0, 0, Build.Roll))).GetNormalized();
 	FVector Mn, Mx;
-	RotatedBox(M->GetBoundingBox(), Q, Mn, Mx);
+	const FVector Sz = H ? H->GetActorScale3D() : FVector::OneVector;
+	const FBox Bx = M->GetBoundingBox();
+	RotatedBox(FBox(Bx.Min * Sz, Bx.Max * Sz), Q, Mn, Mx);
 	const ATCOffice* O = ATCOffice::Closest(this, Hit);
 	const FVector Org = O ? O->GetActorLocation() : FVector::ZeroVector;
 	FVector P = Hit;
@@ -133,8 +143,29 @@ FTransform ATCCharacter::SnapGhost(const FVector& Hit, const FVector& N, AActor*
 	return FTransform(Q, P);
 }
 
+void ATCCharacter::GrabObject(ATCBuildable* Hd, const FVector& At)
+{
+	Build.Held = Hd;
+	Build.Ghost = Hd->GetActorTransform();
+	Build.Dist = FMath::Max(200.f, float(FVector::Dist(AimFrom(), At)));
+	Build.HeldOffset = FTransform(Hd->GetActorQuat().UnrotateVector(At - Hd->GetActorLocation()));
+	const FRotator R = Hd->GetActorRotation();
+	Build.Yaw = R.Yaw; Build.Pitch = R.Pitch; Build.Roll = R.Roll;
+	ServerMoveObject(Hd, Build.Ghost, false, false);
+	if (UTCFx* Fx = UTCFx::Get(this)) Fx->Play2D(TEXT("Grab"), .5f);
+}
+
 void ATCCharacter::TickBuild(float Dt)
 {
+	// a piece of furniture arrived from the server: into the beam with it, or straight back when nobody pulls any more
+	if (Handed && WasHanded.Get() != Handed)
+	{
+		WasHanded = Handed;
+		if (!Build.Held.IsValid() && bTrigger && Build.Asked > 0.f) GrabObject(Handed, Build.GrabAt);
+		else ServerMoveObject(Handed, Handed->GetActorTransform(), true, false);
+		Build.Asked = 0.f;
+	}
+	Build.Asked = FMath::Max(0.f, Build.Asked - Dt);
 	const FTCWeaponDef* W = Weapon();
 	const bool bTool = W && W->Kind == ETCWeaponKind::Manipulator && !Vehicle && !(PC() && PC()->UiOpen());
 	if (!bTool)
@@ -142,6 +173,7 @@ void ATCCharacter::TickBuild(float Dt)
 		if (Ghost->IsVisible()) { Ghost->SetVisibility(false); GhostHead->SetVisibility(false); }
 		if (Build.Held.IsValid()) { ServerMoveObject(Build.Held.Get(), Build.Ghost, true, false); Build.Held.Reset(); }
 		Build.Look.Reset();
+		Build.Piece = 0;
 		return;
 	}
 	const ATCGameState* GS = ATCGameState::Get(this);
@@ -179,6 +211,19 @@ void ATCCharacter::TickBuild(float Dt)
 	}
 
 	Build.Look = b ? Cast<ATCBuildable>(H.GetActor()) : nullptr;
+	Build.Piece = 0;
+	if (Build.Id.IsNone() && !Build.Look.IsValid())
+	{
+		// furniture is part of its office until somebody takes it; rugs, chairs and posters cannot be hit by a ray at all
+		const FVector Mid = b ? FVector(H.ImpactPoint) : A + F * 1500.f;
+		if (ATCOffice* O = ATCOffice::Closest(this, Mid, 16000.f))
+		{
+			ATCBuildable* Loose = nullptr;
+			Build.Piece = O->PickPiece(A, F, b ? &H : nullptr, Build.PieceName, Loose);
+			Build.PieceOf = O;
+			if (Loose) Build.Look = Loose;
+		}
+	}
 	const FTCObjectDef* D = TCCat::Object(Build.Id);
 	if (!D)
 	{
@@ -187,14 +232,16 @@ void ATCCharacter::TickBuild(float Dt)
 		{
 			bFresh = false;
 			Hd = Build.Look.Get();
-			Build.Held = Hd;
-			Build.Ghost = Hd->GetActorTransform();
-			Build.Dist = FMath::Max(200.f, float(FVector::Dist(A, H.ImpactPoint)));
-			Build.HeldOffset = FTransform(Hd->GetActorQuat().UnrotateVector(H.ImpactPoint - Hd->GetActorLocation()));
-			const FRotator R = Hd->GetActorRotation();
-			Build.Yaw = R.Yaw; Build.Pitch = R.Pitch; Build.Roll = R.Roll;
-			ServerMoveObject(Hd, Build.Ghost, false, false);
-			if (Fx) Fx->Play2D(TEXT("Grab"), .5f);
+			GrabObject(Hd, b && H.GetActor() == Hd ? FVector(H.ImpactPoint) : Hd->TCAimPoint());
+		}
+		else if (bTrigger && bFresh && Build.Piece && Build.PieceOf.IsValid())
+		{
+			bFresh = false;
+			Build.Asked = 2.f;
+			const FTCPiece* P = Build.PieceOf->Plan.Pieces.FindByPredicate([this](const FTCPiece& Q) { return Q.Key == Build.Piece; });
+			Build.GrabAt = b ? FVector(H.ImpactPoint) : Build.PieceOf->ToWorld(P ? P->T.GetLocation() : FVector::ZeroVector);
+			if (P && FVector::DistSquared(Build.GrabAt, Build.PieceOf->ToWorld(P->T.GetLocation())) > FMath::Square(500.0)) Build.GrabAt = Build.PieceOf->ToWorld(P->T.GetLocation());
+			ServerTakePiece(Build.PieceOf.Get(), Build.Piece, 0);
 		}
 		return;
 	}
@@ -266,6 +313,20 @@ void ATCCharacter::ServerMoveObject_Implementation(ATCBuildable* B, const FTrans
 	B->SetLoose(false);
 	B->SetActorLocationAndRotation(T.GetLocation(), T.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
 	if (bDrop) { B->MoveTo(T); B->SetLoose(bLoose); }
+}
+
+void ATCCharacter::ServerTakePiece_Implementation(ATCOffice* O, uint32 Key, uint8 How)
+{
+	const FTCPiece* P = O ? O->Plan.Pieces.FindByPredicate([Key](const FTCPiece& Q) { return Q.Key == Key; }) : nullptr;
+	if (!P || !Key || bDown || !Reach(O->ToWorld(P->T.GetLocation()), 8000.f)) return;
+	ATCBuildable* B = O->TakePiece(Key);
+	if (!B) return;
+	if (How == 2) { B->Destroy(); return; }
+	if (How == 1) { B->SetLoose(true); return; }
+	B->bHeld = true;
+	B->SetLoose(false);
+	Handed = B;
+	ForceNetUpdate();
 }
 
 void ATCCharacter::ServerRemove_Implementation(ATCBuildable* B) { if (B && Reach(B->GetActorLocation(), 8000.f)) B->TakeApart(true); }

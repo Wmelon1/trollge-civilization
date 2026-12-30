@@ -4,6 +4,7 @@
 #include "GameFramework/SaveGame.h"
 #include "TCGameState.h"
 #include "TCOffice.h"
+#include "TCBuildable.h"
 #include "TCSave.generated.h"
 
 USTRUCT()
@@ -27,6 +28,8 @@ struct FTCSavedOffice
 	UPROPERTY() int32 NextPerson = 1;
 	UPROPERTY() bool bRuinSearched = false;
 	UPROPERTY() int32 Layout = 0;
+	/** Furniture that was carried off (FTCPiece::Key). */
+	UPROPERTY() TArray<uint32> Taken;
 };
 
 USTRUCT()
@@ -40,6 +43,10 @@ struct FTCSavedObject
 	UPROPERTY() bool bOn = true;
 	UPROPERTY() bool bLoose = false;
 	UPROPERTY() uint8 State = 0;
+	/** Furniture of an office: which piece, whose, and what belongs to it. */
+	UPROPERTY() uint32 Key = 0;
+	UPROPERTY() int32 Base = 0;
+	UPROPERTY() TArray<FTCKit> Kit;
 };
 
 USTRUCT()
@@ -95,6 +102,7 @@ struct FTCSavedTroll
 	UPROPERTY() float Hp = 1.f;
 	UPROPERTY() float Timer = 0.f;
 	UPROPERTY() uint8 State = 0;
+	UPROPERTY() bool bLoner = false;
 };
 
 USTRUCT()
@@ -178,8 +186,11 @@ public:
 
 	static bool Store(UWorld* W, const FString& Slot);
 	/** The staff goes on while nobody plays. */
-	void Away(UWorld* W, float Hours);
-	static bool Load(UWorld* W, const FString& Slot);
+	static void Away(UWorld* W, float Hours);
+	/** Since: do not add the staff's work for the time nobody played, only tell since when (nothing if nobody ever did). */
+	static bool Load(UWorld* W, const FString& Slot, FDateTime* Since = nullptr);
+	/** The staff's work since then, at the speed the world was made with. */
+	static void CatchUp(UWorld* W, const FDateTime& Since);
 	/** Restores a returning Director's body and bag. */
 	static void Welcome(class ATCCharacter* C);
 	/** Keeps the state of a Director who leaves, for the next time they join. */

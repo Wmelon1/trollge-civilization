@@ -58,6 +58,8 @@ struct FTCAnimInput
 	float Kick = 0.f;
 	/** 1 = nobody is aiming, the weapon is carried low across the body. */
 	float Low = 0.f;
+	/** Muscles out of the Soldier Lab: 0 = as modelled. */
+	float Bulk = 0.f;
 	uint8 Seed = 0;
 };
 
@@ -91,6 +93,9 @@ private:
 	enum EB { Pelvis, Spine1, Spine2, Spine3, Spine4, Spine5, Neck1, Neck2, Head, HandR, UpArmL, LoArmL, HandL, ThighL, CalfL, FootL, ThighR, CalfR, FootR, UpArmR, MaxB };
 	int32 B[MaxB];
 	TArray<float> Upper;
+	/** Thicker limbs (TCBulk) by bone, and every bone's parent. */
+	TArray<FVector3f> Grow;
+	TArray<int32> Up;
 	/** Neck and head of the reference pose, looking straight ahead. */
 	FQuat Straight[3] = {FQuat::Identity, FQuat::Identity, FQuat::Identity};
 };
@@ -172,6 +177,17 @@ namespace TCGrip
 		return FTransform(Q, Palm - Q.RotateVector(FVector(7.52, -2.529, 0)));
 	}
 	inline FTransform LeftFromRight(ETCStance S, const FVector& Socket) { return LeftInWeapon(S, Socket) * WeaponInHand(S); }
+}
+
+/** How muscles spread over the body. X runs along a bone, so limbs get thicker, not longer. */
+namespace TCBulk
+{
+	/** Growth of a bone for Bulk = 1; false: it is as thick as the bone it hangs on. */
+	bool Of(FName Bone, FVector3f& G);
+	/** The scale of a bone along its three axes. */
+	FVector Axes(FName Bone, float Bulk);
+	/** Average thickness at a bone, for things worn there. */
+	float Mean(FName Bone, float Bulk);
 }
 
 /** Real falls: the clip trips somebody up, physics lays the body down. */

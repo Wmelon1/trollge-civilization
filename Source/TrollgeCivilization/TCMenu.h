@@ -65,7 +65,7 @@ private:
 	TSharedRef<SWidget> Credits();
 	TWeakObjectPtr<UWorld> World;
 	TSharedPtr<SBox> Holder;
-	FString Ip, WorldName = TEXT("New beginning");
+	FString Ip, Pass, WorldName = TEXT("New beginning");
 	bool bHost = false;
 	int32 Rows = -1;
 };

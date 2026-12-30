@@ -314,6 +314,12 @@ namespace TCCat
 		return A;
 	}
 	const FTCObjectDef* Object(FName Id) { return FindIn(Objects(), Id); }
+	FName ByMesh(const FString& Mesh)
+	{
+		static TMap<FString, FName> M;
+		if (M.Num() == 0) for (const FTCObjectDef& D : Objects()) if (!M.Contains(D.Mesh)) M.Add(D.Mesh, D.Id);
+		return M.FindRef(Mesh);
+	}
 
 	// ------------------------------------------------------------------ research tree
 	const TArray<FTCTechDef>& Techs()
@@ -385,8 +391,8 @@ namespace TCCat
 			{TEXT("sup_armor"), TEXT("Composite Armor"), TEXT("Soldiers and players have 40% more health."), B::Supersoldier, 320, {TEXT("sup_training")}},
 			{TEXT("sup_exo"), TEXT("Exoskeletons"), TEXT("Everyone in combat roles moves 25% faster. Players jump higher."), B::Supersoldier, 520, {TEXT("sup_armor"), TEXT("eng_robotics")}},
 			{TEXT("sup_serum"), TEXT("Troll Serum"), TEXT("Combat stimulants: soldiers regenerate health in battle."), B::Supersoldier, 760, {TEXT("sup_exo"), TEXT("bio_vaccine")}, 20},
-			{TEXT("sup_soldier"), TEXT("Supersoldier Program"), TEXT("Soldiers can be upgraded into towering armored supersoldiers."), B::Supersoldier, 1200, {TEXT("sup_serum")}, 32},
-			{TEXT("sup_titan"), TEXT("Titan Protocol"), TEXT("Supersoldiers double their health and carry autocannons."), B::Supersoldier, 2000, {TEXT("sup_soldier"), TEXT("eng_reactor")}, 45},
+			{TEXT("sup_soldier"), TEXT("Soldier Labs"), TEXT("Unlocks the Soldier Lab, a basement room with forty procedures that turn a civilian into a supersoldier of your own design."), B::Supersoldier, 1200, {TEXT("sup_serum")}, 32},
+			{TEXT("sup_titan"), TEXT("Titan Protocol"), TEXT("Supersoldiers have twice the health and hit twice as hard. Procedures in the Soldier Lab cost a quarter less."), B::Supersoldier, 2000, {TEXT("sup_soldier"), TEXT("eng_reactor")}, 45},
 
 			{TEXT("sw_artillery"), TEXT("Artillery Battery"), TEXT("Unlocks long range barrages."), B::Superweapon, 520, {TEXT("def_cannon")}},
 			{TEXT("sw_orbital"), TEXT("Orbital Lance"), TEXT("Unlocks the satellite uplink."), B::Superweapon, 1300, {TEXT("sw_artillery"), TEXT("def_laser")}, 15},
@@ -431,7 +437,8 @@ namespace TCCat
 			{R::WaterPlant, 2, 2, 16, 100, TEXT("Deep well with pumps and filters."), TEXT("life_water"), true, true},
 			{R::Containment, 2, 2, 24, 180, TEXT("Reinforced cells for live Trollge specimens."), TEXT("bio_containment"), true, true},
 			{R::Bunker, 2, 2, 22, 60, TEXT("Civilians shelter here during attacks."), NAME_None, true, true},
-			{R::SuperweaponLab, 4, 3, 40, 500, TEXT("Halves superweapon cooldowns and trains supersoldiers."), TEXT("sup_serum"), true, true},
+			{R::SuperweaponLab, 4, 3, 40, 500, TEXT("Halves superweapon cooldowns."), TEXT("sup_serum"), true, true},
+			{R::SoldierLab, 3, 3, 30, 500, TEXT("A pedestal behind glass and a console with 40 procedures: turns one civilian at a time into a supersoldier. Only one per office."), TEXT("sup_soldier"), true, true},
 			{R::Garage, 3, 3, 14, 60, TEXT("Vehicles are repaired and cheaper to build. Ground floor only."), NAME_None, true, false},
 			{R::Restroom, 1, 1, 8, 20, TEXT("Civilization, defined."), NAME_None, true, false},
 			{R::Radio, 1, 1, 10, 60, TEXT("Radio operators work here."), NAME_None, true, false},

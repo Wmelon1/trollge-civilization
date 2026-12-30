@@ -5,6 +5,7 @@
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -97,7 +98,9 @@ void UTCAutomation::Tick(float DeltaTime)
 		}
 		else if (Op == TEXT("cmd"))
 		{
-			PC->ConsoleCommand(Rest, true);
+			// a server made for release takes no commands from the players who are connected
+			if (IsRunningDedicatedServer()) IConsoleManager::Get().ProcessUserConsoleInput(*Rest, *GLog, PC->GetWorld());
+			else PC->ConsoleCommand(Rest, true);
 		}
 		else if (Op == TEXT("log"))
 		{

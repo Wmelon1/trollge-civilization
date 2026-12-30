@@ -54,7 +54,8 @@ public:
 
 	void StartWorld(bool bHost);
 	void ToMenu();
-	void JoinIp(const FString& Ip);
+	/** Without a password the one that worked for this address the last time is used. */
+	void JoinIp(const FString& Ip, const FString& Password = FString());
 	void FindGames();
 	void JoinFound(int32 Index);
 	void UpdateSession();

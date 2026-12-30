@@ -1,0 +1,14 @@
+# ~/.config/systemd/user/trollge.service
+[Unit]
+Description=Trollge Civilization server
+
+[Service]
+ExecStart=%h/server/TrollgeCivilizationServer.sh -port=7777 -UserDir=%h/data/ -log
+Restart=always
+RestartSec=10
+# time to save the world
+TimeoutStopSec=60
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=default.target

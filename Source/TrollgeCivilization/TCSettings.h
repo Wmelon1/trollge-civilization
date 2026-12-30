@@ -23,6 +23,9 @@ public:
 	void Apply(UWorld* W);
 
 	UPROPERTY(Config) FString PlayerName;
+	/** The server joined last, and what stands for its password (never the password itself). */
+	UPROPERTY(Config) FString LastAddress;
+	UPROPERTY(Config) FString LastKey;
 	UPROPERTY(Config) float Sensitivity = 1.f;
 	UPROPERTY(Config) float AimSensitivity = .75f;
 	UPROPERTY(Config) bool bInvertY = false;

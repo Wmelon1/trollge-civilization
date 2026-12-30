@@ -613,6 +613,12 @@ void STCHud::Builder(FPen& P, const ATCCharacter* C) const
 		P.Text(FString::Printf(TEXT("%d%%%s%s"), L->HpPct, L->bOn ? TEXT("") : TEXT("   off"), L->bPowered ? TEXT("") : TEXT("   no power")), X, Y + 21, 11, Dim);
 		P.Text(FString::Printf(TEXT("[LMB] move  [%s] copy  [%s] take apart  [%s] finish  [%s] physics"), *K.KeyName(TEXT("Copy")), *K.KeyName(TEXT("Delete")), *K.KeyName(TEXT("Melee")), *K.KeyName(TEXT("Physics"))), P.Z.X * .5, P.Z.Y - 46, 11, Dim, .5f);
 	}
+	else if (B.Piece)
+	{
+		P.Text(B.PieceName, X, Y, 14, White, 0, true);
+		P.Text(TEXT("office furniture"), X, Y + 21, 11, Dim);
+		P.Text(FString::Printf(TEXT("[LMB] move  [%s] copy  [%s] take away  [%s] physics"), *K.KeyName(TEXT("Copy")), *K.KeyName(TEXT("Delete")), *K.KeyName(TEXT("Physics"))), P.Z.X * .5, P.Z.Y - 46, 11, Dim, .5f);
+	}
 }
 
 void STCHud::Scope(FPen& P) const

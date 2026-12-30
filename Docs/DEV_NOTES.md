@@ -22,6 +22,11 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - LAN co-op. Players choose from their own weapons. Must feel like a grand sandbox.
 - Supplies travel by road (owner, 2026-12-29): nothing appears by itself. Soldiers board free vehicles, deliver, and drive back; angry Trollge on the way decide whether they make it. No fixed rate: only when somebody needs something, so some days are empty and some are busy. Usually nobody leaves while hostiles are seen on the way. Every vehicle has a limit: bigger loads need bigger or more vehicles. The other offices supply each other too.
 - Every new world has random rooms in all offices (owner, 2026-12-29). The shells and the basement stay as they are, the reception stays at the front, and no room may be shut off or blocked. Office names are random too; the original names are an option when a world is created. Existing worlds keep their names and rooms.
+- Supersoldiers are made in the Soldier Lab (owner, 2026-12-30): one per office, basement only, bare room with a pedestal behind a large glass panel, a physical console outside with 40 buttons and data about the civilian. Every procedure is expensive, complex ones far more, at most 10 per person, one civilian at a time, several players together. They leave by rope, "follow me" or a squad, can carry guns, and can beat Tangled ones. The other offices cannot make them.
+- All furniture and objects in the offices can be moved with the manipulation gun, the building itself cannot (owner, 2026-12-30).
+- Docile Trollge (owner, 2026-12-30): half of the newly born ones wander at random, take breaks of 3-5 s, and go to the closest docile one when nobody is within 100 m; the other half keep the herd behaviour. The other phases stay as they are.
+- Soldiers, guards, sentries and gunners fire only with a clear view of the target: walls, floors, closed windows and furniture are in the way. Sentries cannot hit what is right below them. In every office (owner, 2026-12-30).
+- Hostile and Tangled ones sprint. The more shooters hit the same one, the less damage it takes, on a slope that loses at most 75 % of a hit, 80 % on Hard and Nightmare; their health stays as it is (owner, 2026-12-30).
 - FPS counter as a setting. Flashlight: the owner only wanted the hint for it, not another brightness.
 - Graphics very good, Nanite everywhere, optimised hard. CC0 downloads approved: Blender Human Base Meshes, Poly Haven textures.
 
@@ -50,6 +55,7 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - `using namespace TCS` in the interface files leaks into whatever follows them in a unity build: names like `Dim`, `Card`, `Line` then clash with engine headers (C4459). Build once with `-DisableAdaptiveUnity` before a release, that is what a fresh clone does.
 - `SetStaticMesh` registers a component for pathfinding at once. Call `SetCanEverAffectNavigation(false)` BEFORE it, otherwise things like door leaves become walls for every NPC.
 - MSVC sign-extended `uint32(Y)` in the ray grid key and bullets missed Trollge north of the office. Keep grid keys positive; `tc.raytest` must report every ray as a hit.
+- A build that fails leaves the old DLL in place, and a test that follows happily measures the old code. Chain them with `&&`.
 - Test weapons far away from the office (`tc.range` does): guards shoot too and hide a broken gun.
 - Trollge and people must reach path corners closely (34 cm), else they rub along walls at stairs and doors.
 - Springs written as `V += A * Dt` explode when a frame is long (slow computer, hitch, `slomo 10`). Use small steps like the recoil spring in `TickView`, and test with `t.MaxFPS 9`.
@@ -61,6 +67,10 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - The template's death clips stop half way, still almost upright. `TCFall` lets physics finish the fall and freezes the body afterwards.
 - Clothes in layers poke through each other when a character crouches: remove what the outer layer hides (`hidden` in `director`), keep leg weights out of coat waists (`calm_hips`).
 - A click can be shorter than a frame. Ask for "down or just pressed".
+- People who squeeze past each other can end up a few centimetres inside a wall. A ray that starts inside a wall reports the wall as floor: they climbed up in it and stood in the air. `StepMove` ignores such hits (`bStartPenetrating`). Test: `tc.floaters 60`.
+- Far from players, the HQ and transports Trollge are only simulated roughly and never attack. Whatever has to fight out there needs an entry in `ATCTrollgeManager::Interest`.
+- Thin things that lie close together (feathers, blades) shade each other black when masks are baked: `finish(ao=False)`.
+- Git Bash turns `/Game/...` arguments into Windows paths. Set `MSYS_NO_PATHCONV=1`.
 - Building the same model twice in one Blender session creates materials called `Brass.001`, which match no slot. Remove the unused ones first.
 
 ## Views, flying, falls
@@ -91,6 +101,15 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - Generated frames do not appear in desktop recordings: the graphics chip spaces them out itself and a recorder gets one picture per group. To see them, start with `-slbinaries=development`, put `{ "runWhenNoFocus": true, "useFlipMetering": false }` as `sl.dlss_g.json` next to NVIDIA's development DLLs, use `tc.focus 1` and photograph the window with `PrintWindow`.
 - Splash screen: `SourceArt/Scripts/make_splash.py` makes one with and one without NVIDIA's name, `TrollgeCivilization.Build.cs` picks.
 
+## Dedicated server (`TCServer`, `ATCGameMode`)
+- Owner (2026-12-30): a server that is always on, for friends over the internet. Nobody online: the staff work on like in a closed world (speed from the new world menu, at most 3 game days, no raids); as soon as somebody joins, the normal simulation goes on.
+- `FTCServer` reads `Saved/Server.ini` and writes it at the first start, with a made-up password. `ATCGameMode::InitGame` chooses the world, `PreLogin` checks the password (only `FTCServer::Key`, a hash, travels), `Rest` pauses the world after `RestAfter` seconds without a Director, `Wake` runs `UTCSaveGame::CatchUp` before the first one spawns.
+- `AloneSince` is the time the last Director left. It is the time in the save file, so a restarted server must not save a world nobody has visited since, or the absence would start anew. A world nobody has ever been in never catches up: everybody starts on day 1.
+- A world that cannot be read is never overwritten: the server stops. Copies for seven days are in `Saved/Backups`.
+- The version check is our own (`FNetworkVersion::GetLocalNetworkVersionOverride`: name and `ProjectVersion`), because a server built from source and a game built with Epic's engine count differently. Same `ProjectVersion` = may play together, so raise it whenever something replicated changes.
+- Files for the server are cooked on the PC as `WindowsServer` and packed on Linux as `LinuxServer`. They hold no pixels, sounds or shaders, so the two are the same, and Linux needs neither the editor nor the full 300 GB.
+- Try it without Linux: `UnrealEditor-Cmd.exe <uproject> /Game/Maps/TrollgeWorld -server -port=7790 -nullrhi -UserDir=<folder>/`, then `tc.join 127.0.0.1:7790 <password>` in a second game. `-TCAway=5` pretends that nobody was there for five hours.
+
 ## What may not go to GitHub
 - `Plugins/NVIDIA` and `Content/Characters/Mannequins` (Epic's template characters): both ignored, both with an install script.
 - Personal data. Unreal writes the full path of every imported file into the asset, Blender into the .blend, the compiler into the .exe. Run `python SourceArt/Scripts/remove_names.py --check` before every commit with new assets, and without `--check` to clean them.
@@ -109,7 +128,7 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - No schedule: `Mishap` spoils a stock now and then (a day has about 0, 1.5, 4 or 8 of them, rolled at midnight, never two empty days in a row; two out of three lead to a transport), `Barter` lets whoever is short ask the closest office that can spare something.
 - Far from every player (260 m) a vehicle glides along its road (`SetRail`, `Glide`), close by it is a normal physics vehicle again. Trollge within 130 m of a transport are simulated in full, wherever it is.
 - Encounters: hostiles are spread thin (about 2 per square kilometre on day 7), so without help transports hardly ever met one. `ATCTrollgeManager::Haunts` are stretches of road where some of the angry ones gather for 14-34 hours, one per 18 hostiles, at most 8, never within 450 m of an office. `UTCConvoys::Warn` remembers for 9 hours where somebody was attacked, and `Danger` counts what is there as seen.
-- A fight: bodies under the wheels can make a transport crash (`Bump`, 4-7 s), every claw that lands slows it down for a moment (`Claws`, `Held`), giants aim ahead of it (`FTargetRef::Vel`), and damage is 2.3 times higher than for a vehicle with a Director on board (`OnSupplyRun`). Measured with `tc.ambush`, lost of ambushed: 8 hostiles nobody; 15 a third of the pickups; 30 almost every pickup and more than half of the trucks.
+- A fight: bodies under the wheels can make a transport crash (`Bump`, 4-7 s), every claw that lands slows it down for a moment (`Claws`, `Held`), giants aim ahead of it (`FTargetRef::Vel`), and giants hit transports with 60 (`Strike`). Since they sprint, whatever is held too long never gets away: `ClawHold` 550 (was 1100) and `ClawHarm` 1 (was 2.3) keep the losses where they were. Measured with `tc.ambush`, lost of ten ambushed: 8 hostiles 0; 15: 0-2; 30: 4-5; one Tangled 1-3.
 - Soldiers inside a vehicle are no targets, the vehicle is (`GatherTargets`, `Blame`). Before that, whoever was shot at by the crew ran after a man it could not reach, and vehicles driven by soldiers were nearly invulnerable.
 - When time jumps (sleeping, being away) `Skip` and `Away` move the transports along.
 - Reference (20 simulated days, nobody playing, three runs): 54-70 transports, 3-4 days without any, 7-8 on the busiest day, 3-6 vehicles lost, some of them to a single Trollge.
@@ -125,11 +144,34 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - On random floors furniture keeps free space in front of it (`FBuilder::Keep`, `Front`). A way needs six free squares of 20 cm, so at least 1.4 m between two things. Leave `bRoomy` out of the fixed plans, or old worlds change; a room there gets it only when it needed other furniture (`Look` > 0).
 - `tc.growtest <offices> [type] [specialty] [1 = fixed plan] [changes]` adds and clears rooms at random, `tc.mix <rooms> [seed] [office]` and `tc.grow <rooms>` really build them, `tc.layouts 300 0` rolls plans and counts mistakes, `tc.rooms <floor> [office]` draws one as text, `tc.spots <office>` walks to every place and into every room of a real office, `tc.navpic <office>` paints the walking mesh of every floor into `Saved/Shots` (green = reachable from the front door, red = not). `-TCSeed=n` makes the same world again.
 
+## The Soldier Lab (`TCLab`, `TCSoldier`)
+- `ETCMod` = the 40 buttons in the order of the console, saved as bits in `FTCPerson::Mods`: only ever add at the end. `TCLab::Mods()` holds names, prices and tiers, `TCLab::Sum()` adds up health, strength and so on.
+- The room is part of the plan (`FBuilder::SoldierLab`, `FTCLayout::Lab`): always 3 x 3, one door that never changes (`Build`), never a way through to other rooms. All positions in the room exist three times: there, in `ATCSoldierLab` and in `SourceArt/Blender/build_lab.py`.
+- `ATCSoldierLab` (spawned by `ATCOffice::SyncLab`) knows who stands on the pedestal and what is paid for (`Queue`), and draws everything that moves: ring, arms, button caps (instances with their own colour, `M_LabButton`), and three Slate surfaces (print on the console, two screens). `Aim` finds the button under a look by calculation, there is no collision per button.
+- `FTCPerson::Lab`: 1 on the way, 2 on the pedestal. Every order, a squad or a rope calls `QuitLab`, which pays back what is not done. The role becomes Supersoldier with the first procedure; `Assign` refuses other roles after that. Old supersoldiers (no `Mods`) stay as they were.
+- `UTCSoldier` is a component on everybody with upgrades, on every machine. Server: `Act` (leash by order in `Seek`, `Attack`, `Jump`, `Blink`, `Fly`), `Soak` (reflexes, skin, barrier, thorns), `Rise`. Everybody: `Wear` hangs parts on bones, `Show` animates them, `OnPower` draws what `ATCNpc::MulticastPower` announces.
+- Body parts are modelled in place on the male body in its bind pose. `Rel` = inverse of the bone in that pose, scaled about the bone (`TCBulk::Axes`), because muscles scale each bone on its own (`FTCAnimInput::Bulk`).
+- Reference (`tc.duel <phase> <count> <m> <s> <mods...>`, on open ground, normal difficulty): vitality + muscle + plating beats one Tangled in 27 s with 30 % health left; ten good melee upgrades beat three Tangled in 10 s unharmed; fire and frost beat 30 hostiles in 12 s; one or two cheap upgrades die to 12 hostiles.
+- Tests: `tc.lab` (technology and room at once), `tc.labnow [mods]`, `tc.labpress <buttons>`, `tc.labstat`, `tc.labaim`, `tc.labview`, `tc.labdo follow|squad|free`, `tc.soldierat`, `tc.labrid`.
+
+## Furniture that can be moved (`FTCPiece::Key`, `ATCOffice::TakePiece`)
+- Furniture is still drawn from the plan as instances. `Key` = room, mesh, and the how-manieth of its kind in the room, so it survives new furniture in the room. The manipulation gun finds it with rays against bounding boxes (`PickPiece`), because chairs, rugs and posters have no collision there.
+- `TakePiece` puts the key into `ATCOffice::Taken` (replicated, saved), rebuilds the plan without it (2-3 ms) and spawns an `ATCBuildable` with the same key. It brings its chairs, its places for the staff and its uses along (`FTCKit`). Such objects give no bonus, cost nothing and pay nothing back.
+- `RebuildSpots` keeps everybody at a place that is still there; before, every change sent the whole office walking.
+- New furniture needs a catalogue entry with the same mesh (`TCCat::ByMesh`), or it cannot be taken: `tc.pieces` counts them. Tests: `tc.facepiece`, `tc.tool`, `tc.take`.
+
 ## The walking mesh
 - The size of the tiles is chosen on purpose: all offices stand on multiples of 8 m, so with tiles of 8 m a border always runs through the middle of the stairs. With bigger tiles the engine sometimes puts two flights above each other into one layer, and the upper one wipes out the lower one: a whole floor is cut off. Moving an office or changing `TileSizeUU` / `CellSize` needs `tc.stairs` and `tc.spots` in several random worlds.
 - `CellSize` and `AgentMaxStepHeight` are only read from `NavMeshResolutionParams`. The old single settings do nothing.
 - A search for a path stops after `DefaultMaxSearchNodes` polygons and then counts as "no way there". The usual 2048 cut off every room below the seventh basement of a headquarters (`tc.dig 10`, then `tc.spots 0`: 13 of 102 rooms); 16384 is plenty.
 - `UNavigationInvokerComponent` has to be deactivated before it is destroyed, or the mesh of every office that was ever visited stays in memory.
+
+## Who may shoot at whom (`ATCTrollgeManager`)
+- `ClearLine` asks two channels: `TC::Shot` (everything solid, but window panes let it through, so that Directors can shoot out of windows) and the channel of the Trollge (panes and walls, but no furniture). `ClearShot` also accepts the visible half of a Tangled one. `PickFoe` chooses a target that can really be hit: the two closest at every look, the others in turns, so that a crowd behind a wall does not hide the one in the open.
+- Every shot asks again: the last look is up to half a second old, and they are quick. Sentries also ask `TooLow` (25 degrees down, measured from 1.3 m above their feet). Lab soldiers use walls only (`Foes`), so that a desk does not protect anybody from fists.
+- `Softened`: damage falls with the number of different shooters that hit the same one within three seconds (`Hail`). `SlopeHostile` .5, `SlopeTangled` .35, never below 25 % (Calm, Normal) or 20 % (Hard, Nightmare). Hits above 60 lose less, those of 400 and more keep the .4th power of it. `TCDmg_Full` (superweapons) and damage without a shooter are not reduced. `RemoteLife` uses the same slope with guards per attacker.
+- Tests: `tc.whokills <x> <y> <count> <seconds> [phase] [office]` (who hurts them, from where, how long they last), `tc.deadzone` (how close the sentries can hit), `tc.slope`, `tc.claws`.
+- Reference (Normal, limit 75 %): one Tangled lasts 14 s after the first hit at a new HQ (0-1 people lost) and 9 s at a colony of 210 on day 18; before the slope it was 1-2 s there. Three at once: 20 s and 13 people lost on day 1, 6 s and nobody lost at the colony. Raids: 30 and 40 raiders on day 1 cost nobody; 140 and 4 Tangled cost the colony 2 people when the limit was still 92 %.
 
 ## How a raid works
 Recruits assemble at a rally point (80 % present or 330 s), march, storm at 95 m. In the assault they sense people up to 260 m, except in a bunker whose blast doors hold (`ATCOffice::IsSheltered`): then only the one who was chasing keeps hammering for 25 s. Without prey they use `WayOut` through an entrance; after 22 s without any target the group turns into a migration. Blast doors stay shut while a hostile is within 7.5 m and take a quarter of the damage from claws. The rally point is the richest of nine random ones; migrating herds are swept up; from day 5 a raid turns a few reformed ones into Tangled ones (a reformed one that is killed becomes phase 4, whoever kills it).
@@ -139,6 +181,7 @@ Recruits assemble at a rally point (80 % present or 330 s), march, storm at 95 m
 - The staff alone: 152 people and no losses on day 10, 260 people and 10 losses on day 22. Raids: 10-30 in the first week, 60-140 plus 1-4 Tangled after day 10.
 - Day 1 stress tests: 37 raiders are beaten without losses, 134 cost 13 lives, 210 destroy the office after several minutes of siege.
 - Hostile health grows 3.5 % a day from day 7 on.
+- Docile loners: 25 docile ones 300 m apart, half of them loners; after 4 minutes every loner had company within 110 m. Breaks measured: 3.1-4.9 s (`tc.loners <label> [seconds]`).
 - Speed (RTX 5070 Ti Laptop, 1080p, Epic, 67 % TSR): 60-75 fps, also with 260 people and 3200 Trollge. DLSS Quality 80 instead of 74 in the same place, Ray Reconstruction 55.
 - 2560 x 1440, Epic: TSR 59, DLSS Quality 51, Balanced 59, Performance 63. High with Balanced: 69.
 
@@ -146,7 +189,7 @@ Recruits assemble at a rally point (80 % present or 330 s), march, storm at 95 m
 - `Scripts/generate_terrain.py` -> height/layers + `Content/Data` (world.json, height_2m.bin, forest/clear maps) + map picture.
 - `Scripts/generate_textures.py`, `Scripts/fetch_polyhaven.py`, `Scripts/trollge_faces.py` -> textures.
 - `Blender/build_*.py` (trollge, nature, building, objects, furniture, people, vehicles, weapons, anims) -> `Exports/`; `--preview` writes contact sheets to `Renders/`.
-- `Scripts/Unreal/step1_textures, step2_materials, step2b_materials, step3_meshes (TC_CAT=Category), step3b_grass, step4_landscape_material, step5_map (needs full editor), step6_people, step2c_sky, step7_audio_icons, step8_menu_map (full editor)` import everything. Sounds come from `Scripts/generate_audio.py`, menu icons from `Blender/build_icons.py`, the browsable .blend files from `Blender/make_library.py` and `build_people.py -- --blend-only`.
+- `Scripts/Unreal/step1_textures, step2_materials, step2b_materials, step3_meshes (TC_CAT=Category), step3b_grass, step4_landscape_material, step5_map (needs full editor), step6_people, step2c_sky, step7_audio_icons, step8_menu_map (full editor)` import everything. Sounds come from `Scripts/generate_audio.py`, the Soldier Lab from `Blender/build_lab.py` (`live()` builds in a scene of its own in an open Blender) and `step2e_lab.py`, menu icons from `Blender/build_icons.py`, the browsable .blend files from `Blender/make_library.py` and `build_people.py -- --blend-only`.
 - People are not FBX: Blender writes `.tcsk` (skinned mesh) / `.tcan` (animation) and `UTCEditorLib` builds the assets on the UE mannequin skeleton, so all template mocap in `/Game/Characters/Mannequins/Anims` plays on them. Female meshes use Quinn's proportions.
 - HLSL custom node input names are case-insensitive (v and V collide!). Run matcheck on the log after material changes.
 - Meshes with Glass/Water slots must not be Nanite.

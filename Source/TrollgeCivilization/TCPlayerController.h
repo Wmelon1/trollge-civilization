@@ -80,7 +80,8 @@ public:
 	/** May soldiers take this vehicle for supply transports? */
 	UFUNCTION(Server, Reliable) void ServerForWork(ATCVehicle* V, bool b);
 	UFUNCTION(Server, Reliable) void ServerSuper(int32 Kind, FVector_NetQuantize At, float Yaw);
-	UFUNCTION(Server, Reliable) void ServerSuperSoldier(int32 Person);
+	/** Sends somebody to the pedestal of the Soldier Lab. */
+	UFUNCTION(Server, Reliable) void ServerToLab(int32 Person);
 	UFUNCTION(Server, Reliable) void ServerCheat(const FString& Cmd);
 	UFUNCTION(Client, Reliable) void ClientReply(const FString& Text, uint8 Tone);
 	/** People list of the HQ, sent on demand while the tablet shows it. */

@@ -4,7 +4,7 @@
 #include "TCTypes.h"
 
 /** What a person can do at a place inside an office. */
-enum class ETCSpot : uint8 { Desk, Lab, Console, Bed, Eat, Relax, Patient, Treat, Cook, Grow, Bench, Counsel, Client, Command, Post, Toilet, Train, Stand, Shelter, Count };
+enum class ETCSpot : uint8 { Desk, Lab, Console, Bed, Eat, Relax, Patient, Treat, Cook, Grow, Bench, Counsel, Client, Command, Post, Toilet, Train, Stand, Shelter, Subject, Count };
 
 /** Things a player can use inside an office. */
 enum class ETCUse : uint8 { None, Loadout, Ammo, Research, Radio, WarTable, Heal, Eat, Drink, Sleep, Elevator, Relax, Specimen };
@@ -19,6 +19,10 @@ struct FTCPiece
 	int8 Floor = 0;
 	/** 0 structure, 1 furniture, 2 no collision */
 	uint8 Kind = 0;
+	/** Furniture can be carried away with the manipulation gun and is known by this number; 0 = part of the building. */
+	uint32 Key = 0;
+	/** The piece this one belongs to and moves with: the desk of a chair. */
+	uint32 Host = 0;
 };
 
 struct FTCDoorDef
@@ -26,7 +30,7 @@ struct FTCDoorDef
 	uint32 Edge = 0;
 	FVector P = FVector::ZeroVector;
 	float Yaw = 0.f;
-	/** 0 office, 1 entry (double), 2 garage, 3 blast */
+	/** 0 office, 1 entry (double), 2 garage, 3 blast, 4 the glass one inside the Soldier Lab */
 	uint8 Kind = 0;
 	int8 Floor = 0;
 	int32 Room = 0;
@@ -43,6 +47,8 @@ struct FTCSpotDef
 	int32 Room = 0;
 	ETCRoom RoomType = ETCRoom::None;
 	int8 Floor = 0;
+	/** The furniture it is at, and the chair somebody sits on there; 0 = none. */
+	uint32 Key = 0, Seat = 0;
 };
 
 struct FTCUseDef
@@ -51,6 +57,7 @@ struct FTCUseDef
 	FVector P = FVector::ZeroVector;
 	float Radius = 90.f;
 	int32 Room = 0;
+	uint32 Key = 0;
 };
 
 struct FTCLampDef
@@ -71,6 +78,10 @@ struct FTCLayout
 	TArray<FTCLampDef> Lamps;
 	/** Containment tubes, for the captured specimens. */
 	TArray<FVector> Cells;
+	TArray<uint32> CellKeys;
+	/** The Soldier Lab: middle of its floor, X from the watchers into the chamber. LabRoom 0 = there is none. */
+	FTransform Lab;
+	int32 LabRoom = 0;
 	/** Points just outside the entrances. */
 	TArray<FVector> Entrances;
 	TMap<uint32, uint8> EdgeKind;
@@ -133,6 +144,8 @@ namespace TCPlan
 	bool Mend(TArray<FTCRoom>& Rooms, int32 Seed, ETCOfficeType Type, int32 Layout);
 	/** Can a room be added here? Reason is filled when it cannot. */
 	bool CanPlace(const TArray<FTCRoom>& Rooms, const FTCRoom& R, bool bWings, FString& Reason);
+	/** Furniture that was carried off: takes it out of a plan, with everything people did there. */
+	void Clear(FTCLayout& L, const TArray<uint32>& Taken);
 	/** Lowest floor in the plan. */
 	int32 Lowest(const TArray<FTCRoom>& Rooms);
 }

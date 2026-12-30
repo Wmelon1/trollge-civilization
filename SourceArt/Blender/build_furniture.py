@@ -15,7 +15,7 @@ def job(col='box'):
     return deco
 
 
-@job('none')
+@job('box')
 def OfficeChair(M):
     M.cyl(.03, .30, (0, 0, .27), 'Chrome', n=16)
     for i in range(5):
@@ -31,7 +31,7 @@ def OfficeChair(M):
         M.box((.26, .06, .03), (0, s * .31, .69), 'Plastic', bevel=.012)
 
 
-@job('none')
+@job('box')
 def Chair(M):
     M.box((.42, .42, .04), (0, 0, .45), 'PlasticBlue', bevel=.015)
     M.box((.04, .40, .32), (-.21, 0, .74), 'PlasticBlue', rot=(0, -10, 0), bevel=.015)
@@ -104,7 +104,7 @@ def ConferenceTable(M):
         M.cyl(.035, .10, (x + .22, y * .8, .82), ('PlasticWhite', 'PlasticRed', 'PlasticBlue', 'PlasticWhite')[i], n=16)
 
 
-@job('none')
+@job('box')
 def Whiteboard(M):
     M.box((.03, 2.2, 1.2), (0, 0, 1.55), 'Metal', bevel=.008)
     M.box((.006, 2.12, 1.12), (.017, 0, 1.55), 'PlasticWhite', bevel=0)
@@ -186,7 +186,7 @@ def WarTable(M):
                 M.cyl(.016, .014, (sx * 1.18, sy * 1.0 - .13 + i * .085, .892), ('EmitGreen', 'EmitOrange', 'EmitRed', 'EmitCyan')[i], n=12)
 
 
-@job('none')
+@job('box')
 def WallScreen(M):
     for i in range(3):
         for j in range(2):
@@ -526,7 +526,7 @@ def CoffeeTable(M):
     M.cyl(.038, .09, (-.10, .25, .485), 'PlasticWhite', n=18)
 
 
-@job('none')
+@job('box')
 def TrashBin(M):
     M.lathe([(.12, 0), (.16, .42), (.17, .43), (.15, .43), (.115, .02), (0, .02)], (0, 0, 0), 'Plastic', n=28)
     r = random.Random(2)
@@ -534,7 +534,7 @@ def TrashBin(M):
         M.sphere(.05, (r.uniform(-.07, .07), r.uniform(-.07, .07), .36 + r.uniform(0, .07)), 'Paper', n=7, smooth=False)
 
 
-@job('none')
+@job('box')
 def Extinguisher(M):
     M.box((.02, .20, .50), (-.07, 0, 1.15), 'PaintWhite', bevel=.004)
     M.cyl(.065, .40, (0, 0, 1.10), 'PaintRed', n=24, bevel=.025)
@@ -543,7 +543,7 @@ def Extinguisher(M):
     M.tube([(.02, .02, 1.34), (.07, .07, 1.25), (.05, .08, 1.02)], .009, 'Rubber', n=8, smooth_path=4)
 
 
-@job('none')
+@job('box')
 def Clock(M):
     M.cyl(.16, .04, (.02, 0, 2.5), 'Plastic', rot=(0, 90, 0), n=36)
     M.cyl(.145, .006, (.042, 0, 2.5), 'PlasticWhite', rot=(0, 90, 0), n=36)
@@ -551,7 +551,7 @@ def Clock(M):
     M.box((.004, .010, .12), (.049, .035, 2.54), 'PaintBlack', rot=(-40, 0, 0), bevel=0)
 
 
-@job('none')
+@job('box')
 def Rug(M):
     M.box((2.4, 3.2, .012), (0, 0, .008), 'FabricRed', bevel=.004)
     M.box((2.1, 2.9, .012), (0, 0, .010), 'FabricTan', bevel=0)
@@ -577,7 +577,7 @@ def FumeHood(M):
     M.cyl(.13, .9, (0, 0, 2.75), 'Metal', n=24)
 
 
-@job('none')
+@job('box')
 def Specimen(M):
     """Sample jar with a sliver of ink inside, for shelves and labs."""
     M.cyl(.16, .05, (0, 0, .025), 'MetalDark', n=28)
@@ -586,7 +586,7 @@ def Specimen(M):
     M.tube([(0, 0, .08), (.04, .02, .18), (-.04, -.02, .28), (.03, .01, .40)], .02, 'Ink', n=10, smooth_path=4)
 
 
-@job('none')
+@job('box')
 def Papers(M):
     r = random.Random(8)
     for i in range(16):
@@ -614,7 +614,7 @@ def _poster(tile, w, h, frame):
 
 
 for _i, (_t, _w, _h, _f) in enumerate(((4, .62, .62, None), (5, .62, .62, None), (6, .60, .60, 'Metal'), (7, .95, .95, 'WoodDark'), (8, .70, .70, None), (9, .60, .60, None), (10, .90, .90, 'Metal'), (12, .85, .85, 'WoodDark'), (13, .50, .50, 'Metal'), (14, .42, .42, None), (0, .32, .32, None), (3, .40, .40, None))):
-    J[f'SM_Fur_Poster{_i}'] = (_poster(_t, _w, _h, _f), 'none')
+    J[f'SM_Fur_Poster{_i}'] = (_poster(_t, _w, _h, _f), 'box')
 
 
 if __name__ == '__main__':

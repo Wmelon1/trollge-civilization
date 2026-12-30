@@ -45,6 +45,10 @@ struct FTCTroll
 	uint8 Seed = 0;
 	bool bNear = false;
 	bool bBurnt = false;
+	/** Docile ones only: strolls about alone instead of joining the herds. Every second one is born like this. */
+	bool bLoner = false;
+	/** A loner on the way to the next docile one, and one who has just had a break. */
+	bool bSeek = false, bRested = false;
 	/** Standing on floors/structures instead of the terrain. */
 	bool bOffTerrain = false;
 	/** Lifted or dragged by a rope. */
@@ -91,7 +95,9 @@ enum : uint32
 	/** Victim stays dead whatever its phase. */
 	TCDmg_Erase = 8,
 	TCDmg_Blast = 16,
-	TCDmg_Shock = 32
+	TCDmg_Shock = 32,
+	/** Superweapons: nothing hardens against them. */
+	TCDmg_Full = 64
 };
 
 /** A lightweight summary of a herd for the map screen. */
@@ -127,7 +133,18 @@ public:
 	const FTCTroll* At(int32 Index) const { return Trolls.IsValidIndex(Index) ? &Trolls[Index] : nullptr; }
 	int32 IndexOf(uint32 Id) const { const int32* I = IdMap.Find(Id); return I ? *I : INDEX_NONE; }
 	FVector AimPoint(int32 Index) const;
+	/** Nothing solid between two points: no wall, floor, vehicle, closed door or window pane, and no furniture either unless only walls count. */
+	bool ClearLine(const FVector& A, const FVector& B, const AActor* Me = nullptr, const AActor* Also = nullptr, bool bWallsOnly = false) const;
+	/** In plain view of somebody at A? Out = the part of the body that is. */
+	bool ClearShot(const FVector& A, int32 Index, FVector& Out, const AActor* Me = nullptr, const AActor* Also = nullptr) const;
+	/** The best hostile one that can really be hit from here, 0 = nobody. Score: lower is better, below zero = never. Only a few are looked at per call,
+	    From remembers where to go on, so that a crowd behind a wall does not hide the one in the open. */
+	uint32 PickFoe(const FVector& Eye, float Range, uint32 Was, int32& From, int32 Looks, TFunctionRef<double(int32)> Score, TFunctionRef<bool(int32)> Clear) const;
 	static bool IsHostile(ETCPhase P) { return P == ETCPhase::Hostile || P == ETCPhase::Tangled; }
+	/** The more different shooters hit a hostile one at the same time, the less every hit does; a single one always does full damage.
+	    At most 75 % of it is lost on Calm and Normal, at most 80 % on Hard and Nightmare. */
+	static float Softened(float Shooters, ETCPhase P, uint8 Difficulty) { return FMath::Max(Difficulty >= 2 ? .2f : .25f, 1.f / (1.f + (P == ETCPhase::Tangled ? SlopeTangled : SlopeHostile) * FMath::Max(0.f, Shooters - 1.f))); }
+	static inline float SlopeHostile = .5f, SlopeTangled = .35f;
 	static float BodyHeight(ETCPhase P) { return P == ETCPhase::Tangled ? 640.f : P == ETCPhase::Reformed ? 185.f : 212.f; }
 	int32 Num() const { return Trolls.Num(); }
 
@@ -164,6 +181,10 @@ public:
 	/** Client side: unpack a state packet. */
 	void ReceivePacket(const TArray<uint8>& Data);
 
+	/** Who hurts Tangled ones how much, while somebody counts (tests). */
+	TMap<FString, float> Tally;
+	bool bTally = false;
+
 	/** Simulation cost of the last frame in ms (shown by the stats overlay). */
 	float LastMs = 0.f;
 
@@ -178,6 +199,9 @@ private:
 		bool bHuman = true;
 		/** Behind the blast doors of a bunker. */
 		bool bHidden = false;
+		/** Soldiers out of the lab: wears a Trollge's face, is harder or easier to notice than others. */
+		bool bMimic = false;
+		float Notice = 1.f;
 		/** Vehicles are long: which way it points, and half its length and width. */
 		FVector2D Fwd = FVector2D(1, 0), Half = FVector2D::ZeroVector;
 		/** A supply transport on the road. Its speed: whoever leaps at one has to aim ahead of it. */
@@ -204,6 +228,7 @@ private:
 	void Update(int32 I, float Dt);
 	void ThinkHostile(FTCTroll& T, int32 I);
 	void ThinkDocile(FTCTroll& T);
+	void Stroll(FTCTroll& T);
 	void Move(FTCTroll& T, int32 I, const FVector2D& Dir, float Speed, float Dt);
 	bool TryLeap(FTCTroll& T, const FVector& At, float MaxRange, const FVector& Lead = FVector::ZeroVector);
 	void Hang(FTCTroll& T, float Dt);
@@ -212,6 +237,9 @@ private:
 	bool WayOut(FTCTroll& T);
 	void Strike(FTCTroll& T, const FTargetRef* Target, AActor* Blocker, const FVector& At);
 	void Die(int32 I, AActor* Killer, uint32 Flags);
+	/** Remembers who hit it; returns how many different ones did in the last three seconds. */
+	int32 Hail(uint32 Id, const AActor* By);
+	TMap<uint32, TArray<TPair<const AActor*, float>>> Hails;
 	void TickGroups(float Dt);
 	void PlanMigrations(float Dt);
 	void PlanRaids(float Dt);
@@ -221,6 +249,7 @@ private:
 	void UpdateSounds(float Dt);
 	void SetPhase(FTCTroll& T, ETCPhase P);
 	float SpeedOf(const FTCTroll& T) const;
+	bool Storms(const FTCTroll& T) const;
 	int32 AddGroup(ETCGroupKind Kind, const FVector2D& Pos, const FVector2D& Goal);
 	FTCGroup* Group(int32 Id) { return Groups.FindByPredicate([Id](const FTCGroup& G) { return G.Id == Id; }); }
 
@@ -247,6 +276,6 @@ private:
 	int32 PathBudget = 0;
 	float GatherTimer = 0.f, SlowTimer = 0.f, IntelTimer = 0.f, VoiceTimer = 0.f, BirthAcc = 0.f, MigrateTimer = 20.f;
 	const UTCTerrain* Terrain = nullptr;
-	bool bAdaptNoted = false;
+	bool bAdaptNoted = false, bHardNoted = false;
 	friend class UTCSaveGame;
 };

@@ -12,6 +12,8 @@ class ATCVehicle;
 class UCapsuleComponent;
 class USkeletalMeshComponent;
 class UStaticMeshComponent;
+class UMaterialInstanceDynamic;
+class UTCSoldier;
 struct FTCPerson;
 struct FTCSpotDef;
 struct FTCWeaponDef;
@@ -24,7 +26,9 @@ struct FTCNpcLook
 	UPROPERTY() bool bFemale = false;
 	UPROPERTY() uint8 Seed = 0;
 	UPROPERTY() FName Weapon;
-	bool operator==(const FTCNpcLook& O) const { return Role == O.Role && bFemale == O.bFemale && Seed == O.Seed && Weapon == O.Weapon; }
+	/** Upgrades from the Soldier Lab (ETCMod), one bit each. */
+	UPROPERTY() uint64 Mods = 0;
+	bool operator==(const FTCNpcLook& O) const { return Role == O.Role && bFemale == O.bFemale && Seed == O.Seed && Weapon == O.Weapon && Mods == O.Mods; }
 };
 
 USTRUCT()
@@ -54,7 +58,7 @@ public:
 	virtual bool TCIsHuman() const override { return true; }
 	virtual float TCThreat() const override;
 	virtual void TCDamage(const FTCHit& Hit) override;
-	virtual FVector TCAimPoint() const override { return GetActorLocation() + FVector(0, 0, 125); }
+	virtual FVector TCAimPoint() const override;
 
 	/** Server. */
 	void Init(ATCOffice* InHome, const FTCPerson& P);
@@ -119,6 +123,8 @@ public:
 	/** Sent by the office towards somebody in trouble. */
 	void Respond(const FVector& At, float Seconds) { RespondAt = At; RespondLeft = Seconds; ThinkIn = 0.f; }
 	bool IsResponding() const { return RespondLeft > 0.f; }
+	/** The places of the office have new numbers, but this one is still there. */
+	void SpotMoved(const TMap<int32, int32>& To, uint32 Serial) { if (Spot != INDEX_NONE && SpotSerial + 1 == Serial) if (const int32* N = To.Find(Spot)) { Spot = *N; SpotSerial = Serial; } }
 	FString TravelInfo() const;
 	float TravelTime() const { return Spot != INDEX_NONE && !bAtSpot ? Travel : 0.f; }
 
@@ -129,13 +135,34 @@ public:
 	/** Position inside the squad. */
 	int32 Slot = 0;
 	/** Multipliers granted by technology. */
-	static float HealthScale(const UObject* Ctx, ETCRole R);
+	static float HealthScale(const UObject* Ctx, ETCRole R, uint64 Mods = 0);
+
+	// ---- the Soldier Lab
+	/** Powers and looks of somebody with upgrades, nullptr for everybody else. */
+	UPROPERTY() TObjectPtr<UTCSoldier> Sup;
+	/** 0 on the ground, 1 leaping, 2 flying. */
+	UPROPERTY(Replicated) uint8 AirMode = 0;
+	/** What is left of the energy barrier. */
+	UPROPERTY(Replicated) uint8 ShieldPct = 0;
+	UFUNCTION(NetMulticast, Unreliable) void MulticastPower(uint8 Kind, const TArray<FVector_NetQuantize>& Pts);
+	/** Server: walk to the pedestal and stay there, or leave it for good. */
+	void GoToLab();
+	void QuitLab();
+	UTCAnim* Body() const { return Anim(); }
+	FVector GetVelocityShown() const { return SmoothVel; }
+	/** How tall somebody of this height can stand where he is. */
+	float Fits(float Tall) const;
+	/** Something thin over the whole body: diamond, frost, darkness. */
+	void Skin(FName Material) { SkinName = Material; bSkinDirty = true; }
+	/** The lab at work, every frame anew: floats over the pedestal and glows. */
+	void Treat(float Up, const FLinearColor& C, float Amount) { LiftWant = Up; GlowColor = C; GlowWant = Amount; }
 
 	UFUNCTION(NetMulticast, Unreliable) void MulticastShoot(const TArray<FVector_NetQuantize>& Ends);
 	UFUNCTION(NetMulticast, Unreliable) void MulticastHurt(FVector_NetQuantize At, uint8 Kind);
 	static FString RandomName(bool bFemale, int32 Seed);
 
 private:
+	friend class UTCSoldier;
 	UFUNCTION() void OnRep_Look();
 	UFUNCTION() void OnRep_Dead();
 	UFUNCTION() void OnRep_Vehicle();
@@ -157,6 +184,9 @@ private:
 	void LeaveSpot();
 	void DoSpot(float Dt, FTCPerson& P);
 	bool Combat(float Dt, FTCPerson& P);
+	/** Flames, rockets, plasma and rails; only soldiers from the lab carry them. */
+	void FireHeavy(const FTCWeaponDef& W, FTCPerson& P, int32 Foe, const FVector& Eye, const FVector& Aim);
+	void PoseBody(float Dt);
 	void Needs(float Dt, FTCPerson& P);
 	void Chatter(float Dt, const FTCPerson& P);
 	void Die(const FTCHit& Hit);
@@ -189,6 +219,7 @@ private:
 	ETCTask SpotTask = ETCTask::Idle;
 	int32 Burst = 0;
 	uint32 FoeId = 0;
+	int32 LookFrom = 0;
 	bool bFoeSeen = false;
 	TWeakObjectPtr<ATCCharacter> TalkTo;
 	FVector Post = FVector::ZeroVector;
@@ -213,4 +244,11 @@ private:
 	FVector PrevShow = FVector::ZeroVector;
 	FVector SmoothVel = FVector::ZeroVector;
 	bool bLooked = false;
+	/** Did the powers move the body in the last frame? */
+	bool bSupMoved = false;
+	float Size0 = 1.f, LiftWant = 0.f, LiftNow = 0.f, GlowWant = 0.f, GlowNow = 0.f, LeanNow = 0.f;
+	FLinearColor GlowColor = FLinearColor::White;
+	FName SkinName;
+	bool bSkinDirty = false, bPosed = false;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> GlowSkin;
 };

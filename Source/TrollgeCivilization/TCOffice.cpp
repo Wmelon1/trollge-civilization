@@ -6,6 +6,7 @@
 #include "TCCatalog.h"
 #include "TCFx.h"
 #include "TCGameState.h"
+#include "TCLab.h"
 #include "TCNpc.h"
 #include "TCSky.h"
 #include "TCTerrain.h"
@@ -70,6 +71,8 @@ void ATCOffice::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetim
 	DOREPLIFETIME(ATCOffice, bKnown);
 	DOREPLIFETIME(ATCOffice, bAlarm);
 	DOREPLIFETIME(ATCOffice, Specimens);
+	DOREPLIFETIME(ATCOffice, SpecOut);
+	DOREPLIFETIME(ATCOffice, Taken);
 	DOREPLIFETIME(ATCOffice, LiftGoal);
 }
 
@@ -235,7 +238,7 @@ float ATCOffice::ObjectSum(uint8 Func) const
 	for (const TWeakObjectPtr<ATCBuildable>& W : Objects)
 	{
 		const ATCBuildable* B = W.Get();
-		if (B && B->Def && uint8(B->Def->Func) == Func && B->Works()) S += B->Def->Param;
+		if (B && B->Def && uint8(B->Def->Func) == Func && (!B->Key || B->Def->Func == ETCFunc::Cell) && B->Works()) S += B->Def->Param;
 	}
 	return S;
 }
@@ -247,6 +250,7 @@ void ATCOffice::Rebuild()
 	const double T0 = FPlatformTime::Seconds();
 	FTCLayout New;
 	TCPlan::Build(Rooms, TSet<uint32>(Broken), TCPlan::FurnishSeed(Index), Type, IsHQ(), New, Layout);
+	TCPlan::Clear(New, Taken);
 	Plan = MoveTemp(New);
 	RebuildSpots();
 	bSpecDirty = true;
@@ -351,6 +355,7 @@ void ATCOffice::Rebuild()
 	Cab->SetVisibility(bInterior);
 	Cab->SetCollisionEnabled(bInterior ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
 	SyncDoors();
+	SyncLab();
 	UE_LOG(LogTC, Display, TEXT("Office %d %s: %d rooms, %d pieces, %d components (%d rebuilt), %d places, %d doors, %.1f ms"), Index, *OfficeName, Rooms.Num(), Count, Isms.Num(), Changed, Spots.Num(), Plan.Doors.Num(), (FPlatformTime::Seconds() - T0) * 1000.0);
 }
 
@@ -381,11 +386,141 @@ void ATCOffice::RebuildSpots()
 	if (H != SpotHash)
 	{
 		SpotHash = H;
+		// whoever is at a place that is still there stays at it, everybody else picks a new one
+		auto Mark = [](const FTCSpotDef& S) { return FIntVector(FMath::RoundToInt32(S.P.X), FMath::RoundToInt32(S.P.Y), FMath::RoundToInt32(S.P.Z) * 32 + int32(S.Type)); };
+		TMap<FIntVector, int32> Old;
+		for (int32 i = 0; i < Spots.Num(); ++i) Old.Add(Mark(Spots[i]), i);
+		TArray<TWeakObjectPtr<ATCNpc>> Users;
+		Users.SetNum(N.Num());
+		TMap<int32, int32> To;
+		TMap<int32, double> Shut;
+		for (int32 i = 0; i < N.Num(); ++i)
+		{
+			const int32* Was = Old.Find(Mark(N[i]));
+			if (!Was) continue;
+			N[i].Entry = Spots[*Was].Entry;
+			if (SpotUser.IsValidIndex(*Was)) Users[i] = SpotUser[*Was];
+			if (const double* Until = SpotSkip.Find(*Was)) Shut.Add(i, *Until);
+			To.Add(*Was, i);
+		}
 		Spots = MoveTemp(N);
-		SpotUser.Reset();
-		SpotUser.SetNum(Spots.Num());
-		++PlanSerial;                                                   // everyone picks a new place
+		SpotUser = MoveTemp(Users);
+		SpotSkip = MoveTemp(Shut);
+		++PlanSerial;
+		for (const auto& A : Actors) if (A.Value.IsValid()) A.Value->SpotMoved(To, PlanSerial);
 	}
+}
+
+// ------------------------------------------------------------------ furniture that people carry around
+uint32 ATCOffice::PickPiece(const FVector& From, const FVector& Dir, const FHitResult* Hit, FString& Name, ATCBuildable*& Loose) const
+{
+	Loose = nullptr;
+	if (!bInterior) return 0;
+	const double Far = Hit ? double(Hit->Distance) : 6000.0;
+	const FVector A = ToLocal(From), At = Hit ? ToLocal(Hit->ImpactPoint) : FVector::ZeroVector;
+	uint32 Best = 0;
+	double Least = 1e18, Small = 1e18;
+	const TCHAR* Mesh = nullptr;
+	static TMap<const void*, FBox> Boxes;
+	// a look goes through the boxes of thin things in front of what it hits; solid things have to be hit
+	auto Test = [&](const FBox& B, const FTransform& T, bool bSolid) -> bool
+	{
+		const FBox Q = B.ExpandBy(FVector(1.2) / T.GetScale3D().GetAbs().ComponentMax(FVector(.05)));
+		const FVector O = T.InverseTransformPosition(A), D = T.InverseTransformVector(Dir);
+		double In = 0.0, Out = Far + 6.0;
+		for (int32 k = 0; k < 3; ++k)
+		{
+			if (FMath::Abs(D[k]) < 1e-6) { if (O[k] < Q.Min[k] || O[k] > Q.Max[k]) return false; continue; }
+			double t0 = (Q.Min[k] - O[k]) / D[k], t1 = (Q.Max[k] - O[k]) / D[k];
+			if (t0 > t1) Swap(t0, t1);
+			In = FMath::Max(In, t0);
+			Out = FMath::Min(Out, t1);
+			if (In > Out) return false;
+		}
+		if (bSolid) { if (!Hit || !Q.ExpandBy(4.0).IsInsideOrOn(T.InverseTransformPosition(At))) return false; In = Far; }
+		const double V = B.GetVolume();
+		if (In > Least + 3.0 || (In > Least - 3.0 && V >= Small)) return false;
+		Least = In;
+		Small = V;
+		return true;
+	};
+	const FVector Mid = A + Dir * Far * .5;
+	for (const FTCPiece& P : Plan.Pieces)
+	{
+		if (!P.Key || FVector::DistSquared(P.T.GetLocation(), Mid) > FMath::Square(Far * .5 + 420.0)) continue;
+		FBox* B = Boxes.Find(P.Mesh);
+		if (!B) { const UStaticMesh* M = TCCat::Mesh(P.Mesh); B = &Boxes.Add(P.Mesh, M ? M->GetBoundingBox() : FBox(FVector(-20), FVector(20))); }
+		if (Test(*B, P.T, P.Kind != 2)) { Best = P.Key; Mesh = P.Mesh; Loose = nullptr; }
+	}
+	for (const TWeakObjectPtr<ATCBuildable>& W : Moved)
+	{
+		ATCBuildable* B = W.Get();
+		const UStaticMesh* M = B && B->Mesh ? B->Mesh->GetStaticMesh() : nullptr;
+		if (!M || FVector::DistSquared(ToLocal(B->GetActorLocation()), Mid) > FMath::Square(Far * .5 + 420.0)) continue;
+		if (Test(M->GetBoundingBox(), FTransform(B->GetActorQuat(), ToLocal(B->GetActorLocation()), B->GetActorScale3D()), false)) { Best = 0; Loose = B; }
+	}
+	if (Best) if (const FTCObjectDef* D = TCCat::Object(TCCat::ByMesh(Mesh))) Name = D->Name;
+	return Best;
+}
+
+ATCBuildable* ATCOffice::TakePiece(uint32 Key)
+{
+	const FTCPiece* P = Key && HasAuthority() && !Taken.Contains(Key) ? Plan.Pieces.FindByPredicate([Key](const FTCPiece& Q) { return Q.Key == Key; }) : nullptr;
+	const FName Id = P ? TCCat::ByMesh(P->Mesh) : NAME_None;
+	if (Id.IsNone()) return nullptr;
+	const FTransform T = P->T, Flat(FRotator(0, T.Rotator().Yaw, 0), T.GetLocation());
+	const float Yaw = T.Rotator().Yaw;
+	TArray<FTCKit> Kit;
+	TArray<uint32> Gone = {Key};
+	for (const FTCPiece& Q : Plan.Pieces)
+	{
+		if (!Q.Key || Q.Host != Key) continue;
+		Gone.Add(Q.Key);
+		FTCKit& K = Kit.AddDefaulted_GetRef();
+		K.Name = Q.Mesh; K.P = Flat.InverseTransformPosition(Q.T.GetLocation()); K.Yaw = FRotator::NormalizeAxis(Q.T.Rotator().Yaw - Yaw); K.Size = float(Q.T.GetScale3D().X);
+	}
+	for (const FTCSpotDef& S : Plan.Spots)
+	{
+		if (S.Key != Key) continue;
+		FTCKit& K = Kit.AddDefaulted_GetRef();
+		K.Kind = 1; K.Type = uint8(S.Type); K.Name = S.Anim; K.P = Flat.InverseTransformPosition(S.P); K.Entry = Flat.InverseTransformPosition(S.Entry); K.Yaw = FRotator::NormalizeAxis(S.Yaw - Yaw); K.Room = S.RoomType;
+	}
+	for (const FTCUseDef& U : Plan.Uses)
+	{
+		if (U.Key != Key) continue;
+		FTCKit& K = Kit.AddDefaulted_GetRef();
+		K.Kind = 2; K.Type = uint8(U.Type); K.P = Flat.InverseTransformPosition(U.P); K.Size = U.Radius;
+	}
+	// a tube goes with whatever is in it
+	uint8 Inside = 0;
+	const int32 Cell = Plan.CellKeys.IndexOfByKey(Key);
+	if (Cell != INDEX_NONE && Cell < Specimens.Num() - SpecOut) { const uint8 Ph = Specimens[Cell]; Specimens.RemoveAt(Cell); Specimens.Add(Ph); ++SpecOut; Inside = Ph + 1; }
+	Taken.Append(Gone);
+	ATCBuildable* B = ATCBuildable::Place(GetWorld(), Id, FTransform(T.GetRotation(), ToWorld(T.GetLocation()), T.GetScale3D()), 0, this, false, Key, &Kit, Inside);
+	Rebuild();
+	ForceNetUpdate();
+	return B;
+}
+
+void ATCOffice::SyncLab()
+{
+	if (!HasAuthority()) return;
+	ATCSoldierLab* A = LabActor.Get();
+	if (!Plan.LabRoom)
+	{
+		LabActor = nullptr;
+		if (A) A->Destroy();
+		return;
+	}
+	const FTransform T(Plan.Lab.GetRotation(), ToWorld(Plan.Lab.GetLocation()));
+	if (A) { if (!A->GetActorTransform().Equals(T, 1.f)) A->SetActorTransform(T); return; }
+	FActorSpawnParameters SP;
+	SP.bDeferConstruction = true;
+	SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	A = GetWorld()->SpawnActor<ATCSoldierLab>(ATCSoldierLab::StaticClass(), T, SP);
+	A->Office = this;
+	A->FinishSpawning(T);
+	LabActor = A;
 }
 
 void ATCOffice::SyncDoors()
@@ -605,6 +740,14 @@ bool ATCOffice::RemoveRoom(int32 Id, FString& Reason)
 	{
 		Reason = TEXT("Other rooms can only be reached through this one.");
 		return false;
+	}
+	// its furniture goes with it, wherever it stands, and so does whatever was carried in there
+	Taken.RemoveAll([Id](uint32 K) { return int32(K >> 22) == (Id & 0x3FF); });
+	for (const TWeakObjectPtr<ATCBuildable>& W : TArray<TWeakObjectPtr<ATCBuildable>>(Objects))
+	{
+		ATCBuildable* B = W.Get();
+		const FTCRoom* In = B && B->Key ? RoomAt(B->GetActorLocation() + FVector(0, 0, 20)) : nullptr;
+		if (B && B->Key && (int32(B->Key >> 22) == (Id & 0x3FF) || (In && In->Id == Id))) B->Destroy();
 	}
 	Rooms = Rest;
 	bDirty = true;
@@ -910,6 +1053,8 @@ void ATCOffice::Assign(int32 Id, ETCRole InRole)
 {
 	if (FTCPerson* P = Person(Id))
 	{
+		if (P->Mods && InRole != ETCRole::Supersoldier) return;               // there is no way back from the Soldier Lab
+		if (P->Lab && P->Role != InRole) if (ATCNpc* A = Actor(Id)) A->QuitLab();
 		if (P->Role != InRole)
 		{
 			P->Role = InRole;
@@ -959,7 +1104,7 @@ void ATCOffice::Economy(float H)
 	for (int32 i = Objects.Num() - 1; i >= 0; --i)
 	{
 		ATCBuildable* B = Objects[i].Get();
-		if (!B || !B->Def) continue;
+		if (!B || !B->Def || B->Key) continue;                             // the office's own furniture counts through its room
 		const FTCObjectDef& O = *B->Def;
 		if (B->bOn && B->Hp > 0 && O.Power < 0) Use -= O.Power;
 		B->bPowered = Ratio > .35f;
@@ -1008,6 +1153,7 @@ void ATCOffice::Economy(float H)
 		case ETCRoom::WaterPlant: Use += A * .6f; D[ETCRes::Water] += A * 3.6f * Ratio; break;
 		case ETCRoom::Containment: Use += A * .9f; break;
 		case ETCRoom::SuperweaponLab: Use += A * 1.5f; break;
+		case ETCRoom::SoldierLab: Use += A * 2.f; break;
 		case ETCRoom::Storage: Cap += A * 120.f; break;
 		case ETCRoom::Recreation: Comfort += A * .5f; break;
 		case ETCRoom::Cafeteria: Use += A * .15f; Comfort += A * .15f; break;
@@ -1070,7 +1216,8 @@ void ATCOffice::Economy(float H)
 		if (Was[ETCRes::Food] > 0.f && Stock[ETCRes::Food] <= 0.f) GS->Alert(ETCAlert::Danger, TEXT("The food is gone. People are starting to starve."));
 		if (Was[ETCRes::Water] > 0.f && Stock[ETCRes::Water] <= 0.f) GS->Alert(ETCAlert::Danger, TEXT("The water is gone. Thirst kills faster than hunger."));
 	}
-	Protection += CountRole(ETCRole::Guard) * 14 + CountRole(ETCRole::Soldier) * 26 + CountRole(ETCRole::Supersoldier) * 160;
+	Protection += CountRole(ETCRole::Guard) * 14 + CountRole(ETCRole::Soldier) * 26;
+	for (const FTCPerson& P : People) if (P.Role == ETCRole::Supersoldier) Protection += P.Mods ? 60 + 45 * TCLab::Count(P.Mods) : 160;
 	Stats.Protection = Protection;
 
 	// ---- mood that comes from the surroundings
@@ -1174,7 +1321,7 @@ void ATCOffice::Autopilot(float H)
 		for (ETCRole R : Wish)
 		{
 			if (Free <= Keep) break;
-			FTCPerson* Pick = People.FindByPredicate([](const FTCPerson& P) { return P.Role == ETCRole::Civilian && P.Order == ETCTask::Idle && P.Health > 60; });
+			FTCPerson* Pick = People.FindByPredicate([](const FTCPerson& P) { return P.Role == ETCRole::Civilian && P.Order == ETCTask::Idle && P.Health > 60 && !P.Lab; });
 			if (!Pick) break;
 			Assign(Pick->Id, R);
 			--Free;
@@ -1313,7 +1460,8 @@ void ATCOffice::RemoteLife(float H)
 			DefenseAcc -= 1.f;
 			const int32 I = GS->Trolls->Nearest(GetActorLocation(), 11000.f, true);
 			if (I == INDEX_NONE) break;
-			GS->Trolls->Damage(I, 160.f, GetActorLocation(), nullptr, 0);
+			// few of them against many guards: everybody aims at the same ones, and their ink hardens
+			GS->Trolls->Damage(I, 160.f * ATCTrollgeManager::Softened(Guards / Near, GS->Trolls->Trolls[I].Phase, GS->Rules.Difficulty), GetActorLocation(), nullptr, 0);
 		}
 		const float Loss = Near * .55f * H * GS->Rules.TrollDamage;
 		Pop -= Loss * TC::Rnd(.4f, 1.4f) > FMath::FRand() ? FMath::Max(1.f, FMath::RoundToFloat(Loss)) : 0.f;
@@ -1615,7 +1763,7 @@ void ATCOffice::Tick(float Dt)
 			bSpecDirty = false;
 			for (UStaticMeshComponent* C : SpecimenMeshes) if (C) C->DestroyComponent();
 			SpecimenMeshes.Reset();
-			for (int32 i = 0; i < Specimens.Num() && i < Plan.Cells.Num(); ++i)
+			for (int32 i = 0; i < Specimens.Num() - SpecOut && i < Plan.Cells.Num(); ++i)
 			{
 				UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
 				C->SetCanEverAffectNavigation(false);
@@ -1719,9 +1867,9 @@ void ATCDoor::Init(uint8 InKind, ATCOffice* InOffice, uint32 InEdge)
 
 float ATCDoor::MaxHp() const
 {
-	static const float Hp[] = {170.f, 460.f, 950.f, 1700.f};
+	static const float Hp[] = {170.f, 460.f, 950.f, 1700.f, 1100.f};
 	const ATCGameState* GS = ATCGameState::Get(this);
-	return Hp[FMath::Min<int32>(Kind, 3)] * (GS && GS->HasTech(TEXT("def_walls")) ? 1.6f : 1.f);
+	return Hp[FMath::Min<int32>(Kind, 4)] * (GS && GS->HasTech(TEXT("def_walls")) ? 1.6f : 1.f);
 }
 
 void ATCDoor::MakeMesh()
@@ -1729,12 +1877,12 @@ void ATCDoor::MakeMesh()
 	bMesh = true;
 	for (UStaticMeshComponent* C : Leaves) if (C) C->DestroyComponent();
 	Leaves.Reset();
-	static const TCHAR* M[] = {TEXT("Building/SM_Bld_DoorOffice"), TEXT("Building/SM_Bld_DoorEntry"), TEXT("Building/SM_Bld_DoorGarage"), TEXT("Building/SM_Bld_DoorBlast")};
+	static const TCHAR* M[] = {TEXT("Building/SM_Bld_DoorOffice"), TEXT("Building/SM_Bld_DoorEntry"), TEXT("Building/SM_Bld_DoorGarage"), TEXT("Building/SM_Bld_DoorBlast"), TEXT("Lab/SM_Lab_Door")};
 	for (int32 i = 0; i < (Kind == 1 ? 2 : 1); ++i)
 	{
 		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
 		C->SetCanEverAffectNavigation(false);
-		C->SetStaticMesh(TCCat::Mesh(M[FMath::Min<int32>(Kind, 3)]));
+		C->SetStaticMesh(TCCat::Mesh(M[FMath::Min<int32>(Kind, 4)]));
 		C->SetMobility(EComponentMobility::Movable);
 		C->SetCollisionProfileName(TEXT("BlockAll"));
 		C->SetupAttachment(RootComponent);
@@ -1844,7 +1992,7 @@ void ATCDoor::Tick(float Dt)
 		}
 		else
 		{
-			C->SetRelativeLocation(FVector(0, 146.f * K, 0));
+			C->SetRelativeLocation(FVector(0, (Kind == 4 ? -164.f : 146.f) * K, 0));
 		}
 		C->SetCollisionEnabled(Open > .35f ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
 	}

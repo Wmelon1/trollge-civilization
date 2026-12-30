@@ -53,9 +53,11 @@ void ATCBuildable::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ATCBuildable, Office);
 	DOREPLIFETIME(ATCBuildable, Aim);
 	DOREPLIFETIME(ATCBuildable, State);
+	DOREPLIFETIME(ATCBuildable, Key);
+	DOREPLIFETIME(ATCBuildable, Kit);
 }
 
-ATCBuildable* ATCBuildable::Place(UWorld* W, FName Id, const FTransform& T, uint8 Finish, ATCOffice* Office, bool bLoose)
+ATCBuildable* ATCBuildable::Place(UWorld* W, FName Id, const FTransform& T, uint8 Finish, ATCOffice* Office, bool bLoose, uint32 Key, const TArray<FTCKit>* Kit, uint8 State)
 {
 	const FTCObjectDef* D = TCCat::Object(Id);
 	if (!W || !D) return nullptr;
@@ -67,6 +69,9 @@ ATCBuildable* ATCBuildable::Place(UWorld* W, FName Id, const FTransform& T, uint
 	B->Finish = Finish;
 	B->Office = Office;
 	B->bLoose = bLoose;
+	B->Key = Key;
+	if (Kit) B->Kit = *Kit;
+	B->State = State;
 	B->FinishSpawning(T);
 	return B;
 }
@@ -80,14 +85,19 @@ void ATCBuildable::BeginPlay()
 		const ATCGameState* GS = ATCGameState::Get(this);
 		if (Def) Hp = Def->Hp * (GS && GS->HasTech(TEXT("def_walls")) && Def->bPart ? 1.6f : 1.f);
 		if (Office) Office->RegisterObject(this);
-		if (ATCGameState* G = ATCGameState::Get(this)) if (Def && (IsTurret() || Def->Func == ETCFunc::Generator || Def->Func == ETCFunc::Speaker)) G->RegisterTarget(this);
+		if (ATCGameState* G = ATCGameState::Get(this)) if (Def && !Key && (IsTurret() || Def->Func == ETCFunc::Generator || Def->Func == ETCFunc::Speaker)) G->RegisterTarget(this);
 		if (bLoose) OnRep_Loose();
 	}
 }
 
 void ATCBuildable::EndPlay(const EEndPlayReason::Type Reason)
 {
-	if (HasAuthority() && Office) Office->UnregisterObject(this);
+	if (HasAuthority() && Office)
+	{
+		Office->UnregisterObject(this);
+		if (Key && State && Def && Def->Func == ETCFunc::Cell && Office->SpecOut && Reason == EEndPlayReason::Destroyed && Office->Specimens.Num()) { Office->Specimens.Pop(); --Office->SpecOut; }
+	}
+	if (Office) Office->Moved.Remove(this);
 	Super::EndPlay(Reason);
 }
 
@@ -160,6 +170,23 @@ void ATCBuildable::Build()
 		}
 	}
 	if (!Def) return;
+	// the chairs of a desk come along
+	if (Key && Chairs.Num() == 0)
+	{
+		Mesh->SetCollisionResponseToChannel(ECC_GameTraceChannel2, ECR_Ignore);
+		for (const FTCKit& K : Kit)
+		{
+			if (K.Kind) continue;
+			UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+			C->SetCanEverAffectNavigation(false);
+			C->SetStaticMesh(TCCat::Mesh(K.Name.ToString()));
+			C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			C->SetupAttachment(Mesh);
+			C->SetRelativeTransform(FTransform(FRotator(0, K.Yaw, 0), K.P / GetActorScale3D().X, FVector(K.Size / GetActorScale3D().X)));
+			C->RegisterComponent();
+			Chairs.Add(C);
+		}
+	}
 	// finish
 	UMaterialInterface* M = Finish > 0 && TCCat::Finishes().IsValidIndex(Finish - 1) ? TCCat::Material(TCCat::Finishes()[Finish - 1].Value) : nullptr;
 	for (int32 i = 0; i < Mesh->GetNumMaterials(); ++i) Mesh->SetMaterial(i, Def->bPart ? M : nullptr);
@@ -188,7 +215,7 @@ void ATCBuildable::Build()
 void ATCBuildable::OnRep_Loose()
 {
 	if (HasAuthority()) Mesh->SetSimulatePhysics(bLoose && !bHeld);
-	Mesh->SetCanEverAffectNavigation(!bLoose);
+	Mesh->SetCanEverAffectNavigation(!bLoose && !bHeld);               // paths are not planned around something in somebody's hands
 }
 
 void ATCBuildable::SetLoose(bool b)
@@ -213,7 +240,7 @@ void ATCBuildable::MoveTo(const FTransform& T)
 
 void ATCBuildable::TakeApart(bool bRefund)
 {
-	if (bRefund && Office && Def)
+	if (bRefund && Office && Def && !Key)
 	{
 		FTCStock S;
 		S[ETCRes::Materials] = Def->Materials * .6f * HpPct / 100.f;
@@ -261,7 +288,7 @@ void ATCBuildable::TCDamage(const FTCHit& Hit)
 			if (ATCTrollgeManager* TM = ATCTrollgeManager::Get(this)) TM->Explode(GetActorLocation(), Def->Func == ETCFunc::Reactor ? 1800.f : 500.f, 300.f, nullptr);
 		}
 		MulticastDestroyed();
-		if (ATCGameState* GS = ATCGameState::Get(this)) if (Def->Money > 300 && Office && Office->IsHQ()) GS->Alert(ETCAlert::Warning, FString::Printf(TEXT("%s destroyed."), Def->Name), GetActorLocation());
+		if (ATCGameState* GS = ATCGameState::Get(this)) if (Def->Money > 300 && !Key && Office && Office->IsHQ()) GS->Alert(ETCAlert::Warning, FString::Printf(TEXT("%s destroyed."), Def->Name), GetActorLocation());
 		SetLifeSpan(.25f);
 		SetActorEnableCollision(false);
 	}
@@ -340,9 +367,29 @@ FString ATCBuildable::Use(ATCCharacter* Who)
 	}
 }
 
+const FTCKit* ATCBuildable::UseNear(const FVector& At) const
+{
+	const FTransform Flat(FRotator(0, GetActorRotation().Yaw, 0), GetActorLocation());
+	for (const FTCKit& K : Kit) if (K.Kind == 2 && FVector::DistSquared(Flat.TransformPosition(K.P), At) < FMath::Square(K.Size)) return &K;
+	return nullptr;
+}
+
 void ATCBuildable::Spots(TArray<FTCSpotDef>& Out) const
 {
-	if (!Def || Hp <= 0 || bLoose) return;
+	if (!Def || Hp <= 0 || bLoose || bHeld) return;
+	if (Key)
+	{
+		// exactly what people did there before
+		const FTransform Flat(FRotator(0, GetActorRotation().Yaw, 0), GetActorLocation());
+		if (GetActorUpVector().Z < .97) return;
+		for (const FTCKit& K : Kit)
+		{
+			if (K.Kind != 1) continue;
+			FTCSpotDef& Q = Out.AddDefaulted_GetRef();
+			Q.Type = ETCSpot(K.Type); Q.P = Flat.TransformPosition(K.P); Q.Entry = Flat.TransformPosition(K.Entry); Q.Yaw = FRotator::NormalizeAxis(GetActorRotation().Yaw + K.Yaw); Q.Anim = K.Name; Q.RoomType = K.Room;
+		}
+		return;
+	}
 	auto Add = [&](ETCSpot T, double X, double Y, float Face, const TCHAR* Anim, ETCRoom Room, double Up = 0, double Ex = 0, double Ey = 0)
 	{
 		FTCSpotDef S;
@@ -393,6 +440,15 @@ FVector ATCBuildable::MuzzlePoint() const
 	return Head->GetComponentTransform().TransformPosition(FVector(B.Max.X + 4, 0, B.Max.Z * .5));
 }
 
+FVector ATCBuildable::SightPoint() const { return GetActorLocation() + HeadAt + FVector(0, 0, Def && Def->Func == ETCFunc::Tesla ? 320 : 35); }
+
+bool ATCBuildable::TooLow(const FVector& P) const
+{
+	// 25 degrees down and no further, measured from the height of a gun, so that a tall Tesla tower on the ground keeps its feet clean
+	const FVector A = GetActorLocation() + FVector(0, 0, 130);
+	return A.Z - P.Z > .466 * FVector::Dist2D(A, P);
+}
+
 void ATCBuildable::TickTurret(float Dt)
 {
 	ATCGameState* GS = ATCGameState::Get(this);
@@ -401,32 +457,17 @@ void ATCBuildable::TickTurret(float Dt)
 	SeekWait -= Dt;
 	FireWait -= Dt;
 	const float Range = Def->Range * 100.f * (GS->HasTech(TEXT("def_ai")) ? 1.3f : 1.f) * (GS->IsNight() ? .85f : 1.f);
-	const FVector Eye = GetActorLocation() + HeadAt + FVector(0, 0, Def->Func == ETCFunc::Tesla ? 320 : 35);
+	const FVector Eye = SightPoint();
 	if (SeekWait <= 0.f)
 	{
 		SeekWait = TC::Rnd(.22f, .34f);
-		TArray<int32> L;
-		TM->InRadius(Eye, Range, L);
-		float Best = 1e18f;
-		const uint32 Was = FoeId;
-		FoeId = 0;
-		int32 Tests = 0;
-		L.Sort([&](int32 A, int32 B) { return FVector::DistSquared(FVector(TM->Trolls[A].P), Eye) < FVector::DistSquared(FVector(TM->Trolls[B].P), Eye); });
-		const float Min = Def->Id == TEXT("TurretMissile") ? 1200.f : 0.f;
-		for (int32 I : L)
+		const double Min = Def->Id == TEXT("TurretMissile") ? 1200.0 : 0.0;
+		const bool bBig = Def->Id == TEXT("TurretRail") || Def->Id == TEXT("TurretCannon");
+		FoeId = TM->PickFoe(Eye, Range, FoeId, LookFrom, 5, [&](int32 I)
 		{
-			const FTCTroll& T = TM->Trolls[I];
-			if (!ATCTrollgeManager::IsHostile(T.Phase) || T.Hp <= 0 || T.State == ETCTrollState::Reforming || T.State == ETCTrollState::Mutating) continue;
-			float D = FVector::Dist(FVector(T.P), Eye);
-			if (D < Min) continue;
-			D *= T.Id == Was ? .7f : 1.f;
-			if (Def->Id == TEXT("TurretRail") || Def->Id == TEXT("TurretCannon")) D *= T.Phase == ETCPhase::Tangled ? .3f : 1.f;
-			if (D >= Best) continue;
-			if (++Tests > 5) break;
-			FHitResult H;
-			FCollisionQueryParams Q(SCENE_QUERY_STAT(TurretSee), false, this);
-			if (!GetWorld()->LineTraceSingleByChannel(H, Eye, TM->AimPoint(I), TC::Shot, Q)) { Best = D; FoeId = T.Id; }
-		}
+			const double D = FVector::Dist(FVector(TM->Trolls[I].P), Eye);
+			return D < Min || TooLow(TM->AimPoint(I)) ? -1.0 : D * (bBig && TM->Trolls[I].Phase == ETCPhase::Tangled ? .3 : 1.0);
+		}, [&](int32 I) { return TM->ClearLine(Eye, TM->AimPoint(I), this); });
 	}
 	const int32 I = FoeId ? TM->IndexOf(FoeId) : INDEX_NONE;
 	const FTCTroll* T = TM->At(I);
@@ -438,9 +479,11 @@ void ATCBuildable::TickTurret(float Dt)
 		return;
 	}
 	const FVector P = TM->AimPoint(I);
+	// the last look is up to a third of a second old, and they are quick
+	auto InView = [&] { if (!TooLow(P) && TM->ClearLine(Eye, P, this)) return true; FoeId = 0; SeekWait = 0.f; return false; };
 	if (Def->Func == ETCFunc::Tesla)
 	{
-		if (FireWait <= 0.f)
+		if (FireWait <= 0.f && InView())
 		{
 			FireWait = 60.f / Def->Rpm;
 			// chain through the crowd
@@ -456,7 +499,7 @@ void ATCBuildable::TickTurret(float Dt)
 				TM->InRadius(At, 900.f, L);
 				TM->Damage(Cur, Def->Param * FMath::Pow(.86f, float(k)), At, this, TCDmg_Shock);
 				Cur = INDEX_NONE;
-				for (int32 J : L) if (!Done.Contains(J) && TM->Trolls.IsValidIndex(J) && ATCTrollgeManager::IsHostile(TM->Trolls[J].Phase) && TM->Trolls[J].Hp > 0) { Cur = J; break; }
+				for (int32 J : L) if (!Done.Contains(J) && TM->Trolls.IsValidIndex(J) && ATCTrollgeManager::IsHostile(TM->Trolls[J].Phase) && TM->Trolls[J].Hp > 0 && TM->ClearLine(At, TM->AimPoint(J), this)) { Cur = J; break; }
 			}
 			MulticastArc(Pts);
 		}
@@ -466,9 +509,10 @@ void ATCBuildable::TickTurret(float Dt)
 	const FRotator R = (GetActorQuat().Inverse() * D.ToOrientationQuat()).Rotator();
 	const float Slew = Def->Id == TEXT("TurretRail") ? 70.f : 210.f;
 	Aim.X = FMath::FixedTurn(Aim.X, float(R.Yaw), Slew * Dt);
-	Aim.Y = FMath::FInterpConstantTo(Aim.Y, FMath::Clamp(float(R.Pitch), -35.f, 75.f), Dt, Slew);
+	Aim.Y = FMath::FInterpConstantTo(Aim.Y, FMath::Clamp(float(R.Pitch), -30.f, 75.f), Dt, Slew);
 	const bool bOnTarget = FMath::Abs(FRotator::NormalizeAxis(R.Yaw - Aim.X)) < 6.f && FMath::Abs(R.Pitch - Aim.Y) < 8.f;
-	if (FireWait > 0.f || !bOnTarget) return;
+	if (FireWait > 0.f || !bOnTarget || !InView()) return;
+	if (TM->bTally) { float& Low = TM->Tally.FindOrAdd(TEXT("~steepest shot of a sentry, degrees down")); Low = FMath::Max(Low, float(-(P - Head->GetComponentLocation()).Rotation().Pitch)); }
 	const int32 Rounds = Def->Rpm > 900 ? 3 : 1;
 	FireWait = 60.f / Def->Rpm * Rounds;
 	const FVector M = MuzzlePoint();
@@ -492,7 +536,7 @@ void ATCBuildable::TickTurret(float Dt)
 		TM->InRadius(M, Range, L);
 		const FVector F = Head->GetForwardVector();
 		TArray<uint32> Ids;
-		for (int32 J : L) if (FVector::DotProduct((TM->AimPoint(J) - M).GetSafeNormal(), F) > .86f) Ids.Add(TM->Trolls[J].Id);
+		for (int32 J : L) if (FVector::DotProduct((TM->AimPoint(J) - M).GetSafeNormal(), F) > .86f && TM->ClearLine(Eye, TM->AimPoint(J), this)) Ids.Add(TM->Trolls[J].Id);
 		for (uint32 X : Ids) { const int32 J = TM->IndexOf(X); if (J != INDEX_NONE) TM->Damage(J, Def->Param, M, this, TCDmg_Fire); }
 		MulticastFire(M + F * Range, 2);
 		return;
@@ -640,6 +684,7 @@ void ATCBuildable::Tick(float Dt)
 {
 	Super::Tick(Dt);
 	if (!Def) { Build(); return; }
+	if (Key && !bListed && Office) { bListed = true; Office->Moved.AddUnique(this); }
 	if (HasAuthority() && Hp > 0.f)
 	{
 		if (IsTurret()) TickTurret(Dt);

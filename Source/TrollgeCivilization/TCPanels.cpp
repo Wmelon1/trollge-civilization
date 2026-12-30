@@ -6,6 +6,7 @@
 #include "TCConvoy.h"
 #include "TCGameInstance.h"
 #include "TCHud.h"
+#include "TCLab.h"
 #include "TCNpc.h"
 #include "TCNvidia.h"
 #include "TCPlayerController.h"
@@ -264,16 +265,16 @@ TSharedRef<SWidget> STCRoot::TabPeople()
 			{
 				auto B = [P](float FTCPerson::* M) { return SNew(SBox).Padding(FMargin(0, 0, 18, 0))[Bar([P, M] { return P.Get()->*M / 100.f; }, [P, M] { return Level(P.Get()->*M / 100.f); }, 5)]; };
 				TSharedRef<SWidget> Role = SNew(SComboButton).ButtonStyle(&Button()).HasDownArrow(false).IsFocusable(false).ContentPadding(FMargin(3, 0))
-					.ButtonContent()[LiveColor([P] { return FString(TC::RoleName(P->Role)); }, [P] { return TC::RoleColor(P->Role); }, 11, true)]
+					.ButtonContent()[LiveColor([P] { return P->Mods ? FString::Printf(TEXT("%s (%d)"), TC::RoleName(P->Role), TCLab::Count(P->Mods)) : P->Lab ? FString(TEXT("In the Soldier Lab")) : FString(TC::RoleName(P->Role)); }, [P] { return TC::RoleColor(P->Role); }, 11, true)]
 					.OnGetMenuContent_Lambda([PC, P]() -> TSharedRef<SWidget>
 					{
 						TSharedRef<SVerticalBox> M = VBOX;
 						for (int32 i = 0; i < 13; ++i)
 						{
-							if (ETCRole(i) == ETCRole::Supersoldier) continue;
+							if (ETCRole(i) == ETCRole::Supersoldier || P->Mods) continue;
 							M->AddSlot().AutoHeight().Padding(1)[Btn(TC::RoleName(ETCRole(i)), [PC, P, i] { PC->ServerAssign(P->Id, ETCRole(i)); FSlateApplication::Get().DismissAllMenus(); }, &Ghost(), 11)];
 						}
-						if (P->Role == ETCRole::Soldier) M->AddSlot().AutoHeight().Padding(1)[Btn(TEXT("Supersoldier program"), [PC, P] { PC->ServerSuperSoldier(P->Id); FSlateApplication::Get().DismissAllMenus(); }, &Danger(), 11, nullptr, TEXT("1500 money, 25 medicine, 120 materials, 5 samples"))];
+						if (P->Role == ETCRole::Civilian || P->Mods) M->AddSlot().AutoHeight().Padding(1)[Btn(TEXT("To the Soldier Lab"), [PC, P] { PC->ServerToLab(P->Id); FSlateApplication::Get().DismissAllMenus(); }, &Danger(), 11, nullptr, TEXT("Walks to the pedestal in the Soldier Lab and waits for you at the console"))];
 						return SNew(SBorder).BorderImage(Box(Ink, 6.f, Line, 1.f)).Padding(6)[M];
 					});
 				TSharedRef<SWidget> Sq = SNew(SComboButton).ButtonStyle(&Button()).HasDownArrow(false).IsFocusable(false).ContentPadding(FMargin(3, 0))
@@ -325,7 +326,7 @@ TSharedRef<SWidget> STCRoot::TabResearch()
 				[
 					VBOX
 					VAUTO[LiveColor([D] { return FString(D.Name); }, [St] { const int32 S = St(); return S == 3 ? Good : S == 2 ? Accent : S == 1 ? White : S == 0 ? White : Dim; }, 11, true)]
-					VAUTO[LiveColor([GS, St, Cost, Id, Ink = D.Samples] { const int32 S = St(); return S == 3 ? FString(TEXT("done")) : S == 2 ? FString::Printf(TEXT("%.0f / %.0f"), GS()->TechProgress, Cost) : S == 1 ? FString::Printf(TEXT("queued #%d"), GS()->TechQueue.IndexOfByKey(Id) + 1) : (Ink > 0 ? FString::Printf(TEXT("%.0f points, %d samples"), Cost, Ink) : FString::Printf(TEXT("%.0f points"), Cost)); }, [St, Bc] { return St() >= 1 ? Accent : Dim; }, 9)]
+					VAUTO[LiveColor([GS, St, Cost, Id, Drops = D.Samples] { const int32 S = St(); return S == 3 ? FString(TEXT("done")) : S == 2 ? FString::Printf(TEXT("%.0f / %.0f"), GS()->TechProgress, Cost) : S == 1 ? FString::Printf(TEXT("queued #%d"), GS()->TechQueue.IndexOfByKey(Id) + 1) : (Drops > 0 ? FString::Printf(TEXT("%.0f points, %d samples"), Cost, Drops) : FString::Printf(TEXT("%.0f points"), Cost)); }, [St, Bc] { return St() >= 1 ? Accent : Dim; }, 9)]
 					VAUTO.Padding(0, 3, 0, 0)[Bar([GS, St, Cost] { const int32 S = St(); return S == 3 ? 1.f : S == 2 ? GS()->TechProgress / Cost : 0.f; }, [Bc] { return Bc; }, 2)]
 				]
 			];
@@ -350,6 +351,7 @@ FLinearColor STCPlanView::RoomColor(ETCRoom T)
 	case ETCRoom::Stairs: return FLinearColor(.30f, .30f, .32f);
 	case ETCRoom::Lab: case ETCRoom::ServerRoom: return FLinearColor(.08f, .30f, .46f);
 	case ETCRoom::Containment: case ETCRoom::SuperweaponLab: return FLinearColor(.30f, .10f, .42f);
+	case ETCRoom::SoldierLab: return FLinearColor(.05f, .42f, .46f);
 	case ETCRoom::Infirmary: case ETCRoom::Counseling: return FLinearColor(.42f, .12f, .20f);
 	case ETCRoom::Cafeteria: case ETCRoom::Hydroponics: return FLinearColor(.12f, .34f, .12f);
 	case ETCRoom::Barracks: case ETCRoom::Armory: case ETCRoom::Bunker: return FLinearColor(.24f, .27f, .10f);
@@ -374,6 +376,7 @@ FTCRoom STCPlanView::Draft() const
 	R.Floor = int8(Floor);
 	R.X = int16(FMath::Min(A.X, B.X)); R.Y = int16(FMath::Min(A.Y, B.Y));
 	R.W = uint8(FMath::Clamp(FMath::Abs(A.X - B.X) + 1, 1, 16)); R.H = uint8(FMath::Clamp(FMath::Abs(A.Y - B.Y) + 1, 1, 16));
+	if (D && Type == ETCRoom::SoldierLab) { R.W = uint8(D->MinW); R.H = uint8(D->MinH); }                  // comes in one size
 	return R;
 }
 
@@ -735,7 +738,7 @@ TSharedRef<SWidget> STCRoot::TabSquads()
 	auto Mus = [PC](int32 N) { return Btn(FString::Printf(TEXT("Gather %d"), N), [PC, N] { PC->ServerMuster(N); }, &Primary(), 12); };
 	return VBOX
 		VAUTO[HBOX HFILL[Text(TEXT("Squads"), 22, White, true)] HAUTO.Padding(0, 0, 6, 0)[Mus(4)] HAUTO.Padding(0, 0, 6, 0)[Mus(8)] HAUTO.Padding(0, 0, 6, 0)[Mus(16)] HAUTO[Mus(32)]]
-		VAUTO.Padding(0, 8, 0, 12)[Live([PC] { const ATCOffice* O = PC->Home(); return O ? FString::Printf(TEXT("%d soldiers, %d guards, %d supersoldiers in the office. Make more on the People page."), O->Stats.Roles[int32(ETCRole::Soldier)], O->Stats.Roles[int32(ETCRole::Guard)], O->Stats.Roles[int32(ETCRole::Supersoldier)]) : FString(); }, 12, Dim)]
+		VAUTO.Padding(0, 8, 0, 12)[Live([PC] { const ATCOffice* O = PC->Home(); return O ? FString::Printf(TEXT("%d soldiers, %d guards, %d supersoldiers in the office. Train more on the People page; supersoldiers come from the Soldier Lab."), O->Stats.Roles[int32(ETCRole::Soldier)], O->Stats.Roles[int32(ETCRole::Guard)], O->Stats.Roles[int32(ETCRole::Supersoldier)]) : FString(); }, 12, Dim)]
 		VFILL[SNew(SScrollBox) + SScrollBox::Slot()[V]];
 }
 

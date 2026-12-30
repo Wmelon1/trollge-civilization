@@ -1,4 +1,5 @@
 #include "TrollgeCivilization.h"
+#include "Misc/NetworkVersion.h"
 #include "Modules/ModuleManager.h"
 
 #if PLATFORM_WINDOWS
@@ -14,6 +15,8 @@ class FTrollgeCivilizationModule : public FDefaultGameModuleImpl
 public:
 	virtual void StartupModule() override
 	{
+		// a server compiled from source and a game made with Epic's ready-made engine are the same version when we say so
+		FNetworkVersion::GetLocalNetworkVersionOverride.BindLambda([] { return FCrc::StrCrc32(*(TEXT("Trollge Civilization ") + FNetworkVersion::GetProjectVersion())); });
 #if PLATFORM_WINDOWS
 		// ask Windows for full clock speed and precise timers, also when the window is covered
 		if (!IsRunningCommandlet())

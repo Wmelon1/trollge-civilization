@@ -34,12 +34,12 @@ namespace TC
 	}
 	const TCHAR* RoomName(ETCRoom R)
 	{
-		static const TCHAR* N[] = {TEXT("Empty"), TEXT("Corridor"), TEXT("Lobby"), TEXT("Stairwell"), TEXT("Open Office"), TEXT("Meeting Room"), TEXT("Command Center"), TEXT("Research Lab"), TEXT("Infirmary"), TEXT("Cafeteria"), TEXT("Barracks"), TEXT("Dormitory"), TEXT("Armory"), TEXT("Storage"), TEXT("Radio Room"), TEXT("Workshop"), TEXT("Recreation"), TEXT("Restrooms"), TEXT("Server Room"), TEXT("Containment"), TEXT("Hydroponics"), TEXT("Power Plant"), TEXT("Water Plant"), TEXT("Safe Bunker"), TEXT("Superweapon Lab"), TEXT("Counseling"), TEXT("Garage")};
+		static const TCHAR* N[] = {TEXT("Empty"), TEXT("Corridor"), TEXT("Lobby"), TEXT("Stairwell"), TEXT("Open Office"), TEXT("Meeting Room"), TEXT("Command Center"), TEXT("Research Lab"), TEXT("Infirmary"), TEXT("Cafeteria"), TEXT("Barracks"), TEXT("Dormitory"), TEXT("Armory"), TEXT("Storage"), TEXT("Radio Room"), TEXT("Workshop"), TEXT("Recreation"), TEXT("Restrooms"), TEXT("Server Room"), TEXT("Containment"), TEXT("Hydroponics"), TEXT("Power Plant"), TEXT("Water Plant"), TEXT("Safe Bunker"), TEXT("Superweapon Lab"), TEXT("Counseling"), TEXT("Garage"), TEXT("Soldier Lab")};
 		return R < ETCRoom::Count ? N[int32(R)] : TEXT("?");
 	}
 	const TCHAR* TaskName(ETCTask T)
 	{
-		static const TCHAR* N[] = {TEXT("Idle"), TEXT("Working"), TEXT("Eating"), TEXT("Sleeping"), TEXT("Relaxing"), TEXT("Getting treated"), TEXT("Walking around"), TEXT("Following"), TEXT("Holding position"), TEXT("Guarding"), TEXT("Patrolling"), TEXT("On squad duty"), TEXT("Fighting"), TEXT("Fleeing"), TEXT("Repairing"), TEXT("Boarding"), TEXT("Talking"), TEXT("Dead")};
+		static const TCHAR* N[] = {TEXT("Idle"), TEXT("Working"), TEXT("Eating"), TEXT("Sleeping"), TEXT("Relaxing"), TEXT("Getting treated"), TEXT("Walking around"), TEXT("Following"), TEXT("Holding position"), TEXT("Guarding"), TEXT("Patrolling"), TEXT("On squad duty"), TEXT("Fighting"), TEXT("Fleeing"), TEXT("Repairing"), TEXT("Boarding"), TEXT("Talking"), TEXT("Dead"), TEXT("In the Soldier Lab")};
 		return N[int32(T)];
 	}
 	const TCHAR* FormationName(ETCFormation F)

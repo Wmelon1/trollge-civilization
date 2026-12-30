@@ -5,6 +5,7 @@
 #include "TCCharacter.h"
 #include "TCConvoy.h"
 #include "TCFx.h"
+#include "TCLab.h"
 #include "TCNpc.h"
 #include "TCOffice.h"
 #include "TCTerrain.h"
@@ -154,7 +155,7 @@ int32 UTCCommand::Muster(APawn* Leader, int32 Count)
 	TArray<TPair<double, int32>> L;
 	for (const FTCPerson& P : HQ->People)
 	{
-		if ((P.Role == ETCRole::Soldier || P.Role == ETCRole::Supersoldier || P.Role == ETCRole::Guard) && P.Squad == 0 && !P.bRoad && P.Health > 40)
+		if ((P.Role == ETCRole::Soldier || P.Role == ETCRole::Supersoldier || P.Role == ETCRole::Guard) && P.Squad == 0 && !P.bRoad && !P.Lab && P.Health > 40)
 		{
 			const ATCNpc* A = HQ->Actor(P.Id);
 			if (A) L.Add({FVector::DistSquared(A->GetActorLocation(), Leader ? Leader->GetActorLocation() : HQ->GetActorLocation()) * (P.Role == ETCRole::Guard ? 9.0 : 1.0), P.Id});
@@ -456,7 +457,7 @@ FString UTCCommand::StartMission(int32 Id, int32 Squad, bool bPlayerLed)
 	{
 		const float Dist = FVector::Dist2D(M->Loc, GS->HQ()->GetActorLocation());
 		float Power = 0;
-		for (const FTCPerson& P : GS->HQ()->People) if (P.Squad == Squad) Power += (P.Role == ETCRole::Supersoldier ? 6.f : 1.f) * (.6f + P.Skill) * P.Health / 100.f;
+		for (const FTCPerson& P : GS->HQ()->People) if (P.Squad == Squad) Power += (P.Mods ? 2.5f + 1.7f * TCLab::Count(P.Mods) : P.Role == ETCRole::Supersoldier ? 6.f : 1.f) * (.6f + P.Skill) * P.Health / 100.f;
 		M->Odds = FMath::Clamp(M->Odds * .55f + Power * .055f - GS->Day() * .008f, .08f, .97f);
 		M->HoursLeft = 2.5f + Dist / 42000.f + M->Goal * .22f;
 		M->Progress = 0.f;
@@ -893,7 +894,7 @@ void UTCCommand::TickStrikes(float Dt)
 		{
 			const FVector2D O = FVector2D(FMath::VRand()) * 1500.0;
 			const FVector P = Ter->Ground(S.P.X + O.X, S.P.Y + O.Y, 40);
-			GS->Trolls->Explode(P, 1250.f, 620.f, S.By.Get());
+			GS->Trolls->Explode(P, 1250.f, 620.f, S.By.Get(), TCDmg_Blast | TCDmg_Full);
 			HurtPeople(P, 800.f, 110.f, S.By.Get());
 			GS->MulticastSuper(1, P);
 			S.Next = S.T + TC::Rnd(.45f, .9f);
@@ -903,7 +904,7 @@ void UTCCommand::TickStrikes(float Dt)
 		{
 			const FVector C = S.P + S.Dir * (S.Shots - 9) * 420.0;
 			const FVector P = Ter->Ground(C.X, C.Y, 40);
-			GS->Trolls->Explode(P, 1150.f, 1500.f, S.By.Get(), TCDmg_Fire);
+			GS->Trolls->Explode(P, 1150.f, 1500.f, S.By.Get(), TCDmg_Fire | TCDmg_Full);
 			HurtPeople(P, 600.f, 160.f, S.By.Get());
 			GS->MulticastSuper(2, P);
 			S.Next = S.T + .28f;
@@ -911,7 +912,7 @@ void UTCCommand::TickStrikes(float Dt)
 		}
 		else if (S.Kind == 3)
 		{
-			GS->Trolls->Explode(S.P, 14000.f, 9000.f, S.By.Get(), TCDmg_Blast | TCDmg_Fire);
+			GS->Trolls->Explode(S.P, 14000.f, 9000.f, S.By.Get(), TCDmg_Blast | TCDmg_Fire | TCDmg_Full);
 			HurtPeople(S.P, 9000.f, 700.f, S.By.Get());
 			GS->MulticastSuper(3, S.P);
 			bDone = true;

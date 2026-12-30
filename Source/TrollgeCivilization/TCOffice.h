@@ -15,6 +15,7 @@ class ATCNpc;
 class ATCBuildable;
 class ATCDoor;
 class ATCGameState;
+class ATCSoldierLab;
 
 /** Everything about one inhabitant that must survive saving, travelling and despawning. */
 USTRUCT()
@@ -44,6 +45,12 @@ struct FTCPerson
 	UPROPERTY() ETCRoom OrderRoom = ETCRoom::None;
 	/** Out with a supply transport (see TCConvoy). */
 	UPROPERTY() bool bRoad = false;
+	/** Upgrades from the Soldier Lab, one bit each (ETCMod). */
+	UPROPERTY() uint64 Mods = 0;
+	/** 1 on the way to the Soldier Lab, 2 on its pedestal. */
+	UPROPERTY() uint8 Lab = 0;
+	/** World hour at which the Phoenix Heart works again. */
+	UPROPERTY() float Phoenix = 0.f;
 };
 
 /** Numbers shown on the Director's tablet. */
@@ -130,12 +137,24 @@ public:
 	UPROPERTY(Replicated) bool bAlarm = false;
 	/** Specimens held in containment tubes (phase per tube). */
 	UPROPERTY(ReplicatedUsing = OnRep_Specimens) TArray<uint8> Specimens;
+	/** How many of them (the last ones in the list) are in tubes that somebody carried off. */
+	UPROPERTY(ReplicatedUsing = OnRep_Specimens) uint8 SpecOut = 0;
+	/** Furniture that somebody took with the manipulation gun (FTCPiece::Key): it stands around as ATCBuildable now. */
+	UPROPERTY(ReplicatedUsing = OnRep_Plan) TArray<uint32> Taken;
 	bool IsHQ() const { return Index == 0; }
 
 	// ---- building
 	FTCLayout Plan;
 	FVector ToWorld(const FVector& L) const { return GetActorLocation() + L; }
 	FVector ToLocal(const FVector& W) const { return W - GetActorLocation(); }
+	/** The furniture a look rests on: part of the plan (Key) or carried off before (Moved). Hit: what the look ran into, if anything. */
+	uint32 PickPiece(const FVector& From, const FVector& Dir, const FHitResult* Hit, FString& Name, ATCBuildable*& Loose) const;
+	/** Server: makes a piece of furniture a thing of its own, together with its chairs and with what people do there. */
+	ATCBuildable* TakePiece(uint32 Key);
+	/** Furniture that was carried off, on every machine. */
+	TArray<TWeakObjectPtr<ATCBuildable>> Moved;
+	/** The Soldier Lab, on every machine. */
+	TWeakObjectPtr<ATCSoldierLab> LabActor;
 	/** Room containing a world position (nullptr outside). */
 	const FTCRoom* RoomAt(const FVector& World) const;
 	int32 FloorAt(double WorldZ) const { return FMath::FloorToInt32((WorldZ - GetActorLocation().Z + 30.0) / TC::Storey); }
@@ -231,6 +250,7 @@ private:
 	void UpdateLights(float Dt, const FVector& Cam);
 	void UpdateLift(float Dt);
 	void SyncDoors();
+	void SyncLab();
 	void Economy(float Hours);
 	void RemoteLife(float Hours);
 	void Autopilot(float Hours);

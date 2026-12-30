@@ -1,5 +1,6 @@
 #include "TCGameInstance.h"
 #include "TrollgeCivilization.h"
+#include "TCServer.h"
 #include "TCSettings.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -49,8 +50,10 @@ void UTCGameInstance::Shutdown()
 
 void UTCGameInstance::OnNetFail(UWorld* W, UNetDriver* D, ENetworkFailure::Type T, const FString& Err)
 {
-	Message = FString::Printf(TEXT("Connection lost: %s"), Err.IsEmpty() ? ENetworkFailure::ToString(T) : *Err);
+	// refused at the door: the server says why
+	Message = T == ENetworkFailure::PendingConnectionFailure && !Err.IsEmpty() ? Err : FString::Printf(TEXT("Connection lost: %s"), Err.IsEmpty() ? ENetworkFailure::ToString(T) : *Err);
 	Status.Empty();
+	UE_LOG(LogTC, Display, TEXT("Network: %s"), *Message);
 }
 
 void UTCGameInstance::OnTravelFail(UWorld* W, ETravelFailure::Type T, const FString& Err)
@@ -131,13 +134,21 @@ void UTCGameInstance::ToMenu()
 	UGameplayStatics::OpenLevel(this, TEXT("/Game/Maps/MainMenu"));
 }
 
-void UTCGameInstance::JoinIp(const FString& Ip)
+void UTCGameInstance::JoinIp(const FString& Ip, const FString& Password)
 {
 	FString A = Ip.TrimStartAndEnd();
 	if (A.IsEmpty()) { Message = TEXT("Type the address of the host first, for example 192.168.1.20"); return; }
 	Message.Empty();
 	Status = FString::Printf(TEXT("Connecting to %s..."), *A);
-	if (APlayerController* PC = GetFirstLocalPlayerController()) PC->ClientTravel(FString::Printf(TEXT("%s?Name=%s"), *A, *UTCSettings::Get().PlayerName.Replace(TEXT(" "), TEXT("_"))), TRAVEL_Absolute);
+	UTCSettings& S = UTCSettings::Get();
+	FString Key = FTCServer::Key(Password);
+	if (Key.IsEmpty() && A == S.LastAddress) Key = S.LastKey;
+	S.LastAddress = A;
+	S.LastKey = Key;
+	S.Store();
+	FString Url = FString::Printf(TEXT("%s?Name=%s"), *A, *S.PlayerName.Replace(TEXT(" "), TEXT("_")));
+	if (!Key.IsEmpty()) Url += TEXT("?Pass=") + Key;
+	if (APlayerController* PC = GetFirstLocalPlayerController()) PC->ClientTravel(Url, TRAVEL_Absolute);
 }
 
 void UTCGameInstance::FindGames()

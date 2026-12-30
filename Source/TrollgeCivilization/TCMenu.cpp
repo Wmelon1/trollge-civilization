@@ -250,7 +250,7 @@ TSharedRef<SWidget> STCMenu::Home()
 			VAUTO.Padding(4, -12, 0, 34)[SNew(STextBlock).Text(FText::FromString(TEXT("CIVILIZATION"))).Font([] { FSlateFontInfo F = Font(25, false); F.LetterSpacing = 420; return F; }()).ColorAndOpacity(Accent)]
 			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Play"), [this] { bHost = false; Show(1); }, &Primary())]
 			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Host a LAN game"), [this] { bHost = true; Show(1); })]
-			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Join a LAN game"), [this] { Show(3); if (UTCGameInstance* GI = UTCGameInstance::Get(World.Get())) GI->FindGames(); })]
+			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Join a game"), [this] { Show(3); if (UTCGameInstance* GI = UTCGameInstance::Get(World.Get())) GI->FindGames(); })]
 			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Settings"), [this] { Show(4); })]
 			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Credits"), [this] { Show(5); })]
 			VAUTO.Padding(0, 0, 0, 26)[Big(TEXT("Quit"), [W] { UKismetSystemLibrary::QuitGame(W, W->GetFirstPlayerController(), EQuitPreference::Quit, false); })]
@@ -294,7 +294,7 @@ TSharedRef<SWidget> STCMenu::NewWorld()
 	{
 		TSharedRef<SHorizontalBox> Q = HBOX;
 		static const TCHAR* N[] = {TEXT("Calm"), TEXT("Normal"), TEXT("Hard"), TEXT("Nightmare")};
-		for (int32 i = 0; i < 4; ++i) Q->AddSlot().FillWidth(1.f).Padding(i ? 6 : 0, 0, 0, 0)[SNew(SButton).ButtonStyle(&Button()).HAlign(HAlign_Center).IsFocusable(false).OnClicked_Lambda([R, i] { Sound(); R->Difficulty = uint8(i); static const float Hp[] = {.8f, 1.f, 1.25f, 1.6f}, Dm[] = {.6f, 1.f, 1.35f, 1.8f}, Gw[] = {.6f, 1.f, 1.4f, 2.f}; R->TrollHealth = Hp[i]; R->TrollDamage = Dm[i]; R->Growth = Gw[i]; return FReply::Handled(); })[LiveColor([i] { return FString(N[i]); }, [R, i] { return R->Difficulty == i ? Accent : White; }, 13, true)]];
+		for (int32 i = 0; i < 4; ++i) Q->AddSlot().FillWidth(1.f).Padding(i ? 6 : 0, 0, 0, 0)[SNew(SButton).ButtonStyle(&Button()).HAlign(HAlign_Center).IsFocusable(false).OnClicked_Lambda([R, i] { Sound(); R->SetDifficulty(uint8(i)); return FReply::Handled(); })[LiveColor([i] { return FString(N[i]); }, [R, i] { return R->Difficulty == i ? Accent : White; }, 13, true)]];
 		Add(Row(TEXT("Difficulty"), TEXT("Health, damage and growth of the Trollge, and how often they raid"), Q));
 	}
 	Add(Row(TEXT("Trollge at the start"), TEXT("They multiply from here"), Sld([R] { return float(R->StartTrolls); }, [R](float X) { R->StartTrolls = FMath::RoundToInt32(X); }, 4, 400, [R] { return FString::FromInt(R->StartTrolls); })));
@@ -339,6 +339,10 @@ TSharedRef<SWidget> STCMenu::Credits()
 TSharedRef<SWidget> STCMenu::Join()
 {
 	UTCGameInstance* GI = UTCGameInstance::Get(World.Get());
+	UTCSettings* S = &UTCSettings::Get();
+	if (Ip.IsEmpty()) Ip = S->LastAddress;
+	Pass.Empty();
+	TFunction<void()> Go = [this, GI] { GI->JoinIp(Ip, Pass); };
 	TSharedPtr<SVerticalBox> L;
 	SAssignNew(L, SVerticalBox);
 	auto Fill = [L, GI]
@@ -349,12 +353,14 @@ TSharedRef<SWidget> STCMenu::Join()
 			const int32 I = Q.Index;
 			L->AddSlot().AutoHeight().Padding(0, 0, 0, 8)[Framed(HBOX HFILL[VBOX VAUTO[Text(Q.Name, 16, White, true)] VAUTO[Text(FString::Printf(TEXT("%s   day %d   %d of %d players   %d ms"), *Q.Host, Q.Day, Q.Players, Q.MaxPlayers, Q.Ping), 12, Dim)]] HAUTO[Btn(TEXT("Join"), [GI, I] { GI->JoinFound(I); }, &Primary(), 14)], Card, 13)];
 		}
-		if (GI->Found.Num() == 0) L->AddSlot().AutoHeight().Padding(0, 12)[GI->bSearching ? Text(TEXT("Searching the local network..."), 13, Dim) : Text(TEXT("Nobody is hosting on this network right now.\n\nIf a friend is, a firewall may be in the way. Allow the game in the firewall on both computers, or type the address from the host's pause menu below."), 13, Dim, false, true)];
+		if (GI->Found.Num() == 0) L->AddSlot().AutoHeight().Padding(0, 12)[GI->bSearching ? Text(TEXT("Searching the local network..."), 13, Dim) : Text(TEXT("Nobody is hosting on this network right now.\n\nIf a friend is, a firewall may be in the way. Allow the game in the firewall on both computers, or type the address from the host's pause menu below. Servers on the internet never show up here: type their address."), 13, Dim, false, true)];
 	};
 	Fill();
 	RegisterActiveTimer(.3f, FWidgetActiveTimerDelegate::CreateLambda([this, Fill, GI](double, float) { const int32 N = GI->bSearching ? -2 : GI->Found.Num(); if (N != Rows) { Rows = N; Fill(); } return EActiveTimerReturnType::Continue; }));
 	return SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)[SNew(SBox).WidthOverride(820).HeightOverride(640)[SNew(SBorder).BorderImage(Box(Panel, 12.f, Line, 1.5f)).Padding(26)[VBOX
-		VAUTO.Padding(0, 0, 0, 18)[HBOX HFILL[Text(TEXT("Join a LAN game"), 24, White, true)] HAUTO.Padding(0, 0, 8, 0)[Btn(TEXT("Search again"), [GI] { GI->FindGames(); }, nullptr, 14)] HAUTO[Btn(TEXT("Back"), [this] { Show(0); }, nullptr, 14)]]
+		VAUTO.Padding(0, 0, 0, 18)[HBOX HFILL[Text(TEXT("Join a game"), 24, White, true)] HAUTO.Padding(0, 0, 8, 0)[Btn(TEXT("Search again"), [GI] { GI->FindGames(); }, nullptr, 14)] HAUTO[Btn(TEXT("Back"), [this] { Show(0); }, nullptr, 14)]]
 		VFILL[SNew(SScrollBox) + SScrollBox::Slot()[L.ToSharedRef()]]
-		VAUTO.Padding(0, 14, 0, 0)[HBOX HFILL.Padding(0, 0, 8, 0)[SNew(SEditableTextBox).Style(&Edit()).HintText(FText::FromString(TEXT("Or type the host's address, for example 192.168.1.20"))).OnTextChanged_Lambda([this](const FText& T) { Ip = T.ToString(); }).OnTextCommitted_Lambda([this, GI](const FText& T, ETextCommit::Type C) { if (C == ETextCommit::OnEnter) GI->JoinIp(T.ToString()); })] HAUTO[Btn(TEXT("Connect"), [this, GI] { GI->JoinIp(Ip); }, &Primary(), 14)]]]]];
+		VAUTO.Padding(0, 14, 0, 0)[HBOX HFILL.Padding(0, 0, 8, 0)[SNew(SEditableTextBox).Style(&Edit()).Text(FText::FromString(Ip)).HintText(FText::FromString(TEXT("Or type an address: 192.168.1.20 or play.example.com:7777"))).OnTextChanged_Lambda([this](const FText& T) { Ip = T.ToString(); }).OnTextCommitted_Lambda([Go](const FText&, ETextCommit::Type C) { if (C == ETextCommit::OnEnter) Go(); })]
+			HAUTO.Padding(0, 0, 8, 0)[SNew(SBox).WidthOverride(210)[SNew(SEditableTextBox).Style(&Edit()).IsPassword(true).HintText_Lambda([this, S] { return FText::FromString(!S->LastKey.IsEmpty() && Ip == S->LastAddress ? TEXT("Password (remembered)") : TEXT("Password, if there is one")); }).OnTextChanged_Lambda([this](const FText& T) { Pass = T.ToString(); }).OnTextCommitted_Lambda([Go](const FText&, ETextCommit::Type C) { if (C == ETextCommit::OnEnter) Go(); })]]
+			HAUTO[Btn(TEXT("Connect"), Go, &Primary(), 14)]]]]];
 }
