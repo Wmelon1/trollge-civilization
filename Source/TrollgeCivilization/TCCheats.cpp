@@ -81,6 +81,7 @@ static FAutoConsoleCommandWithWorldAndArgs CGround(TEXT("tc.ground"), TEXT("log 
 #include "TCNpc.h"
 #include "TCNvidia.h"
 #include "TCOffice.h"
+#include "TCSeat.h"
 #include "TCRope.h"
 #include "TCPlayerController.h"
 #include "TCSave.h"
@@ -2026,6 +2027,38 @@ static FAutoConsoleCommandWithWorldAndArgs CDeadZone(TEXT("tc.deadzone"), TEXT("
 			S += FString::Printf(TEXT(" | %s: in sight from %d m, hit from %d m"), H < 200 ? TEXT("hostile") : TEXT("Tangled"), Sight, Both);
 		}
 		UE_LOG(LogTC, Display, TEXT("TCTEST deadzone %s at %.0f %.0f %.0f%s"), It->Def->Name, L.X, L.Y, L.Z, *S);
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CChair(TEXT("tc.chair"), TEXT("tc.chair <n> [radius]: stand in front of the n-th closest free seat and look at it"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCCharacter* C = MeOf(W);
+	if (!C) return;
+	TArray<FTCSeat> L;
+	TCSeats::Near(C, C->GetActorLocation(), Arg(A, 1, 2500), L);
+	L.RemoveAll([&](const FTCSeat& S) { return TCSeats::Taken(W, S.P, true, C); });
+	L.Sort([&](const FTCSeat& X, const FTCSeat& Y) { return FVector::DistSquared(X.P, C->GetActorLocation()) < FVector::DistSquared(Y.P, C->GetActorLocation()); });
+	const int32 n = int32(Arg(A, 0, 0));
+	UE_LOG(LogTC, Display, TEXT("TCTEST chair: %d free seats around"), L.Num());
+	if (!L.IsValidIndex(n)) return;
+	const FTCSeat& S = L[n];
+	const FVector F = FRotator(0, S.Yaw, 0).Vector(), R(-F.Y, F.X, 0);
+	for (const FVector& D : {F * 95, F * 80 + R * 60, F * 80 - R * 60, R * 95, -R * 95, -F * 100})
+	{
+		const FVector P = S.P + D + FVector(0, 0, 92);
+		if (W->OverlapBlockingTestByChannel(P + FVector(0, 0, 4), FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(33.f, 84.f))) continue;
+		C->SetActorLocation(P, false, nullptr, ETeleportType::TeleportPhysics);
+		if (!C->HasAuthority()) C->ServerTestMove(P);
+		C->GetController()->SetControlRotation((S.P + FVector(0, 0, 52) - P - FVector(0, 0, 72)).Rotation());
+		return;
+	}
+	UE_LOG(LogTC, Display, TEXT("TCTEST chair: no room in front of it"));
+}));
+static FAutoConsoleCommandWithWorldAndArgs CSit(TEXT("tc.sit"), TEXT("tc.sit [label]: who sits where"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	for (TActorIterator<ATCCharacter> It(W); It; ++It)
+	{
+		const UTCAnim* An = Cast<UTCAnim>(It->GetMesh()->GetAnimInstance());
+		UE_LOG(LogTC, Display, TEXT("TCTEST sit %s: %s%s sitting %d at %s, body %s yaw %.0f, mode %d, focus '%s'"), A.Num() ? *A[0] : TEXT(""), It->GetPlayerState() ? *It->GetPlayerState()->GetPlayerName() : TEXT("?"), It->IsLocallyControlled() ? TEXT(" (me)") : TEXT(""), It->Sit.b, *FVector(It->Sit.P).ToCompactString(), *It->GetActorLocation().ToCompactString(), It->GetActorRotation().Yaw, int32(It->GetCharacterMovement()->MovementMode), It->IsLocallyControlled() ? *It->Focus.Text : TEXT("-"));
 	}
 }));
 static FAutoConsoleCommandWithWorldAndArgs CSlope(TEXT("tc.slope"), TEXT("tc.slope <hostile> <tangled>: how quickly the damage falls the more shooters there are, on the difficulty of this world"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)

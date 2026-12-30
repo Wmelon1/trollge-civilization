@@ -43,9 +43,23 @@ struct FTCShotHit
 	UPROPERTY() FVector_NetQuantizeNormal N = FVector::UpVector;
 };
 
+/** Sitting on a chair. */
+USTRUCT()
+struct FTCSitting
+{
+	GENERATED_BODY()
+	UPROPERTY() bool b = false;
+	/** The seat (on the floor below it), or where he stands since he got up (middle of the body). */
+	UPROPERTY() FVector_NetQuantize10 P = FVector::ZeroVector;
+	UPROPERTY() float Yaw = 0.f;
+};
+
 /** What the crosshair rests on. */
 struct FTCFocus
 {
+	/** 1 a free chair, 2 get up from this one. */
+	uint8 Chair = 0;
+	FVector ChairAt = FVector::ZeroVector;
 	TWeakObjectPtr<AActor> Actor;
 	/** Copy, because the office may rebuild its plan at any moment. */
 	FTCUseDef Use;
@@ -54,7 +68,7 @@ struct FTCFocus
 	TWeakObjectPtr<class ATCSoldierLab> Lab;
 	int32 Button = INDEX_NONE;
 	FString Text;
-	bool operator==(const FTCFocus& O) const { return Actor == O.Actor && Use.Type == O.Use.Type && Text == O.Text; }
+	bool operator==(const FTCFocus& O) const { return Actor == O.Actor && Use.Type == O.Use.Type && Chair == O.Chair && Text == O.Text; }
 };
 
 /** The build tool: what is selected and how it is being placed. Local to the owning player. */
@@ -206,6 +220,15 @@ public:
 	UFUNCTION(Server, Reliable) void ServerRopeFree(AActor* On, uint32 Troll);
 	UFUNCTION(Server, Reliable) void ServerRopeLength(ATCRope* R, float L);
 
+	// ---- chairs
+	UPROPERTY(ReplicatedUsing = OnRep_Sit) FTCSitting Sit;
+	UFUNCTION(Server, Reliable) void ServerSit(FVector_NetQuantize10 At);
+	UFUNCTION(Server, Reliable) void ServerStand();
+	/** Server. bMove: back to where he stood before, otherwise somebody else decides where he goes. */
+	void StandUp(bool bMove = true);
+	/** Where he stood before he sat down (server). */
+	FVector StoodAt = FVector::ZeroVector;
+
 	// ---- vehicles
 	UPROPERTY(ReplicatedUsing = OnRep_Vehicle) TObjectPtr<ATCVehicle> Vehicle;
 	UPROPERTY(Replicated) int8 Seat = -1;
@@ -275,6 +298,10 @@ private:
 	UFUNCTION() void OnRep_Held();
 	UFUNCTION() void OnRep_Lamp();
 	UFUNCTION() void OnRep_Vehicle();
+	UFUNCTION() void OnRep_Sit();
+	bool bSat = false;
+	/** 0 standing .. 1 sitting, for the eyes. */
+	float SitT = 0.f, SitCheck = 0.f;
 	void MakeBody();
 	void ShowWeapon();
 	void Fire(float Dt);

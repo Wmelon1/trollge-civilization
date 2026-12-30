@@ -112,7 +112,7 @@ void ATCCharacter::ShowWeapon()
 
 void ATCCharacter::Select(int32 I)
 {
-	if (!Bag.IsValidIndex(I) || I == Held || bDown || Vehicle) return;
+	if (!Bag.IsValidIndex(I) || I == Held || bDown || Vehicle || Sit.b) return;
 	Held = uint8(I);
 	ReloadLeft = 0.f;
 	SwapLeft = .32f;
@@ -138,7 +138,7 @@ void ATCCharacter::Reload()
 {
 	const FTCWeaponDef* W = Weapon();
 	const FTCSlot* S = Slot();
-	if (!W || !S || W->Mag <= 0 || ReloadLeft > 0.f || S->Mag >= W->Mag || S->Spare <= 0 || Vehicle || bDown) return;
+	if (!W || !S || W->Mag <= 0 || ReloadLeft > 0.f || S->Mag >= W->Mag || S->Spare <= 0 || Vehicle || Sit.b || bDown) return;
 	ReloadLeft = ReloadMax = W->Reload;
 	bAim = false;
 	if (UTCFx* Fx = UTCFx::Get(this)) Fx->Play2D(TEXT("Reload"), .5f, FMath::Clamp(2.1f / W->Reload, .6f, 1.6f));
@@ -232,7 +232,7 @@ FVector ATCCharacter::MuzzleTP() const { return GunTP->DoesSocketExist(TEXT("Muz
 
 void ATCCharacter::Melee()
 {
-	if (MeleeLeft > 0.f || Vehicle || bDown || FireWait > 0.f) return;
+	if (MeleeLeft > 0.f || Vehicle || Sit.b || bDown || FireWait > 0.f) return;
 	MeleeLeft = .52f;
 	FireWait = .6f;
 	++ShotCount;

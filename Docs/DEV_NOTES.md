@@ -45,6 +45,7 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - `wait` counts game time: under `slomo 10` a wait of 360 is 36 real seconds and six game hours.
 
 ## Things that already went wrong once
+- `Tailor.eye` is a landmark for hats, hair and mouth, not the place of the eyeballs: on the male body it lies 14 mm below the lids, and all men had their eyes in their cheeks. `Tailor.look` is the measured centre of the opening. Check faces from the front and close up, not only in the contact sheet.
 - The FBX importer silently drops UCX hulls. `save_asset` writes them as boxes into the side file and `step3_meshes.py` builds them with `TCEditorLib.set_boxes`. Run `check_collision.py` after importing buildings.
 - Stairs: the top railing (`SM_Bld_StairsRail`) belongs only on the topmost landing, otherwise it blocks the next flight.
 - Furniture can make a place unreachable. `ATCOffice::TuneSpots` moves access points onto the walk mesh; `tc.spots` must report close to 0.
@@ -159,6 +160,11 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - `TakePiece` puts the key into `ATCOffice::Taken` (replicated, saved), rebuilds the plan without it (2-3 ms) and spawns an `ATCBuildable` with the same key. It brings its chairs, its places for the staff and its uses along (`FTCKit`). Such objects give no bonus, cost nothing and pay nothing back.
 - `RebuildSpots` keeps everybody at a place that is still there; before, every change sent the whole office walking.
 - New furniture needs a catalogue entry with the same mesh (`TCCat::ByMesh`), or it cannot be taken: `tc.pieces` counts them. Tests: `tc.facepiece`, `tc.tool`, `tc.take`.
+
+## Chairs (`TCSeat`)
+- Players sit on every chair, armchair, couch, bench and at the cafeteria and picnic tables (owner, 2026-12-30). `SeatsOf` lists the places per mesh, so chairs work wherever they stand: part of an office, carried away, or placed by a player. A new kind of chair needs a line there.
+- `ATCCharacter::Sit` is replicated: seat, direction, and after getting up the place where he stands. The server checks that the seat exists and is free, keeps `StoodAt` for getting up (and for the save file), and gets him up when somebody carries the chair away. The staff leave a taken seat alone (`TCSeats::Taken`).
+- Tests: `tc.chair <n> [radius]`, then `tc.press E`, `tc.sit`.
 
 ## The walking mesh
 - The size of the tiles is chosen on purpose: all offices stand on multiples of 8 m, so with tiles of 8 m a border always runs through the middle of the stairs. With bigger tiles the engine sometimes puts two flights above each other into one layer, and the upper one wipes out the lower one: a whole floor is cut off. Moving an office or changing `TileSizeUU` / `CellSize` needs `tc.stairs` and `tc.spots` in several random worlds.

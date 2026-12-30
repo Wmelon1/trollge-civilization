@@ -11,6 +11,7 @@
 #include "TCPlayerController.h"
 #include "TCSave.h"
 #include "TCScatter.h"
+#include "TCSeat.h"
 #include "TCSettings.h"
 #include "TCSky.h"
 #include "TCTerrain.h"
@@ -160,6 +161,7 @@ void ATCCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME_CONDITION(ATCCharacter, bLamp, COND_SkipOwner);
 	DOREPLIFETIME(ATCCharacter, Vehicle);
 	DOREPLIFETIME(ATCCharacter, Seat);
+	DOREPLIFETIME(ATCCharacter, Sit);
 	DOREPLIFETIME_CONDITION(ATCCharacter, Handed, COND_OwnerOnly);
 }
 
@@ -272,6 +274,7 @@ void ATCCharacter::GoDown()
 	const bool bCare = HQ && HQ->CountRole(ETCRole::Doctor) > 0;
 	DownLeft = bCare ? 12.f : 22.f;
 	if (Vehicle) Vehicle->Leave(this);
+	StandUp();
 	OnRep_Down();
 	GS->Alert(ETCAlert::Danger, FString::Printf(TEXT("%s is down! %s"), GetPlayerState() ? *GetPlayerState()->GetPlayerName() : TEXT("A Director"), bCare ? TEXT("The medics are on their way.") : TEXT("There is no doctor left to help.")), GetActorLocation());
 }
@@ -401,7 +404,7 @@ void ATCCharacter::TickNeeds(float Dt)
 void ATCCharacter::CatchFall(float Dt)
 {
 	FallCheck -= Dt;
-	if (FallCheck > 0.f || Vehicle) return;
+	if (FallCheck > 0.f || Vehicle || Sit.b) return;
 	FallCheck = .7f;
 	const UTCTerrain* T = UTCTerrain::Get(this);
 	const FVector P = GetActorLocation();
@@ -420,7 +423,19 @@ void ATCCharacter::Tick(float Dt)
 {
 	Super::Tick(Dt);
 	if (!bBody) MakeBody();
-	if (HasAuthority()) { TickNeeds(Dt); CatchFall(Dt); }
+	if (HasAuthority())
+	{
+		TickNeeds(Dt);
+		CatchFall(Dt);
+		if (Sit.b && (SitCheck -= Dt) <= 0.f)
+		{
+			// somebody carried the chair away
+			SitCheck = .3f;
+			TArray<FTCSeat> L;
+			TCSeats::Near(this, Sit.P, 25.0, L);
+			if (!L.Num()) StandUp();
+		}
+	}
 	const ATCGameState* GS = ATCGameState::Get(this);
 	const bool bLocal = IsLocallyControlled();
 	UCharacterMovementComponent* M = GetCharacterMovement();
@@ -434,7 +449,8 @@ void ATCCharacter::Tick(float Dt)
 	M->JumpZVelocity = GS && GS->HasTech(TEXT("sup_exo")) ? 640.f : 460.f;
 	if (bLocal)
 	{
-		if (!bDown)
+		if (Sit.b) TickFocus();
+		else if (!bDown)
 		{
 			TickWeapon(Dt);
 			TickFocus();
@@ -463,8 +479,10 @@ void ATCCharacter::Tick(float Dt)
 		A->In.AimPitch = FRotator::NormalizeAxis(GetBaseAimRotation().Pitch);
 		if (bAim || bTrigger || !Build.Id.IsNone() || Build.Held.IsValid()) StayReady(1.1f);
 		A->In.Low = GetWorld()->GetTimeSeconds() < ReadyUntil ? 0.f : 1.f;
-		A->In.Stance = W && !Vehicle ? (W->bPistolPose || W->Kind == ETCWeaponKind::Melee ? ETCStance::Pistol : ETCStance::Rifle) : ETCStance::Unarmed;
-		if (!bDown) A->SetActivity(Vehicle ? (Seat == 0 ? FName(TEXT("Drive")) : Vehicle->GunsOf(Seat).Num() ? FName(TEXT("Gunner")) : FName(TEXT("SitIdle"))) : NAME_None);
+		const FRotator Head = (GetBaseAimRotation() - GetActorRotation()).GetNormalized();
+		A->In.LookYaw = Sit.b && FMath::Abs(Head.Yaw) < 115.f ? FMath::Clamp(float(Head.Yaw), -72.f, 72.f) : 0.f;
+		A->In.Stance = W && !Vehicle && !Sit.b ? (W->bPistolPose || W->Kind == ETCWeaponKind::Melee ? ETCStance::Pistol : ETCStance::Rifle) : ETCStance::Unarmed;
+		if (!bDown) A->SetActivity(Vehicle ? (Seat == 0 ? FName(TEXT("Drive")) : Vehicle->GunsOf(Seat).Num() ? FName(TEXT("Gunner")) : FName(TEXT("SitIdle"))) : Sit.b ? FName(TEXT("SitIdle")) : NAME_None);
 	}
 }
 
@@ -492,8 +510,9 @@ void ATCCharacter::TickView(float Dt)
 		return;
 	}
 	const float Bob = Set.HeadBob * (1.f - AimT * .7f);
-	const float Down = bDown ? -58.f : 0.f;
-	const FVector Eye(0, FMath::Cos(BobPhase) * 1.3f * BobAmp * Bob, CrouchZ + Down + FMath::Abs(FMath::Sin(BobPhase)) * -2.2f * BobAmp * Bob - LandKick * 14.f);
+	SitT = FMath::FInterpTo(SitT, Sit.b ? 1.f : 0.f, Dt, 9.f);
+	const float Down = (bDown ? -58.f : 0.f) - 40.f * SitT;
+	const FVector Eye(6.f * SitT, FMath::Cos(BobPhase) * 1.3f * BobAmp * Bob, CrouchZ + Down + FMath::Abs(FMath::Sin(BobPhase)) * -2.2f * BobAmp * Bob - LandKick * 14.f);
 	if (!Vehicle || Vehicle->Id == TEXT("Drone"))
 	{
 		Camera->SetRelativeLocation(Eye);
@@ -516,7 +535,7 @@ void ATCCharacter::TickView(float Dt)
 
 	// ---- weapon placement in camera space
 	const FTCWeaponDef* W = Weapon();
-	const bool bUse = W && !Vehicle && !bDown && !(PC() && PC()->Panel == ETCPanel::Tablet);
+	const bool bUse = W && !Vehicle && !Sit.b && !bDown && !(PC() && PC()->Panel == ETCPanel::Tablet);
 	const bool bShow = bUse && ViewMode() == 0;
 	if (Arms->IsVisible() != bShow) { Arms->SetVisibility(bShow); GunFP->SetVisibility(bShow); }
 	if (!bUse) { bScoped = false; return; }
@@ -744,7 +763,7 @@ void ATCCharacter::ThirdPerson(float Dt, int32 Mode, FMinimalViewInfo& Out)
 	}
 	else
 	{
-		Eye = GetActorLocation() + FVector(0, 0, CrouchZ + (bDown ? -58.f : 0.f));
+		Eye = GetActorLocation() + FVector(0, 0, CrouchZ + (bDown ? -58.f : 0.f) - 40.f * SitT);
 		const float A = FMath::SmoothStep(0.f, 1.f, AimT);
 		ThirdSide = FMath::FInterpTo(ThirdSide, 1.f, Dt, 7.f);
 		const FVector Side = FRotationMatrix(FRotator(0, Look.Yaw, 0)).GetUnitAxis(EAxis::Y);
@@ -779,7 +798,7 @@ void ATCCharacter::ThirdPerson(float Dt, int32 Mode, FMinimalViewInfo& Out)
 bool ATCCharacter::CanFly() const
 {
 	const ATCGameState* GS = ATCGameState::Get(this);
-	return GS && GS->Rules.bCreative && !Vehicle && !bDown;
+	return GS && GS->Rules.bCreative && !Vehicle && !Sit.b && !bDown;
 }
 
 void ATCCharacter::SetFly(bool b)
@@ -868,6 +887,19 @@ static const TCHAR* UseText(ETCUse U)
 
 void ATCCharacter::TickFocus()
 {
+	// somebody who sits can still talk, read the screen or get up
+	const bool bGetUp = Sit.b;
+	struct FLast
+	{
+		ATCCharacter* C;
+		bool b;
+		~FLast()
+		{
+			if (!b || !C->Focus.Text.IsEmpty()) return;
+			C->Focus.Chair = 2;
+			C->Focus.Text = FString::Printf(TEXT("[%s] Stand up"), *UTCSettings::Get().KeyName(TEXT("Use")));
+		}
+	} Last{this, bGetUp};
 	FocusWait -= GetWorld()->GetDeltaSeconds();
 	if (FocusWait > 0.f) return;
 	FocusWait = .06f;
@@ -901,6 +933,17 @@ void ATCCharacter::TickFocus()
 			return;
 		}
 		L->Hover = INDEX_NONE;
+	}
+	// a chair, unless somebody is in the way
+	FTCSeat Chair;
+	if (!Sit.b && !bDown && !bFly && !Cast<ATCNpc>(On) && !Cast<ATCVehicle>(On) && !Cast<ATCLoot>(On) && !(Weapon() && Weapon()->Kind == ETCWeaponKind::Manipulator)
+		&& TCSeats::Look(this, A, D, b ? double(H.Distance) : 300.0, Chair) && Reach(Chair.P, 260.f) && !TCSeats::Taken(GetWorld(), Chair.P, true, this))
+	{
+		F.Chair = 1;
+		F.ChairAt = Chair.P;
+		F.Text = FString::Printf(TEXT("[%s] Sit down"), *E);
+		Focus = F;
+		return;
 	}
 	if (ATCNpc* N = Cast<ATCNpc>(On)) { if (!N->bDead) { F.Actor = N; F.Text = FString::Printf(TEXT("[%s] Talk to %s, %s"), *E, *N->PersonName, TC::RoleName(N->Look.Role)); } }
 	else if (ATCVehicle* V = Cast<ATCVehicle>(On)) { if (V->Hp > 0 || !HasAuthority()) { F.Actor = V; F.Text = FString::Printf(TEXT("[%s] Enter %s (%d/%d)%s"), *E, V->Def ? V->Def->Name : TEXT("vehicle"), V->NumRiders(), V->Seats.Num(), *VehicleNote(V)); } }
@@ -954,6 +997,8 @@ void ATCCharacter::Interact()
 	ATCPlayerController* C = PC();
 	if (!C || bDown) return;
 	if (Vehicle) { ServerUseActor(Vehicle); return; }
+	if (Focus.Chair == 1) { ServerSit(Focus.ChairAt); return; }
+	if (Focus.Chair == 2) { ServerStand(); return; }
 	if (Focus.Lab.IsValid()) { ServerLabPress(Focus.Lab.Get(), uint8(Focus.Button)); return; }
 	if (ATCNpc* N = Cast<ATCNpc>(Focus.Actor.Get())) { C->OpenDialogue(N); return; }
 	if (ATCBuildable* B = Cast<ATCBuildable>(Focus.Actor.Get()))
@@ -1057,9 +1102,80 @@ void ATCCharacter::ServerUseSpot_Implementation(ATCOffice* O, uint8 Type, FVecto
 
 void ATCCharacter::ServerLift_Implementation(ATCOffice* O, int8 Floor) { if (O && FVector::DistSquared2D(O->GetActorLocation(), GetActorLocation()) < FMath::Square(6000.f)) O->CallLift(Floor); }
 
+// ------------------------------------------------------------------ chairs
+void ATCCharacter::ServerSit_Implementation(FVector_NetQuantize10 At)
+{
+	if (bDown || Vehicle || Sit.b || !Reach(At, 330.f)) return;
+	TArray<FTCSeat> L;
+	TCSeats::Near(this, At, 40.0, L);
+	const FTCSeat* Best = nullptr;
+	for (const FTCSeat& S : L) if (!Best || FVector::DistSquared(S.P, At) < FVector::DistSquared(Best->P, At)) Best = &S;
+	if (!Best) return;
+	if (TCSeats::Taken(GetWorld(), Best->P, true, this)) { ClientNote(TEXT("Somebody sits there already."), 1); return; }
+	if (bFly) SetFly(false);
+	if (bIsCrouched) { UnCrouch(); GetCharacterMovement()->UnCrouch(); }
+	StoodAt = GetActorLocation();
+	Sit.b = true;
+	Sit.P = Best->P;
+	Sit.Yaw = Best->Yaw;
+	SitCheck = 1.f;
+	OnRep_Sit();
+	ForceNetUpdate();
+}
+
+void ATCCharacter::ServerStand_Implementation() { StandUp(); }
+
+void ATCCharacter::StandUp(bool bMove)
+{
+	if (!Sit.b || !HasAuthority()) return;
+	const FVector Chair = Sit.P;
+	Sit.b = false;
+	FVector To = GetActorLocation();
+	if (bMove)
+	{
+		// back to where he came from; if something stands there by now, beside the chair
+		const FVector F = FRotator(0, Sit.Yaw, 0).Vector(), R(-F.Y, F.X, 0);
+		const FVector Try[] = {StoodAt, Chair + F * 75 + FVector(0, 0, 92), Chair + R * 80 + FVector(0, 0, 92), Chair - R * 80 + FVector(0, 0, 92), Chair - F * 85 + FVector(0, 0, 92)};
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(StandUp), false, this);
+		To = StoodAt;
+		for (const FVector& P : Try) if (!GetWorld()->OverlapBlockingTestByChannel(P + FVector(0, 0, 4), FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(33.f, 84.f), Q)) { To = P; break; }
+	}
+	Sit.P = To;
+	OnRep_Sit();
+	ForceNetUpdate();
+}
+
+void ATCCharacter::OnRep_Sit()
+{
+	if (Sit.b == bSat) return;                                         // joined later: nothing to undo
+	bSat = Sit.b;
+	UCharacterMovementComponent* M = GetCharacterMovement();
+	if (Sit.b)
+	{
+		bFly = false;
+		bTrigger = bAlt = bAim = bSprint = false;
+		M->StopMovementImmediately();
+		M->SetMovementMode(MOVE_None);
+		bUseControllerRotationYaw = false;
+		SetActorLocationAndRotation(FVector(Sit.P) + FVector(0, 0, 88), FRotator(0, Sit.Yaw, 0), false, nullptr, ETeleportType::TeleportPhysics);
+		if (AController* C = GetController(); C && IsLocallyControlled()) C->SetControlRotation(FRotator(-6.f, Sit.Yaw, 0));
+		if (UTCFx* Fx = UTCFx::Get(this)) Fx->PlayAt(TEXT("Step"), GetActorLocation(), .35f, .7f, 900.f);
+	}
+	else
+	{
+		SetActorLocation(Sit.P, false, nullptr, ETeleportType::TeleportPhysics);
+		bUseControllerRotationYaw = true;
+		if (!bDown && !Vehicle) M->SetMovementMode(MOVE_Falling);
+	}
+	GunTP->SetVisibility(!Sit.b);
+	FocusWait = 0.f;
+	Focus = FTCFocus();
+}
+
 // ------------------------------------------------------------------ vehicles
 void ATCCharacter::EnterVehicle(ATCVehicle* V, int32 InSeat)
 {
+	StandUp(false);
 	Vehicle = V;
 	Seat = int8(InSeat);
 	OnRep_Vehicle();

@@ -286,7 +286,7 @@ void STCHud::Cross(FPen& P, const ATCCharacter* C) const
 			P.Rect(O.X - 1, O.Y - 1, 2, 2, Bad);
 		}
 	}
-	else if (W && !C->bScoped && !C->bDown)
+	else if (W && !C->Sit.b && !C->bScoped && !C->bDown)
 	{
 		const bool bSight = Mode == 0 && C->bAim && W->Kind != ETCWeaponKind::Medkit && !TCIsTool(W->Kind) && W->Kind != ETCWeaponKind::Throw && W->Kind != ETCWeaponKind::Melee && W->Kind != ETCWeaponKind::Designator;
 		if (!bSight && Mode != 2)
@@ -593,8 +593,8 @@ void STCHud::Roper(FPen& P, const ATCCharacter* C) const
 void STCHud::Builder(FPen& P, const ATCCharacter* C) const
 {
 	const FTCWeaponDef* W = C->Weapon();
-	if (W && W->Kind == ETCWeaponKind::Rope && !C->Vehicle) { Roper(P, C); return; }
-	if (!W || W->Kind != ETCWeaponKind::Manipulator || C->Vehicle) return;
+	if (W && W->Kind == ETCWeaponKind::Rope && !C->Vehicle && !C->Sit.b) { Roper(P, C); return; }
+	if (!W || W->Kind != ETCWeaponKind::Manipulator || C->Vehicle || C->Sit.b) return;
 	const UTCSettings& K = UTCSettings::Get();
 	const FTCBuildState& B = C->Build;
 	const FTCObjectDef* D = TCCat::Object(B.Id);

@@ -270,6 +270,18 @@ void ATCPlayerController::ReadInput(float Dt)
 		return;
 	}
 
+	// ---- on a chair: any step gets up, everything else waits
+	if (C->Sit.b)
+	{
+		const bool bStep = Hit(TEXT("Forward")) || Hit(TEXT("Back")) || Hit(TEXT("Left")) || Hit(TEXT("Right")) || Hit(TEXT("Jump")) || Hit(TEXT("Crouch")) || WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Bottom);
+		if (bStep) C->ServerStand();
+		C->SetTrigger(false);
+		C->SetAlt(false);
+		C->bSprint = false;
+		if (Hit(TEXT("Lamp"))) { C->bLamp = !C->bLamp; C->ServerPose(false, false, C->bLamp); C->Lamp->SetVisibility(C->bLamp); }
+		return;
+	}
+
 	// ---- on foot
 	const FRotationMatrix M(FRotator(0, R.Yaw, 0));
 	if (Fw != 0) C->AddMovementInput(M.GetUnitAxis(EAxis::X), Fw);

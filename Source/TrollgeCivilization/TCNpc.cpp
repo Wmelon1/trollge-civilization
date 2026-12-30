@@ -1,4 +1,5 @@
 #include "TCNpc.h"
+#include "TCSeat.h"
 #include "TrollgeCivilization.h"
 #include "TCBuildable.h"
 #include "TCCatalog.h"
@@ -1276,7 +1277,9 @@ void ATCNpc::Think(float Dt)
 			Travel += .4f;
 			const double Off = FVector::Dist2D(E, At);
 			const bool bLevel = FMath::Abs(E.Z - At.Z) < 150;
-			if (bLevel && (Off < 75. || (Off < 280. && Travel > 1.f && Arrived())))
+			// a Director took the chair in the meantime
+			if (bLevel && Off < 280. && TCSeats::Taken(GetWorld(), Home->ToWorld(S.P), false)) { LeaveSpot(); Replan(); }
+			else if (bLevel && (Off < 75. || (Off < 280. && Travel > 1.f && Arrived())))
 			{
 				StopMove();
 				bAtSpot = true;

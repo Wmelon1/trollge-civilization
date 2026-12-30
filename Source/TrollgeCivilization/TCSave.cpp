@@ -34,7 +34,7 @@ static FTCSavedPlayer PlayerRecord(const ATCCharacter* C)
 {
 	FTCSavedPlayer Q;
 	Q.Name = C->GetPlayerState() ? C->GetPlayerState()->GetPlayerName() : FString();
-	Q.At = C->Vehicle ? C->Vehicle->GetActorLocation() + FVector(0, 0, 200) : C->GetActorLocation();
+	Q.At = C->Vehicle ? C->Vehicle->GetActorLocation() + FVector(0, 0, 200) : C->Sit.b ? C->StoodAt : C->GetActorLocation();
 	Q.Yaw = C->GetControlRotation().Yaw;
 	Q.Health = FMath::Max(20.f, C->Health); Q.Food = C->Food; Q.Water = C->Water; Q.Sanity = C->Sanity; Q.Energy = C->Energy;
 	for (const FTCSlot& B : C->Bag) { Q.Weapons.Add(B.Id); Q.Mags.Add(B.Mag); Q.Spares.Add(B.Spare); }

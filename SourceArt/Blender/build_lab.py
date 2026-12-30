@@ -741,7 +741,7 @@ def core_fire(M):
 def eyes(M):
     t = T()
     for s in (-1, 1):
-        e = t.eye * (s, 1, 1)
+        e = t.look * (s, 1, 1)
         M.sphere(.0145, (e[0], e[1] - .0065, e[2]), 'EmitWhite', n=16, scale=(1.05, .55, .72))
 
 

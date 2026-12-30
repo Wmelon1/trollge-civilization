@@ -85,6 +85,8 @@ public:
 	void Spots(TArray<FTCSpotDef>& Out) const;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Mesh;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Head;
+	/** The chairs of a desk that was carried away with it. */
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Chairs;
 	bool bHeld = false;
 	bool IsTurret() const { return Def && (Def->Func == ETCFunc::Turret || Def->Func == ETCFunc::FlameTurret || Def->Func == ETCFunc::Tesla); }
 	/** Where the sight of a sentry sits. */
@@ -107,7 +109,6 @@ private:
 	UPROPERTY() TArray<TObjectPtr<ULocalLightComponent>> Glow;
 	UPROPERTY() TObjectPtr<UAudioComponent> Hum;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Extra;
-	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Chairs;
 	bool bListed = false;
 	FName BuiltId;
 	FVector HeadAt = FVector::ZeroVector;

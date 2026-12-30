@@ -28,7 +28,7 @@ ATCRope* ATCCharacter::MyRope() const
 void ATCCharacter::TickRope(float Dt)
 {
 	const FTCWeaponDef* W = Weapon();
-	const bool bTool = W && W->Kind == ETCWeaponKind::Rope && !Vehicle && !bDown;
+	const bool bTool = W && W->Kind == ETCWeaponKind::Rope && !Vehicle && !Sit.b && !bDown;
 	ATCRope* Mine = bTool ? ATCRope::PendingOf(this) : nullptr;
 	for (UStaticMeshComponent* H : {HookFP.Get(), HookTP.Get()}) if (H->GetStaticMesh() && H->IsVisible() != (bTool && !Mine && FireWait <= .12f && (H != HookFP || GunFP->IsVisible()))) H->SetVisibility(bTool && !Mine && FireWait <= .12f && (H != HookFP || GunFP->IsVisible()));
 	if (!bTool || (PC() && PC()->UiOpen())) { RopeLook = FTCRopeLook(); Reeling.Reset(); bAltWas = bAlt; return; }
@@ -182,7 +182,7 @@ void ATCCharacter::ServerRopeLength_Implementation(ATCRope* R, float L) { if (Is
 void ATCCharacter::OnMoved(float Dt, FVector, FVector)
 {
 	const TArray<ATCRope*>& All = ATCRope::All(this);
-	if (!All.Num() || GetLocalRole() == ROLE_SimulatedProxy || Vehicle || bDown || Dt <= 0.f) return;
+	if (!All.Num() || GetLocalRole() == ROLE_SimulatedProxy || Vehicle || Sit.b || bDown || Dt <= 0.f) return;
 	UCharacterMovementComponent* M = GetCharacterMovement();
 	for (const ATCRope* R : All)
 	{

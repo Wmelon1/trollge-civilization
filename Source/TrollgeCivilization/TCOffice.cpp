@@ -1,4 +1,5 @@
 #include "TCOffice.h"
+#include "TCSeat.h"
 #include "NavigationData.h"
 #include "NavigationSystem.h"
 #include "TrollgeCivilization.h"
@@ -564,7 +565,7 @@ int32 ATCOffice::FindSpot(TFunctionRef<bool(const FTCSpotDef&)> Filter, const FV
 		if (SpotUser.IsValidIndex(i) && SpotUser[i].IsValid()) continue;
 		if (const double* Until = SpotSkip.Find(i)) if (*Until > GetWorld()->GetTimeSeconds()) continue;
 		const FTCSpotDef& S = Spots[i];
-		if (!Filter(S)) continue;
+		if (!Filter(S) || TCSeats::Taken(GetWorld(), ToWorld(S.P), false)) continue;
 		const double D = FVector::Dist2D(S.P, L) + FMath::Abs(S.P.Z - L.Z) * 4.0 + FMath::FRand() * Random;
 		if (D < BD)
 		{

@@ -28,7 +28,10 @@ class Tailor:
         self.bvh = BVHTree.FromPolygons([Vector(p) for p in P], fs)
         self.cover = []                                    # skin masks hidden under clothes
         self.top = P[:, 2].max()
-        self.eye = B.eyeL
+        self.eye = B.eyeL                                  # landmark that hats, hair and mouth are measured from
+        # the eyeballs themselves: centre of the opening between the lids, as far forward as the lids allow
+        self.look = B.eyeL + V3((.0023, .0033, .0137) if sex == 'm' else (.0030, .0014, .0037))
+        self.eyer = .0130
         self.k = self.top / 1.809
         h = P[(self.whead > .6) & (np.abs(P[:, 2] - self.eye[2] - .055) < .012)]
         self.hy = (h[:, 1].min() + h[:, 1].max()) / 2
@@ -130,11 +133,11 @@ class Tailor:
             return
         # eyes
         M = Model('eyes')
-        for e, s in ((B.eyeL, 1), (B.eyeR, -1)):
-            M.sphere(B.eyer, tuple(e), 'Eye', n=20)
+        for e, s in ((self.look, 1), (self.look * V3((-1, 1, 1)), -1)):
+            M.sphere(self.eyer, tuple(e), 'Eye', n=20)
             with M.at(tuple(e), (90 - (7 if self.sex == 'f' else 3), 0, s * 2)):
-                M.lathe([(.0060, B.eyer * .885), (.0045, B.eyer * .965), (.0001, B.eyer * 1.03)], (0, 0, 0), 'Iris', n=20)
-                M.lathe([(.0025, B.eyer * 1.008), (.0001, B.eyer * 1.036)], (0, 0, 0), 'PaintBlack', n=14)
+                M.lathe([(.0060, self.eyer * .885), (.0045, self.eyer * .965), (.0001, self.eyer * 1.03)], (0, 0, 0), 'Iris', n=20)
+                M.lathe([(.0025, self.eyer * 1.008), (.0001, self.eyer * 1.036)], (0, 0, 0), 'PaintBlack', n=14)
         self.bone(M, 'head')
         # brows
         v, fc = [], []
@@ -144,7 +147,7 @@ class Tailor:
             for i in range(n + 1):
                 t = i / n
                 xx = s * (.013 + .040 * t)
-                zz = ez + .0195 + .0065 * math.sin(min(1, t * 1.25) * PI * .62) - .010 * max(0, t - .7) ** 1.3 * 3
+                zz = self.look[2] + .0157 + .0065 * math.sin(min(1, t * 1.25) * PI * .62) - .010 * max(0, t - .7) ** 1.3 * 3
                 w = (.0042 if self.sex == 'm' else .0028) * (1 - .75 * t ** 2.2) * (.6 + .4 * min(1, t * 5))
                 for q in (-1, 0, 1):
                     h = self.head_bvh.ray_cast(Vector((xx, -.5, zz + q * w)), Vector((0, 1, 0)), 1)
@@ -800,10 +803,10 @@ class Tailor:
         self.bone(M, 'head')
 
     def glasses(self, m='Plastic', goggles=False):
-        ez, y = self.eye[2], self.eye[1] - .021
+        ez, y = self.look[2], self.eye[1] - .021
         M = Model('glasses')
         for s in (-1, 1):
-            x = s * abs(self.eye[0])
+            x = s * abs(self.look[0])
             if goggles:
                 M.torus(.026, .006, (x, y + .002, ez), m, rot=(90, 0, 0), n=24, k=8)
                 M.cyl(.024, .003, (x, y - .002, ez), 'GlassGreen' if False else 'EmitCyan', rot=(90, 0, 0), n=24, bevel=0)
