@@ -865,12 +865,18 @@ uint32 STCRoot::RoadState() const
 	return H;
 }
 
+/** Nobody tells us about trips between offices we have never found. */
+static bool KnownHaul(const ATCGameState* G, const FTCHaul& H)
+{
+	auto Known = [G](int32 I) { return I == 0 || (G->Offices.IsValidIndex(I) && G->Offices[I] && G->Offices[I]->bKnown); };
+	return H.bOurs || (Known(H.From) && Known(H.To));
+}
+
 TSharedRef<SWidget> STCRoot::TabTransports()
 {
 	ATCPlayerController* PC = Owner.Get();
 	const ATCGameState* GS = ATCGameState::Get(PC);
 	auto Name = [GS](int32 I) { const ATCOffice* O = GS->Offices.IsValidIndex(I) ? GS->Offices[I].Get() : nullptr; return !O ? FString(TEXT("?")) : O->IsHQ() ? FString(TEXT("Headquarters")) : O->bKnown ? O->OfficeName : FString(TEXT("an unknown office")); };
-	auto Known = [GS](int32 I) { return I == 0 || (GS->Offices.IsValidIndex(I) && GS->Offices[I] && GS->Offices[I]->bKnown); };
 	RoadSign = RoadState();
 	RegisterActiveTimer(.5f, FWidgetActiveTimerDelegate::CreateLambda([this, Sign = RoadSign](double, float)
 	{
@@ -888,7 +894,7 @@ TSharedRef<SWidget> STCRoot::TabTransports()
 	int32 Shown = 0;
 	for (const FTCHaul& H : L)
 	{
-		if (!H.bOurs && !(Known(H.From) && Known(H.To))) continue;
+		if (!KnownHaul(GS, H)) continue;
 		++Shown;
 		const int32 Id = H.Id;
 		auto Q = [PC, Id] { return ATCGameState::Get(PC)->Haul(Id); };
@@ -938,7 +944,7 @@ TSharedRef<SWidget> STCRoot::TabTransports()
 	if (Cars.Num() == 0) C->AddSlot().AutoHeight().Padding(0, 4)[Text(TEXT("We have nothing that could carry supplies."), 12, Warn, false, true)];
 	C->AddSlot().AutoHeight().Padding(0, 8, 0, 0)[Btn(TEXT("Order more vehicles"), [PC] { PC->OpenTab(ETCTab::Vehicles); }, &Primary(), 12)];
 	return VBOX
-		VAUTO[HBOX HFILL[Text(TEXT("Transports"), 22, White, true)] HAUTO[Live([PC] { const ATCGameState* G = ATCGameState::Get(PC); int32 N = 0; for (const FTCHaul& H : G->Hauls) N += H.Step != ETCHaulStep::Done && H.Step != ETCHaulStep::Wait; return FString::Printf(TEXT("%d on the road now   %d arrived so far   %d vehicles lost"), N, G->HaulsDone, G->HaulsLost); }, 12, Dim)]]
+		VAUTO[HBOX HFILL[Text(TEXT("Transports"), 22, White, true)] HAUTO[Live([PC] { const ATCGameState* G = ATCGameState::Get(PC); int32 N = 0; for (const FTCHaul& H : G->Hauls) N += H.Step != ETCHaulStep::Done && H.Step != ETCHaulStep::Wait && KnownHaul(G, H); return FString::Printf(TEXT("%d on the road now   %d arrived so far   %d vehicles lost"), N, G->HaulsDone, G->HaulsLost); }, 12, Dim)]]
 		VAUTO.Padding(0, 6, 0, 12)[Text(TEXT("Supplies travel by road, and the road belongs to the Trollge. When hostile ones were seen on it, a transport usually stays at home until it is clear."), 12, Dim)]
 		VFILL[HBOX
 			+ SHorizontalBox::Slot().FillWidth(1.55f)[SNew(SScrollBox) + SScrollBox::Slot()[V]]
