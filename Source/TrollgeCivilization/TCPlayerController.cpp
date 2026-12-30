@@ -4,6 +4,7 @@
 #include "TCBuildable.h"
 #include "TCCatalog.h"
 #include "TCCharacter.h"
+#include "TCConvoy.h"
 #include "TCDialogue.h"
 #include "TCFx.h"
 #include "TCGameState.h"
@@ -295,7 +296,7 @@ void ATCPlayerController::ReadInput(float Dt)
 		 GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis) > .4f);
 	const bool bAlt = C->bForceAim || Down(TEXT("Aim")) || Hit(TEXT("Aim")) || GetInputAnalogKeyState(EKeys::Gamepad_LeftTriggerAxis) > .4f;
 	C->SetAlt(bAlt);
-	if (Hit(TEXT("Lamp"))) { C->bLamp = !C->bLamp; C->ServerPose(C->bAim, C->bSprint, C->bLamp); C->Lamp->SetVisibility(C->bLamp); if (UTCFx* Fx = UTCFx::Get(this)) Fx->Play2D(TEXT("Tick"), .4f, .8f); }
+	if (Hit(TEXT("Lamp"))) { C->bLamp = !C->bLamp; C->ServerPose(C->bAim, C->bSprint, C->bLamp); C->Lamp->SetVisibility(C->bLamp); if (UTCFx* Fx = UTCFx::Get(this)) Fx->Play2D(TEXT("Tick"), .4f, .8f); if (!S.bLampFound) { UTCSettings::Get().bLampFound = true; UTCSettings::Get().Store(); } }
 	if (bWasAim != C->bAim || bWasSprint != C->bSprint || bWasLamp != C->bLamp) C->ServerPose(C->bAim, C->bSprint, C->bLamp);
 	if (bTool)
 	{
@@ -437,6 +438,16 @@ void ATCPlayerController::ServerVehicle_Implementation(FName Id)
 	if (!GS->Rules.bCreative && !O->Spend(FTCStock::Make(D->Money * K, 0, 0, 0, D->Materials * K))) { ClientReply(TEXT("Not enough money or materials."), 1); return; }
 	if (ATCVehicle::Spawn(GetWorld(), Id, At, Yaw)) ClientReply(FString::Printf(TEXT("%s is ready %s."), D->Name, bPad ? TEXT("on its pad") : TEXT("in the yard south of the entrance")), 0);
 }
+
+void ATCPlayerController::ServerHaul_Implementation(int32 Id, uint8 What)
+{
+	UTCConvoys* C = UTCConvoys::Get(this);
+	const FTCHaul* H = ATCGameState::Get(this)->Haul(Id);
+	if (!C || !H || !H->bOurs) return;
+	if (What == 1) { C->GoNow(Id); ClientReply(TEXT("They leave as soon as everybody is on board. May the road be kind to them."), 0); }
+	else { const bool bOut = H->Step == ETCHaulStep::Out; C->Cancel(Id); ClientReply(bOut ? TEXT("The transport turns around.") : TEXT("The transport is called off."), 0); }
+}
+void ATCPlayerController::ServerForWork_Implementation(ATCVehicle* V, bool b) { if (V && V->Base == 0) V->bForWork = b; }
 
 void ATCPlayerController::ServerSuper_Implementation(int32 Kind, FVector_NetQuantize At, float Yaw)
 {

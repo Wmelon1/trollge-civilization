@@ -74,9 +74,35 @@ struct FTCLayout
 	/** Points just outside the entrances. */
 	TArray<FVector> Entrances;
 	TMap<uint32, uint8> EdgeKind;
+	/** Edges between two cells where people can walk through: doors, glass doors, open corridors, the stairs. */
+	TSet<uint32> Ways;
 	FIntRect Bounds = FIntRect(0, 0, 0, 0);
 	int32 Lowest = 0, Highest = 0;
 	float RoofZ = 0.f;
+};
+
+/** What somebody finds who walks through a plan with a tape measure. */
+struct FTCPlanReport
+{
+	/** Rooms nobody can enter from the front door. */
+	int32 Shut = 0;
+	/** Doors with furniture in front of them, or cut off from the rest of their room. */
+	int32 Blocked = 0;
+	/** Places to work, sit, sleep or use something, and how many of them cannot be reached. */
+	int32 Places = 0, Lost = 0;
+	/** The largest piece of floor in one room that furniture shuts off, in square metres. */
+	float CutOff = 0.f;
+	/** Rooms with any of these problems; those where a door, a place or the room itself cannot be reached; those that cannot be entered or left through every door. */
+	TArray<int32> Cramped, Hurt, Barred;
+	/** What exactly is wrong (tests). */
+	TArray<FString> Notes;
+};
+
+/** How hard it was to find a random plan (tests). */
+struct FTCRollStats
+{
+	int32 Tries = 0, Misfits = 0, Unreachable = 0, Lacking = 0, Beds = 0, Lost = 0;
+	TMap<FString, int32> Why;
 };
 
 namespace TCPlan
@@ -88,10 +114,23 @@ namespace TCPlan
 	inline void Unpack(uint32 E, int32& F, int32& X, int32& Y, int32& Dir) { F = int32(E >> 24) - 64; X = int32((E >> 13) & 2047) - 512; Y = int32((E >> 2) & 2047) - 512; Dir = int32(E & 1); }
 	inline FVector CellCenter(int32 F, int32 X, int32 Y) { return FVector((X + .5) * TC::Cell, (Y + .5) * TC::Cell, F * TC::Storey); }
 
-	/** Starting floor plan. */
-	TArray<FTCRoom> Initial(ETCOfficeType Type, const FString& Specialty, int32 Seed);
-	/** Builds everything visible and usable. Broken: destroyed windows/walls. */
-	void Build(const TArray<FTCRoom>& Rooms, const TSet<uint32>& Broken, int32 Seed, ETCOfficeType Type, bool bSign, FTCLayout& Out);
+	/** The number a new room gets. */
+	inline int32 NextId(const TArray<FTCRoom>& Rooms) { int32 Id = 0; for (const FTCRoom& Q : Rooms) Id = FMath::Max(Id, Q.Id); return Id + 1; }
+	/** What an office is furnished with depends on this number. Whoever checks a plan has to use the same one as the building. */
+	inline int32 FurnishSeed(int32 Office) { return Office * 7 + 3; }
+	/** Starting floor plan. Seed: number of the office + 1. Layout: 0 = the fixed one of older worlds, anything else = a random one. */
+	TArray<FTCRoom> Initial(ETCOfficeType Type, const FString& Specialty, int32 Seed, int32 Layout);
+	/** Rolls rooms until every one of them can be reached and used (TCPlanner). Empty when it gives up. */
+	TArray<FTCRoom> Random(ETCOfficeType Type, const FString& Specialty, int32 Seed, int32 Layout, FTCRollStats* Stats = nullptr);
+	int32 CountBeds(const FTCLayout& L);
+	/** Builds everything visible and usable. Broken: destroyed windows/walls. Report: also walk through it. */
+	void Build(const TArray<FTCRoom>& Rooms, const TSet<uint32>& Broken, int32 Seed, ETCOfficeType Type, bool bSign, FTCLayout& Out, int32 Layout = 0, FTCPlanReport* Report = nullptr);
+	/** What somebody finds who walks through one floor, once everything on it is built (or right now). */
+	FTCPlanReport Walk(const TArray<FTCRoom>& Rooms, int32 Floor, int32 Seed, ETCOfficeType Type, int32 Layout, bool bNow = false);
+	/** After a change on a floor: furnishes a new room, and others if necessary, so that everything can still be reached (FTCRoom::Look). False when it cannot. */
+	bool Settle(TArray<FTCRoom>& Rooms, const TArray<FTCRoom>& Before, int32 Floor, int32 Seed, ETCOfficeType Type, int32 Layout);
+	/** The same for a whole building that is new or comes out of a file. The fixed plan keeps its furniture unless a room cannot be entered: it costs tables. */
+	bool Mend(TArray<FTCRoom>& Rooms, int32 Seed, ETCOfficeType Type, int32 Layout);
 	/** Can a room be added here? Reason is filled when it cannot. */
 	bool CanPlace(const TArray<FTCRoom>& Rooms, const FTCRoom& R, bool bWings, FString& Reason);
 	/** Lowest floor in the plan. */

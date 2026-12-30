@@ -105,6 +105,19 @@ void STCHud::Tick(const FGeometry& G, const double T, const float Dt)
 	}
 	if (const ATCCharacter* C = PC->Me())
 	{
+		// it is dark and nobody has found the flashlight yet
+		DarkWait -= Dt;
+		if (DarkWait <= 0.f)
+		{
+			DarkWait = .5f;
+			bool bDark = false;
+			if (!UTCSettings::Get().bLampFound && !C->bLamp && !C->Vehicle && !C->bDown && GS)
+			{
+				const ATCOffice* O = ATCOffice::Closest(C, C->GetActorLocation(), 9000.f);
+				bDark = O && O->IsInside(C->GetActorLocation()) ? O->Type == ETCOfficeType::Abandoned || O->Type == ETCOfficeType::Overrun || O->Stats.PowerRatio < .3f : GS->Sky && GS->Sky->NightFactor > .75f && !(O && O->IsInside(C->GetActorLocation(), 900.f));
+			}
+			Dark = bDark ? Dark + .5f : 0.f;
+		}
 		if (C->Held != LastHeld) { LastHeld = C->Held; Swap = 2.6f; }
 		Swap = FMath::Max(0.f, Swap - Dt);
 		// ---- first steps, one line at a time
@@ -174,6 +187,14 @@ int32 STCHud::OnPaint(const FPaintArgs& Args, const FGeometry& G, const FSlateRe
 		Y -= 22;
 	}
 	P.Alpha = 1.f;
+	if (UTCSettings::Get().bShowFps)
+	{
+		// readable in front of a bright sky, too
+		const FString S = TCFpsLine();
+		const FVector2D W = P.Measure(S, 13, true);
+		P.Round(P.Z.X - 34 - W.X, 20, W.X + 16, W.Y + 8, FLinearColor(.01f, .014f, .016f, .62f), 5);
+		P.Text(S, P.Z.X - 26, 24, 13, Accent, 1.f, true);
+	}
 	if (PC->bStats)
 	{
 		extern ENGINE_API float GAverageFPS;
@@ -358,6 +379,12 @@ void STCHud::Compass(FPen& P, const ATCCharacter* C) const
 	if (const ATCOffice* H = GS->HQ()) Mark(H->GetActorLocation(), Accent, TEXT("Headquarters"), 6000);
 	for (const ATCOffice* O : GS->Offices) if (O && !O->IsHQ() && O->bKnown && FVector::DistSquared2D(O->GetActorLocation(), Me) < FMath::Square(160000.0)) Mark(O->GetActorLocation(), O->Stats.Pop > 0 ? FLinearColor(.6f, .75f, .85f) : Dim, O->OfficeName, 5000);
 	for (const FTCMission& M : GS->Missions) if (M.State == 1 && M.bPlayerLed) Mark(M.Loc, TC::AlertColor(ETCAlert::Mission), M.Title, 2500);
+	for (const FTCHaul& H : GS->Hauls)
+	{
+		// our transports: red while they are attacked, otherwise only when they are close
+		if (!H.bOurs || H.Step < ETCHaulStep::Out || H.Step == ETCHaulStep::Done || (C->Vehicle && C->Vehicle->Haul == H.Id)) continue;
+		if (H.bAttacked || FVector::DistSquared2D(H.At, Me) < FMath::Square(90000.0)) Mark(H.At, H.bAttacked ? Bad : FLinearColor(.95f, .72f, .25f), TEXT("Supply transport"), 1500);
+	}
 	for (const FFeed& F : Feed) if (F.M.Type == ETCAlert::Danger && Now - F.T < 14 && !F.M.Loc.IsZero()) Mark(F.M.Loc, Bad, TEXT("Threat"), 1500);
 }
 
@@ -514,6 +541,7 @@ void STCHud::Vehicle(FPen& P, const ATCCharacter* C) const
 	if (!V || !V->Def) return;
 	const double R = P.Z.X - 34, Y = P.Z.Y - 124;
 	P.Text(V->Def->Name, R, Y, 14, White, 1.f, true);
+	if (V->Cargo.Bulk() >= 1.f) P.Text(FString::Printf(TEXT("on board: %s"), *TC::Goods(V->Cargo)), R, Y - 22, 11, FLinearColor(.95f, .8f, .45f), 1.f, true);
 	P.Text(FString::Printf(TEXT("%.0f km/h"), V->Speed() * .036f), R, Y + 22, 26, White, 1.f, true);
 	if (V->IsAir()) P.Text(FString::Printf(TEXT("%.0f m above ground"), FMath::Max(0.f, V->Altitude() / 100)), R - 170, Y + 34, 12, Accent, 1.f);
 	P.Meter(R - 210, Y + 62, 210, 6, V->HpPct, Level(V->HpPct));
@@ -613,10 +641,12 @@ void STCHud::Scope(FPen& P) const
 
 void STCHud::Hints(FPen& P, const ATCCharacter* C) const
 {
-	if (!UTCSettings::Get().bHints || bHintDone || C->bDown) return;
+	const bool bDark = Dark > 1.5f && Dark < 40.f;
+	if (!UTCSettings::Get().bHints || (bHintDone && !bDark) || C->bDown) return;
 	const UTCSettings& K = UTCSettings::Get();
 	FString S;
-	switch (Hint)
+	if (bDark) S = FString::Printf(TEXT("It is dark. Press %s for the flashlight."), *K.KeyName(TEXT("Lamp")));
+	else switch (Hint)
 	{
 	case 0: S = FString::Printf(TEXT("Move with %s %s %s %s. Hold %s to run."), *K.KeyName(TEXT("Forward")), *K.KeyName(TEXT("Left")), *K.KeyName(TEXT("Back")), *K.KeyName(TEXT("Right")), *K.KeyName(TEXT("Sprint"))); break;
 	case 1: S = TEXT("Go inside. This office is yours to run."); break;
@@ -633,7 +663,7 @@ void STCHud::Hints(FPen& P, const ATCCharacter* C) const
 	case 12: S = TEXT("The rope gun ties two things together: shoot one, then the other. It works on people, too."); break;
 	default: return;
 	}
-	const float A = FMath::Clamp(float(Now - HintTime) * 1.5f, 0.f, 1.f);
+	const float A = bDark ? 1.f : FMath::Clamp(float(Now - HintTime) * 1.5f, 0.f, 1.f);
 	P.Alpha = A;
 	const double W = P.Measure(S, 13).X;
 	P.Round(P.Z.X * .5 - W / 2 - 18, P.Z.Y - 106, W + 36, 32, FLinearColor(.012f, .03f, .032f, .82f), 7);

@@ -1,5 +1,12 @@
 #include "TCLayout.h"
 #include "TCCatalog.h"
+#include "TrollgeCivilization.h"
+#include "Engine/StaticMesh.h"
+// a unity build may have put the short names of the interface ("Dim") in front of this, and the physics headers use them too
+#pragma warning(push)
+#pragma warning(disable: 4459)
+#include "PhysicsEngine/BodySetup.h"
+#pragma warning(pop)
 
 namespace TCPlan
 {
@@ -68,6 +75,8 @@ namespace TCPlan
 			int32 NX, NY;
 			TArray<uint8> Occ;
 			TArray<FWall> Walls;
+			/** Random floors: what somebody has to reach keeps free space in front of it. The fixed floors stay as they always were. */
+			bool bRoomy = false;
 
 			FBuilder(FTCLayout& InL, const FTCRoom& InR, int32 Seed) : L(InL), Rm(InR), Rng(Seed)
 			{
@@ -115,6 +124,21 @@ namespace TCPlan
 						Occ[b * NX + a] = V;
 					}
 				}
+			}
+			/** Nothing else may stand here, but people walk through it. */
+			void Keep(double X, double Y, double Hx, double Hy, float Yaw = 0)
+			{
+				if (!bRoomy) return;
+				Ext(Yaw, Hx, Hy);
+				const int32 A0 = FMath::Max(0, FMath::FloorToInt32((X - Hx - X0 + 1) / 25)), A1 = FMath::Min(NX - 1, FMath::FloorToInt32((X + Hx - X0 - 1) / 25));
+				const int32 B0 = FMath::Max(0, FMath::FloorToInt32((Y - Hy - Y0 + 1) / 25)), B1 = FMath::Min(NY - 1, FMath::FloorToInt32((Y + Hy - Y0 - 1) / 25));
+				for (int32 b = B0; b <= B1; ++b) for (int32 a = A0; a <= A1; ++a) if (Occ[b * NX + a] == 0) Occ[b * NX + a] = 2;
+			}
+			/** The space in front of something that stands with its back to a wall. */
+			void Front(double X, double Y, float Yaw, double Depth, double Width, double Room)
+			{
+				const FVector2D N = Rot(Depth * .5 + Room * .5, 0, Yaw);
+				Keep(X + N.X, Y + N.Y, Room * .5, Width * .5, Yaw);
 			}
 			void Put(const TCHAR* Mesh, double X, double Y, float Yaw, double Up = 0, uint8 Kind = 1, float Scale = 1.f)
 			{
@@ -185,11 +209,25 @@ namespace TCPlan
 				float Yaw;
 				if (!WallPos(Depth, Width, bLow, Clear, X, Y, Yaw, From)) return false;
 				Block(X, Y, Depth * .5, Width * .5, Yaw);
+				if (Clear >= 60) Front(X, Y, Yaw, Depth, Width, Clear);
 				Put(Mesh, X, Y, Yaw);
 				if (OX) *OX = X;
 				if (OY) *OY = Y;
 				if (OYaw) *OYaw = Yaw;
 				return true;
+			}
+			/** A plant is a metre wide. The fixed floors count only its pot, and stay that way. */
+			bool Plant() { return Wall(TEXT("Objects/SM_Obj_Plant"), bRoomy ? 96 : 60, bRoomy ? 100 : 60, true, 0); }
+			/** Smaller than the one outside, which is as tall as a storey and a half: with its cloth along the wall. */
+			void Flag()
+			{
+				constexpr float Size = .58f;
+				double X, Y;
+				float Yaw;
+				if (!WallPos(bRoomy ? 40 : 60, bRoomy ? 124 : 60, true, 0, X, Y, Yaw)) return;
+				Block(X, Y, bRoomy ? 20 : 30, bRoomy ? 62 : 30, Yaw);
+				const FVector2D O = Rot(0, bRoomy ? -45 : 0, Yaw);
+				Put(TEXT("Objects/SM_Obj_Flag"), X + O.X, Y + O.Y, bRoomy ? Yaw + 90.f : Yaw, 0, 1, Size);
 			}
 			/** Flat things hung on a solid wall. */
 			bool Hang(const TCHAR* Mesh, double Width, int32 From = -1)
@@ -244,6 +282,7 @@ namespace TCPlan
 					float Yaw;
 					if (!WallPos(212, 104, true, 60, X, Y, Yaw, 0)) break;
 					Block(X, Y, 106, 52, Yaw);
+					Front(X, Y, Yaw, 212, 104, 115);                 // or the next one closes off the corner
 					Bunk(X, Y, Yaw + 180);
 				}
 				if (N > 0) Use(ETCUse::Sleep, L.Spots.Last().P.X, L.Spots.Last().P.Y, 60, 130);
@@ -290,8 +329,8 @@ namespace TCPlan
 				for (int32 i = 0; i < 3; ++i) Wall(TEXT("Furniture/SM_Fur_FilingCabinet"), 66, 48, true, 40);
 				Wall(TEXT("Furniture/SM_Fur_WaterCooler"), 40, 40, true, 50);
 				Wall(TEXT("Furniture/SM_Fur_Bookshelf"), 34, 122);
-				Wall(TEXT("Objects/SM_Obj_Plant"), 60, 60, true, 0);
-				Wall(TEXT("Objects/SM_Obj_Plant"), 60, 60, true, 0);
+				Plant();
+				Plant();
 				Wall(TEXT("Furniture/SM_Fur_TrashBin"), 36, 36, true, 0);
 				Hang(TEXT("Furniture/SM_Fur_Whiteboard"), 220);
 				Posters(2 + Rm.Area() / 8);
@@ -330,9 +369,9 @@ namespace TCPlan
 				double OX, OY;
 				float OYaw;
 				if (WallPos(150, 160, true, 20, OX, OY, OYaw)) Desk(OX - Rot(30, 0, OYaw).X, OY - Rot(30, 0, OYaw).Y, OYaw, ETCSpot::Lab);
-				for (double X = X0 + 150; X < X1 - 90; X += 235)
+				for (double X = X0 + 150; X < X1 - 90; X += bRoomy ? 260 : 235)
 				{
-					for (double Y = Y0 + 130; Y < Y1 - 120; Y += 66)
+					for (double Y = Y0 + (bRoomy ? 175 : 130); Y < Y1 - 120; Y += 66)
 					{
 						Try(TEXT("Objects/SM_Obj_ServerRack"), X, Y, 0, 52, 33);
 					}
@@ -349,6 +388,7 @@ namespace TCPlan
 				{
 					if (!WallPos(218, 168, true, 70, X, Y, Yaw, 0)) break;
 					Block(X, Y, 109, 84, Yaw);
+					Front(X, Y, Yaw, 218, 168, 115);
 					Put(TEXT("Furniture/SM_Fur_HospitalBed"), X, Y, Yaw);
 					Spot(ETCSpot::Patient, X, Y, Yaw, 5, 0, 180, TEXT("Wounded"), 74, 60, 85);
 					Spot(ETCSpot::Treat, X, Y, Yaw, -10, 88, -90, TEXT("Treat"));
@@ -379,9 +419,11 @@ namespace TCPlan
 				Wall(TEXT("Furniture/SM_Fur_ShelfFood"), 58, 204, false, 60, nullptr, nullptr, nullptr, From);
 				Wall(TEXT("Objects/SM_Obj_Vending"), 90, 100, false, 60);
 				Wall(TEXT("Furniture/SM_Fur_WaterCooler"), 40, 40, true, 50);
-				for (double Yy = Y0 + 230; Yy < Y1 - 150; Yy += 330)
+				// with room to walk all around every table
+				const double Bx = bRoomy ? 235 : 200, Ex = bRoomy ? 225 : 130, Dx = bRoomy ? 330 : 300, Dy = bRoomy ? 385 : 330;
+				for (double Yy = Y0 + 230; Yy < Y1 - 150; Yy += Dy)
 				{
-					for (double Xx = X0 + 200; Xx < X1 - 130; Xx += 300) if (Free(Xx, Yy, 92, 122, 0, 45)) Table(Xx, Yy, 0);
+					for (double Xx = X0 + Bx; Xx < X1 - Ex; Xx += Dx) if (Free(Xx, Yy, 92, 122, 0, bRoomy ? 70 : 45)) Table(Xx, Yy, 0);
 				}
 				Posters(3);
 			}
@@ -412,7 +454,7 @@ namespace TCPlan
 					}
 					Wall(TEXT("Furniture/SM_Fur_Lockers"), 54, 154, false, 60);
 					Wall(TEXT("Furniture/SM_Fur_Bookshelf"), 34, 122);
-					Wall(TEXT("Objects/SM_Obj_Plant"), 60, 60, true, 0);
+					Plant();
 				}
 				Posters(3);
 			}
@@ -420,7 +462,8 @@ namespace TCPlan
 			{
 				double X, Y;
 				float Yaw;
-				for (double Yy = Y0 + 190; Yy < Y1 - 120; Yy += 230)
+				// with a way between the rows, and none across a narrow room
+				for (double Yy = Y0 + 190; Yy < Y1 - 120 && !(bRoomy && Rm.H < 2); Yy += bRoomy ? 380 : 230)
 				{
 					for (double Xx = X0 + 230; Xx < X1 - 150; Xx += 260)
 					{
@@ -485,6 +528,7 @@ namespace TCPlan
 							if (Free(Xx, Yy, 128, 70, 0, 95))
 							{
 								Try(TEXT("Furniture/SM_Fur_PoolTable"), Xx, Yy, 0, 128, 70);
+								Keep(Xx, Yy, 128 + 95, 70 + 95);
 								Spot(ETCSpot::Relax, Xx, Yy, 0, -40, 108, -90, TEXT("Think"));
 								Spot(ETCSpot::Relax, Xx, Yy, 0, 60, -108, 90, TEXT("Talk"));
 								bOk = true;
@@ -499,7 +543,7 @@ namespace TCPlan
 				Wall(TEXT("Objects/SM_Obj_Speaker"), 70, 90, true, 40);
 				if (Wall(TEXT("Furniture/SM_Fur_Armchair"), 84, 88, true, 60, &X, &Y, &Yaw)) Spot(ETCSpot::Relax, X, Y, Yaw, 8, 0, 0, TEXT("SitIdle"), 0, 60, 0);
 				Wall(TEXT("Objects/SM_Obj_Vending"), 90, 100, false, 60);
-				Wall(TEXT("Objects/SM_Obj_Plant"), 60, 60, true, 0);
+				Plant();
 				Posters(4);
 			}
 			void Meeting()
@@ -509,6 +553,7 @@ namespace TCPlan
 				if (Free(CX(), CY(), 178, 72, Yaw, 40))
 				{
 					Block(CX(), CY(), 178, 130, Yaw);
+					Keep(CX(), CY(), 178 + 100, 130 + 100, Yaw);
 					Put(TEXT("Furniture/SM_Fur_ConferenceTable"), CX(), CY(), Yaw);
 					for (int32 s = -1; s <= 1; s += 2)
 					{
@@ -523,7 +568,7 @@ namespace TCPlan
 				WallScreens();
 				Hang(TEXT("Furniture/SM_Fur_Whiteboard"), 220);
 				Wall(TEXT("Furniture/SM_Fur_WaterCooler"), 40, 40, true, 50);
-				Wall(TEXT("Objects/SM_Obj_Plant"), 60, 60, true, 0);
+				Plant();
 				Posters(2);
 			}
 			void Command()
@@ -532,6 +577,7 @@ namespace TCPlan
 				if (Free(CX(), CY(), 128, 188, Yaw, 60))
 				{
 					Block(CX(), CY(), 128, 188, Yaw);
+					Keep(CX(), CY(), 128 + 125, 188 + 125, Yaw);
 					Put(TEXT("Furniture/SM_Fur_WarTable"), CX(), CY(), Yaw);
 					Use(ETCUse::WarTable, CX(), CY(), 95, 260);
 					for (int32 s = -1; s <= 1; s += 2)
@@ -548,7 +594,7 @@ namespace TCPlan
 					float Y2;
 					if (WallPos(150, 160, true, 30, X, Y, Y2)) Desk(X - Rot(30, 0, Y2).X, Y - Rot(30, 0, Y2).Y, Y2, ETCSpot::Console);
 				}
-				Wall(TEXT("Objects/SM_Obj_Flag"), 60, 60, true, 0);
+				Flag();
 				Wall(TEXT("Objects/SM_Obj_ServerRack"), 104, 68, false, 60);
 				Posters(2);
 			}
@@ -577,7 +623,7 @@ namespace TCPlan
 				float Yaw;
 				for (int32 i = 0; i < Rm.Area(); ++i)
 				{
-					if (Wall(TEXT("Furniture/SM_Fur_Toilet"), 154, 128, false, 80, &X, &Y, &Yaw, 0)) Spot(ETCSpot::Toilet, X, Y, Yaw, -14, 0, 0, TEXT("SitIdle"), 0, 110, 0);
+					if (Wall(TEXT("Furniture/SM_Fur_Toilet"), 154, 128, false, bRoomy ? 130 : 80, &X, &Y, &Yaw, 0)) Spot(ETCSpot::Toilet, X, Y, Yaw, -14, 0, 0, TEXT("SitIdle"), 0, 110, 0);
 				}
 				if (Wall(TEXT("Furniture/SM_Fur_Sinks"), 60, 202, false, 70, &X, &Y)) Use(ETCUse::Drink, X, Y, 100, 120);
 				Wall(TEXT("Furniture/SM_Fur_TrashBin"), 36, 36, true, 0);
@@ -586,10 +632,11 @@ namespace TCPlan
 			{
 				for (double Y = Y0 + 200; Y < Y1 - 150; Y += 400)
 				{
-					for (double X = X0 + 200; X < X1 - 150; X += 400)
+					for (double X = X0 + 200; X < X1 - (bRoomy ? 300 : 150); X += bRoomy ? 420 : 400)
 					{
 						if (!Free(X, Y, 135, 115, 0, 30)) continue;
 						Block(X, Y, 135, 115);
+						Keep(X + 65, Y, 135 + 65, 115 + 80);                // the way to its window
 						Put(TEXT("Objects/SM_Obj_Cell"), X, Y, 0);
 						L.Cells.Add(FVector(X, Y, Z + 36));
 						Spot(ETCSpot::Lab, X, Y, 0, 185, 0, 180, TEXT("Clipboard"));
@@ -603,9 +650,9 @@ namespace TCPlan
 			}
 			void Hydro()
 			{
-				for (double X = X0 + 170; X < X1 - 60; X += 230)
+				for (double X = X0 + 170; X < X1 - (bRoomy ? 205 : 60); X += 230)
 				{
-					for (double Y = Y0 + 210; Y < Y1 - 160; Y += 330)
+					for (double Y = Y0 + 210; Y < Y1 - 160; Y += bRoomy ? 440 : 330)
 					{
 						if (!Free(X, Y, 44, 150, 0, 20)) continue;
 						Block(X, Y, 44, 150);
@@ -617,12 +664,13 @@ namespace TCPlan
 			}
 			void Power()
 			{
-				for (double Y = Y0 + 190; Y < Y1 - 160; Y += 380)
+				for (double Y = Y0 + 190; Y < Y1 - 160; Y += bRoomy ? 480 : 380)
 				{
-					for (double X = X0 + 300; X < X1 - 270; X += 560)
+					for (double X = X0 + 300; X < X1 - (bRoomy ? 400 : 270); X += bRoomy ? 640 : 560)
 					{
 						if (!Free(X, Y, 245, 165, 0, 20)) continue;
 						Block(X, Y, 245, 165);
+						Keep(X + 70, Y + 70, 245 + 70, 165 + 70);           // the way around it
 						Put(TEXT("Furniture/SM_Fur_Turbine"), X, Y, 0);
 						Spot(ETCSpot::Bench, X, Y, 0, 300, -55, 180, TEXT("Console"));
 					}
@@ -635,11 +683,13 @@ namespace TCPlan
 			}
 			void Water()
 			{
-				for (double Y = Y0 + 200; Y < Y1 - 130; Y += 330)
+				for (double Y = Y0 + 200; Y < Y1 - 130; Y += bRoomy ? 360 : 330)
 				{
-					for (double X = X0 + 200; X < X1 - 130; X += 330)
+					for (double X = X0 + 200; X < X1 - 130; X += bRoomy ? 360 : 330)
 					{
-						if (Try(TEXT("Furniture/SM_Fur_WaterPump"), X, Y, 0, 105, 105, 30)) Spot(ETCSpot::Bench, X, Y, 0, 150, 20, 180, TEXT("Repair"));
+						// from the side where there is room for somebody
+						const int32 Side = bRoomy && X > X1 - 265 ? -1 : 1;
+						if (Try(TEXT("Furniture/SM_Fur_WaterPump"), X, Y, 0, 105, 105, 30)) Spot(ETCSpot::Bench, X, Y, 0, Side * 150, 20, Side > 0 ? 180.f : 0.f, TEXT("Repair"));
 					}
 				}
 				Posters(1);
@@ -679,11 +729,15 @@ namespace TCPlan
 			{
 				double X, Y;
 				float Yaw;
-				Put(TEXT("Furniture/SM_Fur_Rug"), CX(), CY(), 0, 0, 2);
-				if (Try(TEXT("Furniture/SM_Fur_Couchbed"), CX() - 40, CY() - 70, 90, 100, 36, 10)) Spot(ETCSpot::Client, CX() - 40, CY() - 70, 90, 5, 0, 180, TEXT("Wounded"), 44, 0, 70);
-				if (Try(TEXT("Furniture/SM_Fur_Armchair"), CX() + 95, CY() - 70, 180, 42, 44, 10)) Spot(ETCSpot::Counsel, CX() + 95, CY() - 70, 180, 8, 0, 0, TEXT("SitTalk"), 0, 60, 0);
+				// along the longer side, with a way past it
+				const float Turn = bRoomy && Rm.H > Rm.W ? 90.f : 0.f;
+				const FVector2D A = Rot(-40, -70, Turn), B = Rot(95, -70, Turn), Way = Rot(0, 95, Turn);
+				Put(TEXT("Furniture/SM_Fur_Rug"), CX(), CY(), Turn, 0, 2);
+				if (Try(TEXT("Furniture/SM_Fur_Couchbed"), CX() + A.X, CY() + A.Y, 90 + Turn, 100, 36, 10)) Spot(ETCSpot::Client, CX() + A.X, CY() + A.Y, 90 + Turn, 5, 0, 180, TEXT("Wounded"), 44, 0, 70);
+				if (Try(TEXT("Furniture/SM_Fur_Armchair"), CX() + B.X, CY() + B.Y, 180 + Turn, 42, 44, 10)) Spot(ETCSpot::Counsel, CX() + B.X, CY() + B.Y, 180 + Turn, 8, 0, 0, TEXT("SitTalk"), 0, 60, 0);
+				Keep(CX() + Way.X, CY() + Way.Y, 260, 62, Turn);
 				Wall(TEXT("Furniture/SM_Fur_Bookshelf"), 34, 122);
-				Wall(TEXT("Objects/SM_Obj_Plant"), 60, 60, true, 0);
+				Plant();
 				if (WallPos(150, 160, true, 20, X, Y, Yaw)) Desk(X - Rot(30, 0, Yaw).X, Y - Rot(30, 0, Yaw).Y, Yaw, ETCSpot::Counsel);
 				Posters(3);
 			}
@@ -735,11 +789,11 @@ namespace TCPlan
 				if (Rm.W >= 5)
 				{
 					Put(TEXT("Furniture/SM_Fur_Rug"), DX, CY() + 260, 90, 0, 2, 1.5f);
-					for (int32 s = -1; s <= 1; s += 2) for (int32 k = 0; k < 3; ++k) Try(TEXT("Objects/SM_Obj_Plant"), DX + s * 330, CY() - 60 + k * 270, 0, 30, 30, 0);
+					for (int32 s = -1; s <= 1; s += 2) for (int32 k = 0; k < 3; ++k) Try(TEXT("Objects/SM_Obj_Plant"), DX + s * 330, CY() - 60 + k * 270, 0, bRoomy ? 50 : 30, bRoomy ? 50 : 30, 0);
 					Hang(TEXT("Furniture/SM_Fur_WallScreen"), 360);
 				}
-				for (int32 i = 0; i < 6; ++i) Wall(TEXT("Objects/SM_Obj_Plant"), 60, 60, true, 0);
-				for (int32 i = 0; i < 2; ++i) if (Wall(TEXT("Objects/SM_Obj_Flag"), 60, 60, true, 0)) {}
+				for (int32 i = 0; i < 6; ++i) Plant();
+				for (int32 i = 0; i < 2; ++i) Flag();
 				for (int32 i = 0; i < 2; ++i) Wall(TEXT("Objects/SM_Obj_Vending"), 90, 100, false, 60);
 				double BX, BY;
 				float BYaw;
@@ -756,7 +810,7 @@ namespace TCPlan
 				for (int32 i = 0; i < N / 4; ++i)
 				{
 					const float K = Rng.FRand();
-					if (K < .28f) Wall(TEXT("Objects/SM_Obj_Plant"), 60, 60, true, 0);
+					if (K < .28f) Plant();
 					else if (K < .42f) Wall(TEXT("Furniture/SM_Fur_WaterCooler"), 40, 40, true, 60);
 					else if (K < .56f) Wall(TEXT("Furniture/SM_Fur_TrashBin"), 36, 36, true, 0);
 					else if (K < .70f) Wall(TEXT("Furniture/SM_Fur_FilingCabinet"), 66, 48, true, 60);
@@ -767,14 +821,27 @@ namespace TCPlan
 			}
 			void Site()
 			{
-				for (int32 i = 0; i < 2 + Rm.Area() / 2; ++i)
+				static const TCHAR* K[] = {TEXT("Objects/SM_Obj_Crate"), TEXT("Objects/SM_Obj_Barrel"), TEXT("Objects/SM_Obj_Barrier"), TEXT("Parts/SM_Part_Plank")};
+				const bool bX = Rm.W >= Rm.H, bLane = IsHall(Rm.Type) || Rm.W < 2 || Rm.H < 2;
+				if (bLane)
 				{
-					const double X = Rng.FRandRange(X0 + 90, X1 - 90), Y = Rng.FRandRange(Y0 + 90, Y1 - 90);
-					static const TCHAR* K[] = {TEXT("Objects/SM_Obj_Crate"), TEXT("Objects/SM_Obj_Barrel"), TEXT("Objects/SM_Obj_Barrier"), TEXT("Parts/SM_Part_Plank")};
-					Try(K[Rng.RandRange(0, 3)], X, Y, Rng.RandRange(0, 3) * 90.f, 60, 60, 20);
+					// narrow, or other rooms already open onto it: only along the walls
+					Block(CX(), CY(), bX ? (X1 - X0) * .5 - 1 : 65, bX ? 65 : (Y1 - Y0) * .5 - 1, 0, 2);
+					for (int32 i = 0; i < 1 + Rm.Area() / 2; ++i) Wall(K[1], 62, 62, true, 0);
+					Wall(TEXT("Objects/SM_Obj_Floodlight"), 120, 120, true, 0);
 				}
-				Try(TEXT("Objects/SM_Obj_Floodlight"), CX(), CY(), 45, 60, 60);
-				Spot(ETCSpot::Bench, CX(), CY(), 0, 150, 60, 180, TEXT("Repair"));
+				else
+				{
+					// far enough apart to walk between them, and nothing where the engineer stands
+					Block(CX() + 150, CY() + 60, 45, 45, 0, 2);
+					Try(TEXT("Objects/SM_Obj_Floodlight"), CX(), CY(), 45, 60, 60);
+					for (int32 i = 0, n = 0; i < 6 + Rm.Area() * 2 && n < 2 + Rm.Area() / 2; ++i)
+					{
+						const double X = Rng.FRandRange(X0 + 90, X1 - 90), Y = Rng.FRandRange(Y0 + 90, Y1 - 90);
+						n += Try(K[Rng.RandRange(0, 3)], X, Y, Rng.RandRange(0, 3) * 90.f, 60, 60, 145);
+					}
+				}
+				Spot(ETCSpot::Bench, CX(), CY(), bLane && !bX ? 90 : 0, 150, bLane ? 30 : 60, 180, TEXT("Repair"));
 			}
 			void Furnish()
 			{
@@ -817,7 +884,7 @@ namespace TCPlan
 						const double X = Rng.FRandRange(X0 + 90, X1 - 90), Y = Rng.FRandRange(Y0 + 90, Y1 - 90);
 						if (Free(X, Y, 40, 40, 0, 10))
 						{
-							Block(X, Y, 30, 30);
+							Block(X, Y, 30, 30, 0, 2);
 							Spot(ETCSpot::Stand, X, Y, 45.f * Rng.RandRange(0, 7), 0, 0, 0, n % 2 ? TEXT("Clipboard") : TEXT("CrossArms"));
 							++n;
 						}
@@ -825,6 +892,312 @@ namespace TCPlan
 				}
 			}
 		};
+	}
+
+	// ================================================================== walking through a plan
+	namespace
+	{
+		/** What a mesh puts in somebody's way: its collision boxes. */
+		struct FHurdle { FTransform T; FVector Half; };
+		const TArray<FHurdle>& Hurdles(const TCHAR* Mesh)
+		{
+			static TMap<const void*, TArray<FHurdle>> Known;
+			if (const TArray<FHurdle>* K = Known.Find(Mesh)) return *K;
+			TArray<FHurdle> L;
+			const UStaticMesh* M = TCCat::Mesh(Mesh);
+			if (const UBodySetup* B = M ? M->GetBodySetup() : nullptr)
+			{
+				for (const FKBoxElem& E : B->AggGeom.BoxElems) L.Add({E.GetTransform(), FVector(E.X, E.Y, E.Z) * .5});
+				for (const FKSphereElem& E : B->AggGeom.SphereElems) L.Add({E.GetTransform(), FVector(E.Radius)});
+				for (const FKSphylElem& E : B->AggGeom.SphylElems) L.Add({E.GetTransform(), FVector(E.Radius, E.Radius, E.Radius + E.Length * .5f)});
+				for (const FKConvexElem& E : B->AggGeom.ConvexElems) { const FTransform T = E.GetTransform(); L.Add({FTransform(T.GetRotation(), T.TransformPosition(E.ElemBox.GetCenter())), E.ElemBox.GetExtent()}); }
+			}
+			return Known.Add(Mesh, MoveTemp(L));
+		}
+
+		/** One floor on the same squares of 20 cm the walking mesh is made of, with everything that stands on it. */
+		struct FWalk
+		{
+			static constexpr double S = 20.0;
+			static constexpr int32 Per = int32(TC::Cell / S);
+			double X0, Y0, Z;
+			int32 NX, NY;
+			TArray<uint8> G;                                                 // 0 free, 1 in the way, 2 been there
+
+			FWalk(const FIntRect& B, int32 F) : X0(B.Min.X * C), Y0(B.Min.Y * C), Z(F * H), NX(B.Width() * Per), NY(B.Height() * Per) { G.Init(1, NX * NY); }
+			int32 Cx(double X) const { return FMath::FloorToInt32((X - X0) / S); }
+			int32 Cy(double Y) const { return FMath::FloorToInt32((Y - Y0) / S); }
+			bool In(int32 x, int32 y) const { return x >= 0 && y >= 0 && x < NX && y < NY; }
+			uint8 At(int32 x, int32 y) const { return In(x, y) ? G[y * NX + x] : 1; }
+			void Clear(const FTCRoom& Q)
+			{
+				const int32 A = Cx(Q.X * C), B = Cy(Q.Y * C);
+				for (int32 y = B; y < B + Q.H * Per; ++y) for (int32 x = A; x < A + Q.W * Per; ++x) if (In(x, y)) G[y * NX + x] = 0;
+			}
+			void Add(const FTransform& T, const FVector& Half)
+			{
+				const FVector P = T.GetLocation(), U = T.GetUnitAxis(EAxis::X), V = T.GetUnitAxis(EAxis::Y), W = T.GetUnitAxis(EAxis::Z);
+				const FVector E = (U * Half.X).GetAbs() + (V * Half.Y).GetAbs() + (W * Half.Z).GetAbs();
+				if (P.Z + E.Z < Z + 30.0 || P.Z - E.Z > Z + 155.0) return;          // a step, or high enough to walk under it
+				const bool bUpright = W.Z > .999;
+				const double Slack = S * .5 * (FMath::Abs(U.X) + FMath::Abs(U.Y)) - .6;
+				for (int32 y = FMath::Max(0, Cy(P.Y - E.Y + .6)); y <= FMath::Min(NY - 1, Cy(P.Y + E.Y - .6)); ++y)
+				{
+					for (int32 x = FMath::Max(0, Cx(P.X - E.X + .6)); x <= FMath::Min(NX - 1, Cx(P.X + E.X - .6)); ++x)
+					{
+						const double Dx = X0 + (x + .5) * S - P.X, Dy = Y0 + (y + .5) * S - P.Y;
+						if (bUpright && (FMath::Abs(Dx * U.X + Dy * U.Y) > Half.X + Slack || FMath::Abs(Dx * V.X + Dy * V.Y) > Half.Y + Slack)) continue;
+						G[y * NX + x] = 1;
+					}
+				}
+			}
+			/** Nobody can walk closer to anything than two squares: the same sum the engine does. */
+			void Shrink()
+			{
+				TArray<uint8> D;
+				D.Init(250, NX * NY);
+				for (int32 y = 0; y < NY; ++y) for (int32 x = 0; x < NX; ++x) if (At(x, y) || At(x - 1, y) || At(x + 1, y) || At(x, y - 1) || At(x, y + 1)) D[y * NX + x] = 0;
+				auto Take = [&](int32 x, int32 y, int32 dx, int32 dy, int32 Add) { if (In(x + dx, y + dy)) { uint8& Q = D[y * NX + x]; Q = uint8(FMath::Min(int32(Q), D[(y + dy) * NX + x + dx] + Add)); } };
+				for (int32 y = 0; y < NY; ++y) for (int32 x = 0; x < NX; ++x) { Take(x, y, -1, 0, 2); Take(x, y, -1, -1, 3); Take(x, y, 0, -1, 2); Take(x, y, 1, -1, 3); }
+				for (int32 y = NY - 1; y >= 0; --y) for (int32 x = NX - 1; x >= 0; --x) { Take(x, y, 1, 0, 2); Take(x, y, 1, 1, 3); Take(x, y, 0, 1, 2); Take(x, y, -1, 1, 3); }
+				for (int32 i = 0; i < G.Num(); ++i) if (D[i] < 4) G[i] = 1;
+			}
+			/** Two by two squares: the engine loses gaps that are only one square wide. */
+			bool Pair(int32 x, int32 y) const { return At(x, y) != 1 && At(x + 1, y) != 1 && At(x, y + 1) != 1 && At(x + 1, y + 1) != 1; }
+			void Flood(const FVector& P)
+			{
+				// the free place closest to this point
+				FIntPoint A(-1, -1);
+				double Best = 1e18;
+				const int32 Px = Cx(P.X), Py = Cy(P.Y);
+				for (int32 y = Py - 8; y <= Py + 8; ++y) for (int32 x = Px - 8; x <= Px + 8; ++x)
+				{
+					const double Q = FMath::Square(x - Px) + FMath::Square(y - Py);
+					if (Q < Best && Pair(x, y)) { Best = Q; A = FIntPoint(x, y); }
+				}
+				if (A.X < 0) return;
+				TBitArray<> Seen(false, NX * NY);
+				TArray<FIntPoint> Open = {A};
+				Seen[A.Y * NX + A.X] = true;
+				while (Open.Num())
+				{
+					const FIntPoint Q = Open.Pop(EAllowShrinking::No);
+					G[Q.Y * NX + Q.X] = G[Q.Y * NX + Q.X + 1] = G[(Q.Y + 1) * NX + Q.X] = G[(Q.Y + 1) * NX + Q.X + 1] = 2;
+					for (const FIntPoint& N : {FIntPoint(Q.X + 1, Q.Y), FIntPoint(Q.X - 1, Q.Y), FIntPoint(Q.X, Q.Y + 1), FIntPoint(Q.X, Q.Y - 1)})
+					{
+						if (!In(N.X, N.Y) || Seen[N.Y * NX + N.X] || !Pair(N.X, N.Y)) continue;
+						Seen[N.Y * NX + N.X] = true;
+						Open.Add(N);
+					}
+				}
+			}
+			bool Near(const FVector& P, double R) const
+			{
+				const int32 Px = Cx(P.X), Py = Cy(P.Y), K = FMath::CeilToInt32(R / S);
+				for (int32 y = Py - K; y <= Py + K; ++y) for (int32 x = Px - K; x <= Px + K; ++x) if (At(x, y) == 2 && FMath::Square(X0 + (x + .5) * S - P.X) + FMath::Square(Y0 + (y + .5) * S - P.Y) <= R * R) return true;
+				return false;
+			}
+			bool Been(double Xa, double Ya, double Xb, double Yb) const
+			{
+				for (int32 y = Cy(Ya); y <= Cy(Yb); ++y) for (int32 x = Cx(Xa); x <= Cx(Xb); ++x) if (At(x, y) == 2) return true;
+				return false;
+			}
+		};
+	}
+
+	/** Walks from the front door, or from the stairs, to every place on a floor, with the real size of everything that stands around. */
+	static void WalkFloor(const TArray<FTCRoom>& Rooms, const FTCLayout& L, int32 F, FTCPlanReport& Rep)
+	{
+		FIntRect Bd(1000, 1000, -1000, -1000);
+		for (const FTCRoom& Q : Rooms) if (Q.Floor == F) Bd = FIntRect(FMath::Min(Bd.Min.X, int32(Q.X)), FMath::Min(Bd.Min.Y, int32(Q.Y)), FMath::Max(Bd.Max.X, int32(Q.X) + Q.W), FMath::Max(Bd.Max.Y, int32(Q.Y) + Q.H));
+		if (Bd.Min.X >= Bd.Max.X) return;
+		FWalk W(Bd, F);
+		TMap<FIntPoint, int32> Of;
+		for (int32 r = 0; r < Rooms.Num(); ++r)
+		{
+			const FTCRoom& Q = Rooms[r];
+			if (Q.Floor != F) continue;
+			if (Q.Type != ETCRoom::Stairs) W.Clear(Q);
+			for (int32 y = Q.Y; y < Q.Y + Q.H; ++y) for (int32 x = Q.X; x < Q.X + Q.W; ++x) Of.Add(FIntPoint(x, y), r);
+		}
+		for (const FTCPiece& P : L.Pieces) if (P.Floor == F && P.Kind < 2) for (const FHurdle& K : Hurdles(P.Mesh)) W.Add(K.T * P.T, K.Half * P.T.GetScale3D());
+		W.Shrink();
+		// in through one front door; upstairs everybody arrives at the stairs
+		const FVector Stairs(500, 200, 0);
+		auto CellOf = [](const FVector& P) { return FIntPoint(FMath::FloorToInt32(P.X / C), FMath::FloorToInt32(P.Y / C)); };
+		if (F != 0) W.Flood(Stairs);
+		else
+		{
+			// rooms can be built around a front door until nobody gets to it from outside
+			TSet<FIntPoint> Outside;
+			TArray<FIntPoint> Todo = {FIntPoint(Bd.Min.X - 1, Bd.Min.Y - 1)};
+			while (Todo.Num())
+			{
+				const FIntPoint P = Todo.Pop(EAllowShrinking::No);
+				if (P.X < Bd.Min.X - 1 || P.Y < Bd.Min.Y - 1 || P.X > Bd.Max.X || P.Y > Bd.Max.Y || Of.Contains(P) || Outside.Contains(P)) continue;
+				Outside.Add(P);
+				for (const FIntPoint& N : {FIntPoint(1, 0), FIntPoint(-1, 0), FIntPoint(0, 1), FIntPoint(0, -1)}) Todo.Add(P + N);
+			}
+			for (const FTCDoorDef& D : L.Doors) if (D.Kind == 1 && Outside.Contains(CellOf(D.P + FVector(0, 100, 0))) && !W.Near(D.P - FVector(0, 130, 0), 60)) W.Flood(D.P - FVector(0, 130, 0));
+		}
+		if (!W.Near(Stairs, 120))
+		{
+			++Rep.Blocked;
+			for (const FTCRoom& Q : Rooms) if (Q.Floor == F && Q.Type == ETCRoom::Stairs) Rep.Hurt.AddUnique(Q.Id);
+			Rep.Notes.Add(TEXT("stairs"));
+		}
+		for (const uint32 Key : L.Ways)
+		{
+			int32 Fk, X, Y, Dir;
+			Unpack(Key, Fk, X, Y, Dir);
+			if (Fk != F) continue;
+			const int32 *A = Of.Find(FIntPoint(X, Y)), *B = Of.Find(Dir ? FIntPoint(X, Y + 1) : FIntPoint(X + 1, Y));
+			if (!A || !B || Rooms[*A].Type == ETCRoom::Stairs || Rooms[*B].Type == ETCRoom::Stairs) continue;
+			const double Ex = (X + (Dir ? .5 : 1.0)) * C, Ey = (Y + (Dir ? 1.0 : .5)) * C;
+			if (Dir ? W.Been(Ex - 185, Ey - 15, Ex + 185, Ey + 15) : W.Been(Ex - 15, Ey - 185, Ex + 15, Ey + 185)) continue;
+			++Rep.Blocked;
+			for (int32 r : {*A, *B}) { Rep.Cramped.AddUnique(Rooms[r].Id); Rep.Hurt.AddUnique(Rooms[r].Id); Rep.Barred.AddUnique(Rooms[r].Id); }
+			Rep.Notes.Add(FString::Printf(TEXT("%s-%s doorway"), TC::RoomName(Rooms[*A].Type), TC::RoomName(Rooms[*B].Type)));
+		}
+		for (const FTCRoom& Q : Rooms)
+		{
+			if (Q.Floor != F || Q.Type == ETCRoom::Stairs) continue;
+			int32 Been = 0, Cut = 0;
+			for (int32 y = W.Cy(Q.Y * C); y < W.Cy((Q.Y + Q.H) * C); ++y) for (int32 x = W.Cx(Q.X * C); x < W.Cx((Q.X + Q.W) * C); ++x) { const uint8 V = W.At(x, y); Been += V == 2; Cut += V == 0; }
+			if (Been == 0) { ++Rep.Blocked; Rep.Hurt.AddUnique(Q.Id); Rep.Barred.AddUnique(Q.Id); Rep.Notes.Add(FString::Printf(TEXT("%s not entered"), TC::RoomName(Q.Type))); }
+			// two square metres somebody could stand on, but nobody can get to
+			if (Been == 0 || Cut > 50) Rep.Cramped.AddUnique(Q.Id);
+			Rep.CutOff = FMath::Max(Rep.CutOff, float(Cut * W.S * W.S * 1e-4));
+		}
+		for (const FTCSpotDef& Q : L.Spots)
+		{
+			if (Q.Floor != F || !Of.Contains(CellOf(Q.P))) continue;           // the guards stand outside
+			++Rep.Places;
+			// at a sick bed the doctor steps in from the foot of it
+			const bool bBed = Q.Type == ETCSpot::Bed || Q.Type == ETCSpot::Patient || Q.Type == ETCSpot::Treat;
+			if (W.Near(Q.Entry, 75.0) || W.Near(Q.P, bBed ? 215.0 : 175.0)) continue;
+			++Rep.Lost;
+			Rep.Notes.Add(FString::Printf(TEXT("room %d spot %d"), Q.Room, int32(Q.Type)));
+			Rep.Cramped.AddUnique(Q.Room);
+			Rep.Hurt.AddUnique(Q.Room);
+		}
+		for (const FTCUseDef& Q : L.Uses)
+		{
+			if (FMath::FloorToInt32(Q.P.Z / H) != F || Q.Room == 0) continue;
+			++Rep.Places;
+			if (W.Near(Q.P, FMath::Max(175.f, Q.Radius))) continue;
+			++Rep.Lost;
+			Rep.Notes.Add(FString::Printf(TEXT("room %d use %d"), Q.Room, int32(Q.Type)));
+			Rep.Cramped.AddUnique(Q.Room);
+			Rep.Hurt.AddUnique(Q.Room);
+		}
+	}
+
+	/** Rooms that cannot be reached from the front door, across every floor. */
+	static int32 CountShut(const TArray<FTCRoom>& Rooms, const FTCLayout& L)
+	{
+		TMap<FIntVector, int32> M;
+		for (int32 r = 0; r < Rooms.Num(); ++r) for (int32 y = 0; y < Rooms[r].H; ++y) for (int32 x = 0; x < Rooms[r].W; ++x) M.Add(FIntVector(Rooms[r].X + x, Rooms[r].Y + y, Rooms[r].Floor), r);
+		TArray<FIntVector> Open;
+		TSet<FIntVector> Seen;
+		TSet<int32> Been;
+		for (const FTCDoorDef& D : L.Doors) if (D.Kind == 1) { int32 F, X, Y, Dir; Unpack(D.Edge, F, X, Y, Dir); for (const FIntVector& P : {FIntVector(X, Y, F), Dir ? FIntVector(X, Y + 1, F) : FIntVector(X + 1, Y, F)}) if (M.Contains(P)) { Open.Add(P); break; } }
+		if (Open.Num() == 0) return Rooms.Num();
+		while (Open.Num())
+		{
+			const FIntVector P = Open.Pop(EAllowShrinking::No);
+			if (Seen.Contains(P)) continue;
+			Seen.Add(P);
+			const int32 R = M[P];
+			Been.Add(R);
+			const bool bStairs = Rooms[R].Type == ETCRoom::Stairs;
+			auto Go = [&](const FIntVector& N, uint32 Key) { const int32* O = M.Find(N); if (O && !Seen.Contains(N) && ((*O == R && (!bStairs || (P.Y == 0 && N.Y == 0))) || L.Ways.Contains(Key))) Open.Add(N); };
+			Go(P + FIntVector(1, 0, 0), Edge(P.Z, P.X, P.Y, 0));
+			Go(P - FIntVector(1, 0, 0), Edge(P.Z, P.X - 1, P.Y, 0));
+			Go(P + FIntVector(0, 1, 0), Edge(P.Z, P.X, P.Y, 1));
+			Go(P - FIntVector(0, 1, 0), Edge(P.Z, P.X, P.Y - 1, 1));
+			if (bStairs && P.Y == 0) for (int32 d = -1; d <= 1; d += 2) { const FIntVector N = P + FIntVector(0, 0, d); const int32* O = M.Find(N); if (O && Rooms[*O].Type == ETCRoom::Stairs && !Seen.Contains(N)) Open.Add(N); }
+		}
+		return Rooms.Num() - Been.Num();
+	}
+
+	FTCPlanReport Walk(const TArray<FTCRoom>& Rooms, int32 F, int32 Seed, ETCOfficeType Type, int32 Layout, bool bNow)
+	{
+		TArray<FTCRoom> A = Rooms.FilterByPredicate([F](const FTCRoom& Q) { return Q.Floor == F; });
+		if (!bNow) for (FTCRoom& Q : A) Q.Built = 1.f;
+		FTCLayout Out;
+		FTCPlanReport Rep;
+		Build(A, {}, Seed, Type, false, Out, Layout);
+		WalkFloor(A, Out, F, Rep);
+		return Rep;
+	}
+
+	/** Tries other furniture in these rooms, until nothing is out of reach that was not before. */
+	static bool Rearrange(TArray<FTCRoom>& Rooms, TArray<int32> Todo, const TArray<int32>& Was, int32 Many, int32 F, int32 Seed, ETCOfficeType Type, int32 Layout)
+	{
+		auto Fresh = [&Was](const FTCPlanReport& Rep) { return Rep.Hurt.FilterByPredicate([&Was](int32 Id) { return !Was.Contains(Id); }); };
+		for (int32 Pass = 0; Pass < 4 && Todo.Num(); ++Pass)
+		{
+			for (int32 Id : Todo)
+			{
+				FTCRoom* Q = Rooms.FindByPredicate([Id](const FTCRoom& O) { return O.Id == Id; });
+				if (!Q || Q->Type == ETCRoom::Stairs) continue;
+				const uint8 Now = Q->Look;
+				uint8 Best = Now;
+				int32 Least = MAX_int32;
+				for (int32 k = 0; k < 16; ++k)
+				{
+					Q->Look = uint8((Now + k) % 16);
+					const FTCPlanReport Rep = Walk(Rooms, F, Seed, Type, Layout);
+					const int32 News = Fresh(Rep).Num();
+					if (News > Many) return false;
+					const bool bTight = Rep.Cramped.Contains(Id);
+					const int32 Faults = News * 1000 + Rep.Lost * 2 + bTight;
+					if (Faults < Least) { Least = Faults; Best = Q->Look; }
+					if (News == 0 && !bTight) break;
+				}
+				Q->Look = Best;
+			}
+			// a new door next door can move the furniture there
+			TArray<int32> Next = Fresh(Walk(Rooms, F, Seed, Type, Layout));
+			const bool bStuck = Next == Todo;
+			Todo = MoveTemp(Next);
+			if (bStuck) break;
+		}
+		return Todo.Num() == 0;
+	}
+
+	bool Settle(TArray<FTCRoom>& Rooms, const TArray<FTCRoom>& Before, int32 F, int32 Seed, ETCOfficeType Type, int32 Layout)
+	{
+		// what was in the way before is nobody's fault, but nothing new may be
+		const TArray<int32> Was = Walk(Before, F, Seed, Type, Layout).Hurt;
+		TArray<int32> Todo;
+		for (const FTCRoom& Q : Rooms) if (Q.Floor == F && !Before.ContainsByPredicate([&Q](const FTCRoom& O) { return O.Id == Q.Id; })) Todo.Add(Q.Id);
+		if (Todo.Num() == 0) Todo = Walk(Rooms, F, Seed, Type, Layout).Hurt.FilterByPredicate([&Was](int32 Id) { return !Was.Contains(Id); });
+		// furniture is never in the way of half a floor: then there is no way at all
+		return Rearrange(Rooms, Todo, Was, 8, F, Seed, Type, Layout);
+	}
+
+	bool Mend(TArray<FTCRoom>& Rooms, int32 Seed, ETCOfficeType Type, int32 Layout)
+	{
+		int32 Top = 0;
+		for (const FTCRoom& Q : Rooms) Top = FMath::Max(Top, int32(Q.Floor));
+		const TArray<FTCRoom> Before = Rooms;
+		bool bAll = true;
+		for (int32 F = Lowest(Rooms); F <= Top; ++F)
+		{
+			const FTCPlanReport Rep = Walk(Rooms, F, Seed, Type, Layout);
+			TArray<int32> Known;
+			if (Layout == 0) Known = Rep.Hurt.FilterByPredicate([&Rep](int32 Id) { return !Rep.Barred.Contains(Id); });
+			bAll &= Rearrange(Rooms, Layout ? Rep.Hurt : Rep.Barred, Known, MAX_int32, F, Seed, Type, Layout);
+		}
+		for (int32 i = 0; i < Rooms.Num(); ++i)
+		{
+			if (Rooms[i].Look == Before[i].Look) continue;
+			auto Count = [&](const TArray<FTCRoom>& L) { FTCLayout Out; Build(L, {}, Seed, Type, false, Out, Layout); int32 N = 0, Bd = 0; for (const FTCSpotDef& S : Out.Spots) if (S.Room == Rooms[i].Id) { ++N; Bd += S.Type == ETCSpot::Bed; } return FString::Printf(TEXT("%d places, %d beds"), N, Bd); };
+			UE_LOG(LogTC, Display, TEXT("New furniture for %s %dx%d on floor %d (%d -> %d): %s, now %s"), TC::RoomName(Rooms[i].Type), Rooms[i].W, Rooms[i].H, Rooms[i].Floor, Before[i].Look, Rooms[i].Look, *Count(Before), *Count(Rooms));
+		}
+		return bAll;
 	}
 
 	int32 Lowest(const TArray<FTCRoom>& Rooms)
@@ -835,10 +1208,12 @@ namespace TCPlan
 	}
 
 	// ------------------------------------------------------------------ starting plans
-	TArray<FTCRoom> Initial(ETCOfficeType Type, const FString& Spec, int32 Seed)
+	TArray<FTCRoom> Initial(ETCOfficeType Type, const FString& Spec, int32 Seed, int32 Layout)
 	{
 		using E = ETCRoom;
 		TArray<FTCRoom> A;
+		if (Layout) A = Random(Type, Spec, Seed, Layout);
+		if (A.Num()) return A;
 		FRandomStream Rng(Seed * 7919 + 13);
 		auto Fill = [&](int32 F, int32 X, int32 Y, int32 W, int32 Hh, TArray<TPair<E, int32>> Parts)
 		{
@@ -963,7 +1338,7 @@ namespace TCPlan
 	}
 
 	// ------------------------------------------------------------------ geometry
-	void Build(const TArray<FTCRoom>& Rooms, const TSet<uint32>& Broken, int32 Seed, ETCOfficeType Type, bool bSign, FTCLayout& Out)
+	void Build(const TArray<FTCRoom>& Rooms, const TSet<uint32>& Broken, int32 Seed, ETCOfficeType Type, bool bSign, FTCLayout& Out, int32 Layout, FTCPlanReport* Report)
 	{
 		using E = ETCRoom;
 		Out = FTCLayout();
@@ -1159,45 +1534,82 @@ namespace TCPlan
 				}
 			}
 
+			// ---- which corridors lead to the stairs or to the front door
+			TSet<int32> Open;
+			auto Join = [&](int32 From, TSet<int32>& Into)                // a corridor and all the others it runs into
+			{
+				TArray<int32> Todo;
+				auto Take = [&](int32 r) { if (IsHall(Rooms[r].Type) && !Into.Contains(r)) { Into.Add(r); Todo.Add(r); } };
+				Take(From);
+				while (Todo.Num()) { const int32 q = Todo.Pop(EAllowShrinking::No); for (const FEdge& Eg : Inner) { if (Eg.A == q) Take(Eg.B); else if (Eg.B == q) Take(Eg.A); } }
+			};
+			if (const int32* At = M.Find(FIntPoint(1, 0))) Join(*At, Open);
+			for (int32 r = 0; r < Rooms.Num(); ++r) if (Rooms[r].Floor == F && Rooms[r].Type == E::Lobby) Join(r, Open);
+			if (Open.Num() == 0) for (int32 r = 0; r < Rooms.Num(); ++r) if (Rooms[r].Floor == F) Join(r, Open);
+
 			// ---- which inner edges get doors
 			for (int32 i = 0; i < Inner.Num(); ++i)
 			{
 				const FEdge& Eg = Inner[i];
 				const E Ta = Rooms[Eg.A].Type, Tb = Rooms[Eg.B].Type;
 				if (Ta == E::Stairs || Tb == E::Stairs) continue;
-				if (IsHall(Tb) && !IsHall(Ta)) DoorCand.FindOrAdd(Eg.A).Add(i);
-				if (IsHall(Ta) && !IsHall(Tb)) DoorCand.FindOrAdd(Eg.B).Add(i);
+				if (!IsHall(Ta) && Open.Contains(Eg.B)) DoorCand.FindOrAdd(Eg.A).Add(i);
+				if (!IsHall(Tb) && Open.Contains(Eg.A)) DoorCand.FindOrAdd(Eg.B).Add(i);
 			}
 			TSet<int32> Doors;
 			TSet<int32> Reached;
 			for (int32 r = 0; r < Rooms.Num(); ++r)
 			{
 				if (Rooms[r].Floor != F) continue;
-				if (IsHall(Rooms[r].Type) || Rooms[r].Type == E::Stairs) { Reached.Add(r); continue; }
+				if (Rooms[r].Type == E::Stairs || Open.Contains(r)) Reached.Add(r);
+				if (Rooms[r].Type == E::Stairs || IsHall(Rooms[r].Type)) continue;
 				if (TArray<int32>* Cd = DoorCand.Find(r))
 				{
-					FRandomStream Rs(Seed + Rooms[r].Id * 31);
-					const int32 Mid = Cd->Num() / 2;
-					Doors.Add((*Cd)[Mid]);
-					if (Cd->Num() >= 5) Doors.Add((*Cd)[Rs.RandRange(0, 1) ? 0 : Cd->Num() - 1]);
+					if (Layout == 0 || F < 0)
+					{
+						FRandomStream Rs(Seed + Rooms[r].Id * 31);
+						const int32 Mid = Cd->Num() / 2;
+						Doors.Add((*Cd)[Mid]);
+						if (Cd->Num() >= 5) Doors.Add((*Cd)[Rs.RandRange(0, 1) ? 0 : Cd->Num() - 1]);
+					}
+					else
+					{
+						// anywhere along the corridor; big rooms get a second one as far away as possible
+						FRandomStream Rs(Seed + Rooms[r].Id * 31 + Layout * 17 + Rooms[r].Look * 101);
+						const int32 First = (*Cd)[Rs.RandRange(0, Cd->Num() - 1)];
+						Doors.Add(First);
+						if (Cd->Num() >= 5)
+						{
+							int32 Far = First;
+							for (int32 i : *Cd) if (FVector::DistSquared(Inner[i].P, Inner[First].P) > FVector::DistSquared(Inner[Far].P, Inner[First].P)) Far = i;
+							Doors.Add(Far);
+						}
+					}
 					Reached.Add(r);
 				}
 			}
-			for (int32 Pass = 0; Pass < 6; ++Pass)                       // rooms behind rooms
+			// rooms behind rooms, and corridors that touch nothing but rooms: everything gets a door to something that can be reached
+			for (bool bMore = true; bMore;)
 			{
+				bMore = false;
 				for (int32 r = 0; r < Rooms.Num(); ++r)
 				{
 					if (Rooms[r].Floor != F || Reached.Contains(r)) continue;
-					TArray<int32> Cd;
+					const bool bHallway = IsHall(Rooms[r].Type);
+					TArray<int32> Cd, Nicer;
 					for (int32 i = 0; i < Inner.Num(); ++i)
 					{
-						if ((Inner[i].A == r && Reached.Contains(Inner[i].B) && Rooms[Inner[i].B].Type != E::Stairs) || (Inner[i].B == r && Reached.Contains(Inner[i].A) && Rooms[Inner[i].A].Type != E::Stairs)) Cd.Add(i);
+						const int32 o = Inner[i].A == r ? Inner[i].B : Inner[i].B == r ? Inner[i].A : INDEX_NONE;
+						if (o == INDEX_NONE || !Reached.Contains(o) || Rooms[o].Type == E::Stairs) continue;
+						Cd.Add(i);
+						// rather from a corridor than from a room, and no way through the bunker if there is another one
+						if (bHallway ? Rooms[o].Type != E::Bunker : IsHall(Rooms[o].Type)) Nicer.Add(i);
 					}
-					if (Cd.Num())
-					{
-						Doors.Add(Cd[Cd.Num() / 2]);
-						Reached.Add(r);
-					}
+					if (Cd.Num() == 0) continue;
+					const TArray<int32>& L = Nicer.Num() ? Nicer : Cd;
+					Doors.Add(L[L.Num() / 2]);
+					if (bHallway) Join(r, Reached); else Reached.Add(r);
+					bMore = true;
 				}
 			}
 
@@ -1216,6 +1628,7 @@ namespace TCPlan
 					if (Co.X == 1 && Cs.X == 0 && Cs.Y == 0)
 					{
 						Kind = 4;                                        // open stairwell
+						Out.Ways.Add(Eg.Key);
 					}
 					else if (Co.X == 1 && Cs.X == 0 && Cs.Y == -1)
 					{
@@ -1231,10 +1644,12 @@ namespace TCPlan
 				else if (IsHall(Ra.Type) && IsHall(Rb.Type))
 				{
 					Kind = 4;
+					Out.Ways.Add(Eg.Key);
 				}
 				else if (Doors.Contains(i))
 				{
 					Kind = 3;
+					Out.Ways.Add(Eg.Key);
 					const E In0 = IsHall(Ra.Type) ? Rb.Type : Ra.Type;
 					if (F < 0)
 					{
@@ -1315,8 +1730,10 @@ namespace TCPlan
 		{
 			const FTCRoom& Q = Rooms[r];
 			if (Q.Type == E::Stairs) continue;
-			FBuilder Bd(Out, Q, Seed * 131 + Q.Id * 977 + int32(Q.Type) * 17);
+			FBuilder Bd(Out, Q, Seed * 131 + Q.Id * 977 + int32(Q.Type) * 17 + (Q.Floor >= 0 ? Layout * 613 : 0) + Q.Look * 7919);
 			Bd.Walls = RoomWalls[r];
+			// the stores and the bunker every office starts with stay as they always were
+			Bd.bRoomy = Q.Look > 0 || (Layout != 0 && (Q.Floor >= 0 || (Q.Type != E::Storage && Q.Type != E::Bunker)));
 			for (const FWall& W : Bd.Walls)
 			{
 				if (W.Kind == 3)
@@ -1373,6 +1790,11 @@ namespace TCPlan
 					}
 				}
 			}
+		}
+		if (Report)
+		{
+			Report->Shut = CountShut(Rooms, Out);
+			for (int32 F = 0; F <= Out.Highest; ++F) WalkFloor(Rooms, Out, F, *Report);
 		}
 	}
 }

@@ -5,6 +5,7 @@
 #include "TCGameInstance.h"
 #include "TCGameState.h"
 #include "TCMenu.h"
+#include "TCNames.h"
 #include "TCOffice.h"
 #include "TCPlayerController.h"
 #include "TCSave.h"
@@ -68,15 +69,25 @@ void ATCGameMode::NewWorld()
 	ATCGameState* GS = GetGameState<ATCGameState>();
 	const UTCTerrain* T = UTCTerrain::Get(this);
 	GS->SetTotalHours(24.f + 8.5f);
+	// rooms, names and what is in store are rolled anew for every world
+	int32 Seed = 0;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("-TCSeed="), Seed) || Seed == 0) Seed = FMath::RandRange(1, 2000000000);
+	FRandomStream Dice(Seed);
+	TArray<FString> Taken;
+	for (int32 i = 0; T && i < T->Sites.Num(); ++i) Taken.Add(T->Sites[i].Name);
+	const double T0 = FPlatformTime::Seconds();
 	for (int32 i = 0; T && i < T->Sites.Num(); ++i)
 	{
 		const FTCSiteDef& S = T->Sites[i];
-		const FVector At(FMath::RoundToDouble(S.Location.X / 200) * 200, FMath::RoundToDouble(S.Location.Y / 200) * 200, S.Location.Z + 20);
+		const FVector At = ATCOffice::Footing(S.Location);
 		ATCOffice* O = GetWorld()->SpawnActor<ATCOffice>(At, FRotator::ZeroRotator);
 		const ETCOfficeType Ty = S.Type == TEXT("HQ") ? ETCOfficeType::HQ : S.Type == TEXT("Bustling") ? ETCOfficeType::Bustling : S.Type == TEXT("Struggling") ? ETCOfficeType::Struggling : S.Type == TEXT("Military") ? ETCOfficeType::Military : ETCOfficeType::Abandoned;
-		O->Setup(i, S.Name, Ty, S.Specialty, S.Population);
+		const int32 Layout = Dice.RandRange(1, 999999);
+		const FString Name = TCNames::Office(S.Type, S.Specialty, Dice, Taken);
+		O->Setup(i, GS->Rules.bOriginalNames ? S.Name : Name, Ty, S.Specialty, S.Population, Layout);
 		if (!GS->Offices.Contains(O)) GS->Offices.Add(O);
 	}
+	UE_LOG(LogTC, Display, TEXT("New world, seed %d: offices planned in %.0f ms"), Seed, (FPlatformTime::Seconds() - T0) * 1000.0);
 	// what the first weeks left on the roof and in the yard
 	if (ATCOffice* H = GS->HQ())
 	{

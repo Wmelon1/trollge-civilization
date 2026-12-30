@@ -2,6 +2,7 @@
 #include "TCCatalog.h"
 #include "TCCharacter.h"
 #include "TCCommand.h"
+#include "TCConvoy.h"
 #include "TCGameState.h"
 #include "TCNpc.h"
 #include "TCOffice.h"
@@ -126,7 +127,7 @@ namespace
 		if (P.Role == ETCRole::MilitaryDirector) O.Append({TEXT("Threat report"), TEXT("Gather a squad for me"), TEXT("Sound the alarm")});
 		if (P.Role == ETCRole::Counselor) O.Add(TEXT("I need to talk"));
 		if (P.Role == ETCRole::Cook) O.Add(TEXT("I'm hungry"));
-		if (P.Role == ETCRole::RadioOperator) O.Append({TEXT("Who is out there?"), TEXT("Any calls for help?")});
+		if (P.Role == ETCRole::RadioOperator) O.Append({TEXT("Who is out there?"), TEXT("Any calls for help?"), TEXT("Where are our transports?")});
 		if (TC::IsCombatRole(P.Role)) O.Append({P.Squad ? TEXT("Leave the squad") : TEXT("Join my squad"), TEXT("Guard this place"), TEXT("Patrol here"), TEXT("Take us home")});
 		if (P.Role == ETCRole::Civilian) O.Append({TEXT("Become a soldier"), TEXT("Become an engineer"), TEXT("Become a farmer"), TEXT("Become a researcher")});
 		O.Append({P.Order == ETCTask::Follow ? TEXT("Stop following me") : TEXT("Follow me"), P.Order != ETCTask::Idle || P.OrderRoom != ETCRoom::None ? TEXT("Go back to your routine") : TEXT("Wait here"), TEXT("How are you?"), TEXT("Who are you?"), TEXT("Goodbye")});
@@ -405,6 +406,18 @@ FString TCDialogue::Reply(ATCNpc* N, ATCCharacter* Who, const FString& Raw, TArr
 		return Done(FString::Printf(TEXT("Closest hostile: %d meters to the %s. %d of them within a kilometer. We have %d rifles and %.0f points of firepower on the roof."), int32(D.Size2D() / 100), Dir[(FMath::RoundToInt32(FMath::RadiansToDegrees(FMath::Atan2(D.Y, D.X)) / 45.f) + 8) % 8], GS->Trolls->CountNear(Home->GetActorLocation(), 100000.f, true), Home->CountRole(ETCRole::Soldier) + Home->CountRole(ETCRole::Guard), Home->Stats.Protection));
 	}
 	if (Any(T, {TEXT("wounded")})) return Done(Home->Stats.Wounded ? FString::Printf(TEXT("%d. I'm doing what I can with %d doses of medicine."), Home->Stats.Wounded, int32(Home->Stock[ETCRes::Medicine])) : TEXT("None. Knock on wood. Real wood, if you find any."));
+	if (Any(T, {TEXT("transport"), TEXT("convoy"), TEXT("deliver"), TEXT("supply truck")}))
+	{
+		FString S;
+		int32 K = 0;
+		for (const FTCHaul& H : GS->Hauls)
+		{
+			if (!H.bOurs || H.Step == ETCHaulStep::Done || ++K > 3) continue;
+			const int32 I = H.From == 0 ? H.To : H.From;
+			S += FString::Printf(TEXT(" %s %s %s: %s."), *TC::Goods(H.Load), H.Receiver() == 0 ? TEXT("from") : TEXT("for"), GS->Offices.IsValidIndex(I) && GS->Offices[I] ? *GS->Offices[I]->OfficeName : TEXT("somewhere"), *UTCConvoys::Describe(N, H));
+		}
+		return Done(K == 0 ? FString(TEXT("None of ours is out right now. The road is all yours.")) : K == 1 ? TEXT("One of them.") + S : FString::Printf(TEXT("%d of them."), K) + S);
+	}
 	if (Any(T, {TEXT("out there"), TEXT("other offices"), TEXT("calls for help")}))
 	{
 		FString S;
@@ -412,6 +425,7 @@ FString TCDialogue::Reply(ATCNpc* N, ATCCharacter* Who, const FString& Raw, TArr
 		FString Help;
 		for (const ATCOffice* O : GS->Offices) if (O && !O->IsHQ() && O->bKnown && O->bAlarm) Help = O->OfficeName;
 		if (!Help.IsEmpty()) return Done(FString::Printf(TEXT("%s is under attack right now. I can hear it in the background."), *Help));
+		if (T.Contains(TEXT("help"))) for (const ATCOffice* O : GS->Offices) if (O && !O->IsHQ() && O->bKnown && O->Stats.Pop > 0 && !O->Shortages().IsEmpty()) return Done(FString::Printf(TEXT("%s is short of %s. They would remember a gift."), *O->OfficeName, *O->Shortages()));
 		return Done(S.IsEmpty() ? TEXT("Nobody yet. With a radio tower on the roof I could reach them all.") : FString::Printf(TEXT("We have had contact with: %s."), *S));
 	}
 	if (Any(T, {TEXT("researching"), TEXT("working on"), TEXT("progress")}) || (T.StartsWith(TEXT("research")) && T.Len() < 10))

@@ -75,6 +75,12 @@ namespace TC
 		if (A < 10.f && A > 0.f && FMath::Abs(V - FMath::RoundToFloat(V)) > .05f) return FString::Printf(TEXT("%.1f"), V);
 		return FString::Printf(TEXT("%d"), FMath::RoundToInt(V));
 	}
+	FString Goods(const FTCStock& S)
+	{
+		FString T;
+		for (int32 i = 0; i < 8; ++i) if (S.V[i] >= .5f) T += FString::Printf(TEXT("%s%s %s"), T.IsEmpty() ? TEXT("") : TEXT(", "), *Num(S.V[i]), *FString(ResName(ETCRes(i))).ToLower());
+		return T;
+	}
 	bool IsCombatRole(ETCRole R)
 	{
 		return R == ETCRole::Guard || R == ETCRole::Soldier || R == ETCRole::Supersoldier || R == ETCRole::MilitaryDirector;

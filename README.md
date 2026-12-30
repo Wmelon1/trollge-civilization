@@ -17,12 +17,14 @@ More pictures are in `Docs/Screenshots`.
 
 ## Start playing
 
-1. Download the zip from this repository's [Releases](../../releases) page (Windows, 64 bit).
+1. Download the zip from the [latest release](../../releases/latest) (Windows, 64 bit).
 2. Unpack it into a folder and start `TrollgeCivilization.exe`.
 
-There are two downloads. Take the normal one, marked *Latest*. The other one, **DLSS beta (experimental)**, is for people with an NVIDIA RTX card who want to try DLSS and Frame Generation, see [Graphics and speed](#graphics-and-speed).
+You need a graphics card with DirectX 12. On an NVIDIA RTX card the game also offers DLSS and Frame Generation, see [Graphics and speed](#graphics-and-speed). It was built and measured on an RTX 5070 Ti Laptop; on weaker cards start with *Quality: Low* or *Medium*.
 
-You need a graphics card with DirectX 12. The game was built and measured on an RTX 5070 Ti Laptop; on weaker cards start with *Quality: Low* or *Medium*.
+To play together over LAN, everybody needs the same version of the game.
+
+Every new world is different: the rooms and corridors of every office are rolled anew, and so are the names of the offices. If you prefer Northgate, Harlow and Fort Kessler, choose *The original ones* when you create the world.
 
 In the menu choose *Play* for a solo world, *Host a LAN game* to let others in, or *Join a LAN game* to find a host on your network (or type the address shown in the host's pause menu). The first time, Windows or your antivirus program may ask whether the game may use the network: allow it on both computers, otherwise the list stays empty. Worlds save themselves every few minutes and whenever you quit. While a world is closed, the staff keep working: when you come back you get a report of what happened.
 
@@ -50,14 +52,15 @@ Sirens, red light, civilians run to the bunker, guards and soldiers go to the do
 ## What you do
 
 - **Keep the office alive.** Food, water, medicine, materials, ammo, power, money, sanity and the condition of the building itself. Everybody has needs: you, every inhabitant and the building.
-- **Lead people.** Walk up to anyone and press **E**. Pick an answer or type what you want in your own words, for example *"make 3 soldiers"*, *"send four guards to the roof"*, *"build a lab"*, *"research lasers"*, *"form a phalanx"*, *"drive us to Northgate"*, *"how is everyone doing?"* or *"dance"*.
+- **Lead people.** Walk up to anyone and press **E**. Pick an answer or type what you want in your own words, for example *"make 3 soldiers"*, *"send four guards to the roof"*, *"build a lab"*, *"research lasers"*, *"form a phalanx"*, *"drive us to Larkmere"*, *"how is everyone doing?"* or *"dance"*.
 - **Let the staff decide, or do it yourself.** On the tablet you choose what they may do alone: give people jobs, build rooms, take in survivors, defend, choose research.
 - **Build on the roof and in the yard.** The manipulation gun (**8**) places about 190 different objects: turrets, power, greenhouses, radio towers, furniture, trees, office walls and basic parts in 30 finishes, on a grid or completely free.
 - **Tie things together.** The rope gun (**9**) shoots a grapple at one thing and then at another: ground, walls, objects, vehicles, people, Trollge. A real rope holds them together. See below.
-- **Grow the building.** Tablet > Office: drag to order rooms, make the building wider, and dig as many basement levels as you like. Above ground there are two floors.
+- **Grow the building.** Tablet > Office: drag to order rooms, right-click to clear one, make the building wider, and dig as many basement levels as you like. Above ground there are two floors. A room that would shut off another one, or the front door, is refused.
 - **Research** 60 projects in seven branches, up to supersoldiers, attack helicopters, the hovership and four superweapons.
 - **Command squads.** Gather soldiers and guards, choose phalanx, line, column, wedge, circle or loose order, load them into vehicles, or send them on missions alone.
 - **Find the others.** Build a radio tower to reach twelve more offices. Trade, ask for help, send aid, plan joint missions, or drive and fly there. They live their own lives and can fall. Ruins can be searched and reclaimed.
+- **Move supplies by road.** Nothing arrives by magic: soldiers board a vehicle, load up, drive to the other office, unload and drive back. Whether they make it depends on what they meet on the way.
 
 ## How to progress
 
@@ -78,13 +81,15 @@ There is no scripted ending. You start with 80 people and a few dozen Trollge, a
 - Keep Engineers and materials. The building wears down, and raids break walls.
 - Place the first turrets and make sure the basement has a **Bunker** for everybody.
 - Use the **Field Scanner** on every new Trollge. Rarer phases give much more research, and sometimes an ink sample.
+- Order a **Supply Truck** as soon as you can afford it. The three vehicles you start with carry 360 supplies together, the truck alone carries 600, and it survives more on the road.
 
 ### 3. Days 4 to 7: Tangled ones and the first real raids
 
 - From day four Tangled ones appear by themselves. Get *Heavy Weapons*, *Explosive Ordnance* and *Automatic Cannons*.
 - *Ink Anatomy* and *Containment Protocols* unlock the net gun. Living specimens in Containment keep producing **ink samples**, and the later projects need them.
 - Gather a squad (**L**), take the Humvee and accept missions. Scavenging and hunting pay for the next steps.
-- Trade and send gifts by radio. The better another office likes you, the more it does for you.
+- Trade and send gifts by radio. The better another office likes you, the more it does for you. Look at the road first: the radio page says how many hostile Trollge were seen on it.
+- Clear the roads you use. Packs that nobody has seen are what kills transports; a *Radar Dome* sees them from 2.5 km away.
 
 ### 4. From the second week: adapt
 
@@ -151,14 +156,15 @@ You carry up to nine at once and choose them at a weapon rack.
 
 ### Vehicles
 
-| Vehicle | Good for |
-|---|---|
-| Quad Bike, Pickup Truck, Humvee | Scouting and small trips. One of each is parked at the entrance. |
-| Ambulance, Armored Bus, Supply Truck | Healing on the way, 24 people at once, more loot from scavenging |
-| Stryker APC, Abrams Tank | Fighting (*Armored Vehicles*) |
-| Recon Drone | Shows every Trollge near it on the map (*Recon Drones*) |
-| Transport and Attack Helicopter | The fast way to other offices, and hordes (*Aviation*, *Attack Aviation*) |
-| Hovership "Leviathan" | Thirty soldiers, anywhere (*Anti-Gravity*) |
+| Vehicle | Good for | Supplies it carries |
+|---|---|---|
+| Quad Bike, Pickup Truck, Humvee | Scouting and small trips. One of each is parked at the entrance. | 40, 200, 120 |
+| Ambulance, Armored Bus | Healing on the way, 24 people at once | 160, 400 |
+| Supply Truck | The backbone of every supply transport | 600 |
+| Stryker APC, Abrams Tank | Fighting (*Armored Vehicles*) | 250, none |
+| Recon Drone | Shows every Trollge near it on the map (*Recon Drones*) | none |
+| Transport and Attack Helicopter | The fast way to other offices, and hordes (*Aviation*, *Attack Aviation*) | 500, none |
+| Hovership "Leviathan" | Thirty soldiers, anywhere (*Anti-Gravity*) | 3,000 |
 
 ### Missions
 
@@ -176,6 +182,24 @@ Lead them yourself, or send a squad of at least three and see the odds first.
 
 They trade, farm, research, heal or fight, and three are ruins at the start. By radio you can ask how they are, buy and sell, send gifts, ask for aid, call reinforcements, invite people or attack together. For aid, joint attacks and soldiers they have to like you enough: gifts, trade and supply runs help.
 
+### Supply transports
+
+| | |
+|---|---|
+| ![A pack stops a supply truck](Docs/Screenshots/25_transports.jpg) | ![Transports on the tablet](Docs/Screenshots/26_transports_tablet.jpg) |
+
+Everything you buy, sell, give away or ask for travels by road.
+
+- **Who drives:** whoever sends something brings it. Soldiers or guards walk to a free vehicle, load it, drive there, unload and drive home. When you order more than the other office can carry, your own vehicles fetch the rest.
+- **Room:** every vehicle holds a limited amount. An order that does not fit is refused: send less, or get bigger or more vehicles.
+- **Payment:** goods and money are set aside when you order and change hands on arrival. You do not pay for what never arrives.
+- **Danger:** when three or more hostile Trollge were seen on the road, or a Tangled one, a transport waits at home until the way is clear. You can send yours anyway. Nobody can see everything, though: angry ones like to gather at the roads, and a pack that nobody has noticed can catch a transport. The crew shoots back and drives through a few of them, but a big pack hangs on to the vehicle until it stops, and a Tangled one leaps right in front of it. A pickup lives much shorter than a truck. Helicopters avoid the road.
+- **Word gets around:** once a transport was attacked somewhere, the others know about that stretch of road for some hours and stay at home while the pack is still there. Drive out and clear it, or wait.
+- **Losses:** when a vehicle is destroyed, part of its load stays beside the wreck, and whoever gets there first can take it. The crew fights on foot and walks home.
+- **The others:** offices also send supplies to each other, but only when one of them runs short, because a pipe burst, food spoiled or people fell ill. On some days the roads are empty, on others they are busy.
+
+*Tablet > Transports* shows every trip, lets you call one off, and tells you which of your vehicles soldiers may take. The map shows them on their roads. You can ride along, escort them, or take the wheel yourself. When you visit another office in your own vehicle, what you buy there is loaded into it at once.
+
 ### Superweapons
 
 Build the device on the roof, give it power, then aim with the Command Designator.
@@ -190,6 +214,8 @@ Build the device on the roof, give it power, then aim with the Command Designato
 A Superweapon Lab halves these times.
 
 ### World
+
+Every world has its own offices: the building shells and their places on the map stay the same, but rooms, corridors, doors and furniture are random, and every room can be reached. The reception is always behind the front doors, the stairs are in the middle, wounded people, workshops and stores are on the ground floor, and most beds and the command room are upstairs. The basement is yours to dig. Worlds from older versions keep the rooms they have; only offices you have never visited get new ones.
 
 A map of about 8 x 8 km with hills, lakes, forests and roads, day and night, rain, storms, and from day four on black ink rain in which Trollge multiply five times as fast. They are also busier at night.
 
@@ -260,7 +286,7 @@ All keys can be changed in the settings.
 
 Everything solid is Nanite. Lighting is Lumen with virtual shadow maps. If the game is slow, lower *Quality* first; the highest Trollge population can be lowered when you create a world.
 
-**The normal download has no DLSS and no Frame Generation**, because NVIDIA's plugin for Unreal 5.9 is still a beta that is not meant for released games. The separate download *DLSS beta (experimental)* has them, and so has the game if you [build it yourself](#building-from-source) with the plugin. On an NVIDIA RTX card the settings then also offer:
+On an NVIDIA RTX card the settings also offer DLSS, Frame Generation and more. They come from NVIDIA's plugin for Unreal 5.9, which is still a **beta**. If the picture looks wrong or the game crashes, switch off Frame Generation first, then DLSS.
 
 | | |
 |---|---|
@@ -285,7 +311,7 @@ Measured on an RTX 5070 Ti Laptop at 2560 x 1440, *Epic*, in front of the office
 
 For fighting, *High* with Frame Generation on *Auto* is the better mix on such a computer: almost as smooth, and the controls answer faster.
 
-**F3** shows both numbers. Frame Generation needs *Hardware-accelerated GPU scheduling* (Windows settings > System > Display > Graphics); the settings page says so if it is off. Every other graphics card uses Unreal's own upscaler with the *Render resolution* slider.
+The settings have an **FPS counter** for the corner of the screen; with Frame Generation it shows both numbers. **F3** shows more. Frame Generation needs *Hardware-accelerated GPU scheduling* (Windows settings > System > Display > Graphics); the settings page says so if it is off. Every other graphics card uses Unreal's own upscaler with the *Render resolution* slider.
 
 ## Building from source
 
@@ -317,4 +343,4 @@ DLSS, DLAA, Ray Reconstruction, Frame Generation and Reflex come from NVIDIA's p
 - The plugins are not part of the repository and must not be published in one. On a new computer download the package for Unreal 5.9 from <https://developer.nvidia.com/rtx/dlss> and run `powershell -ExecutionPolicy Bypass -File Plugins\Install-NVIDIA.ps1 -Zip <the zip>`. Without them the game builds and runs, just without these settings.
 - A finished game may contain them. It must then show the name NVIDIA RTX™ on the splash screen and in the credits (the build takes care of both).
 - Before a commercial release NVIDIA must be told: <https://developer.nvidia.com/sw-notification>.
-- The version used here (8.9.1) is a beta that NVIDIA made for a preview of Unreal 5.9 and does not recommend for released games. Therefore the normal download is built without it, and the one with it is marked as experimental. Replace it when the final one is out.
+- The version used here (8.9.1) is a beta that NVIDIA made for a preview of Unreal 5.9 and does not recommend for released games. The official download contains it anyway since version 0.2.0. Replace it when the final one is out.

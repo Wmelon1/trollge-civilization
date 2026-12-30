@@ -26,6 +26,7 @@ struct FTCSavedOffice
 	UPROPERTY() TArray<FTCPerson> People;
 	UPROPERTY() int32 NextPerson = 1;
 	UPROPERTY() bool bRuinSearched = false;
+	UPROPERTY() int32 Layout = 0;
 };
 
 USTRUCT()
@@ -49,6 +50,22 @@ struct FTCSavedVehicle
 	UPROPERTY() FVector At = FVector::ZeroVector;
 	UPROPERTY() float Yaw = 0.f;
 	UPROPERTY() float Hp = 1.f;
+	/** Office that owns it, 0 = ours. */
+	UPROPERTY() int32 Base = 0;
+	UPROPERTY() bool bForWork = true;
+	UPROPERTY() FTCStock Cargo;
+};
+
+/** Supplies lying around: in ruins, beside wrecks. */
+USTRUCT()
+struct FTCSavedLoot
+{
+	GENERATED_BODY()
+	UPROPERTY() FVector At = FVector::ZeroVector;
+	UPROPERTY() float Yaw = 0.f;
+	UPROPERTY() FTCStock Content;
+	UPROPERTY() int32 Mission = 0;
+	UPROPERTY() uint8 Look = 0;
 };
 
 /** A rope between two of: a place, a saved object, a saved vehicle, an inhabitant. */
@@ -128,7 +145,7 @@ class UTCSaveGame : public USaveGame
 {
 	GENERATED_BODY()
 public:
-	/** 2: ropes, and the rope gun in every bag. */
+	/** 2: ropes, and the rope gun in every bag. 3: supply transports, vehicles of other offices, random floor plans, loot. */
 	UPROPERTY() int32 Version = 1;
 	UPROPERTY() FDateTime When;
 	UPROPERTY() FTCRules Rules;
@@ -152,9 +169,16 @@ public:
 	UPROPERTY() TArray<FTCSavedPlayer> Players;
 	UPROPERTY() TArray<FTCSquad> Squads;
 	UPROPERTY() TArray<FTCMission> Missions;
+	UPROPERTY() TArray<FTCHaul> Hauls;
+	UPROPERTY() TArray<FTCSavedLoot> Loot;
+	UPROPERTY() bool bFleets = false;
+	UPROPERTY() int32 HaulsDone = 0;
+	UPROPERTY() int32 HaulsLost = 0;
 	UPROPERTY() TArray<FTCAlertMsg> Log;
 
 	static bool Store(UWorld* W, const FString& Slot);
+	/** The staff goes on while nobody plays. */
+	void Away(UWorld* W, float Hours);
 	static bool Load(UWorld* W, const FString& Slot);
 	/** Restores a returning Director's body and bag. */
 	static void Welcome(class ATCCharacter* C);
@@ -164,5 +188,4 @@ public:
 	static void Forget();
 
 private:
-	void Away(UWorld* W, float Hours);
 };

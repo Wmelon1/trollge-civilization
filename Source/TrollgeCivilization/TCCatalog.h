@@ -85,6 +85,10 @@ struct FTCVehicleDef
 	FVector Rotor = FVector::ZeroVector;
 	FVector TailRotor = FVector::ZeroVector;
 	FName Engine = TEXT("EngineTruck");
+	/** Supplies it can carry; 0 = none. */
+	float Cargo = 0.f;
+	/** Where the load shows: x, y, z and size of a crate, in metres. */
+	TArray<FVector4f> Crates;
 };
 
 enum class ETCFunc : uint8

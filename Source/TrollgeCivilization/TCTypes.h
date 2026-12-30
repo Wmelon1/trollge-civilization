@@ -220,6 +220,15 @@ struct FTCStock
 		}
 		return true;
 	}
+	/** Room it takes on a vehicle: one unit per item, money hardly any, electricity does not travel. */
+	float Bulk() const { return V[0] * .02f + V[1] + V[2] + V[3] + V[4] + V[5] + V[7]; }
+	/** Part of everything. */
+	FTCStock Share(float K) const
+	{
+		FTCStock S;
+		for (int32 i = 0; i < 8; ++i) S.V[i] = V[i] * K;
+		return S;
+	}
 };
 
 /** One room of an office floor plan, in building cells. Floor 0/1 are above ground, negatives are basements. */
@@ -237,6 +246,8 @@ struct FTCRoom
 	UPROPERTY() uint8 H = 1;
 	/** 0..1 while under construction. */
 	UPROPERTY() float Built = 1.f;
+	/** Which arrangement of furniture and doors: the planner tries the next one when somebody could not get through. */
+	UPROPERTY() uint8 Look = 0;
 
 	bool Contains(int32 CX, int32 CY) const { return CX >= X && CY >= Y && CX < X + W && CY < Y + H; }
 	int32 Area() const { return int32(W) * int32(H); }
@@ -290,5 +301,7 @@ namespace TC
 	const TCHAR* OfficeTypeName(ETCOfficeType T);
 	FLinearColor AlertColor(ETCAlert A);
 	FString Num(float V);
+	/** "120 food, 40 water". */
+	FString Goods(const FTCStock& S);
 	bool IsCombatRole(ETCRole R);
 }

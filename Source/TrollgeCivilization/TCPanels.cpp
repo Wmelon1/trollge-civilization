@@ -3,6 +3,7 @@
 #include "TCCatalog.h"
 #include "TCCharacter.h"
 #include "TCCommand.h"
+#include "TCConvoy.h"
 #include "TCGameInstance.h"
 #include "TCHud.h"
 #include "TCNpc.h"
@@ -11,6 +12,7 @@
 #include "TCSave.h"
 #include "TCSettings.h"
 #include "TCStyle.h"
+#include "TCTerrain.h"
 #include "TCTrollge.h"
 #include "TCVehicle.h"
 #include "Engine/World.h"
@@ -94,7 +96,7 @@ void STCRoot::Rebuild()
 TSharedRef<SWidget> STCRoot::Tablet()
 {
 	ATCPlayerController* PC = Owner.Get();
-	static const TCHAR* Names[] = {TEXT("Overview"), TEXT("People"), TEXT("Research"), TEXT("Office"), TEXT("Map"), TEXT("Squads"), TEXT("Missions"), TEXT("Radio"), TEXT("Vehicles"), TEXT("Log")};
+	static const TCHAR* Names[] = {TEXT("Overview"), TEXT("People"), TEXT("Research"), TEXT("Office"), TEXT("Map"), TEXT("Squads"), TEXT("Missions"), TEXT("Radio"), TEXT("Transports"), TEXT("Vehicles"), TEXT("Log")};
 	TSharedRef<SVerticalBox> Nav = VBOX;
 	Nav->AddSlot().AutoHeight().Padding(6, 4, 0, 18)[Text(TEXT("DIRECTOR"), 15, Accent, true)];
 	for (int32 i = 0; i < int32(ETCTab::Count); ++i)
@@ -123,6 +125,7 @@ TSharedRef<SWidget> STCRoot::Tablet()
 	case ETCTab::Squads: Body = TabSquads(); break;
 	case ETCTab::Missions: Body = TabMissions(); break;
 	case ETCTab::Radio: Body = TabRadio(); break;
+	case ETCTab::Transports: Body = TabTransports(); break;
 	case ETCTab::Vehicles: Body = TabVehicles(); break;
 	default: Body = TabLog(); break;
 	}
@@ -274,7 +277,7 @@ TSharedRef<SWidget> STCRoot::TabPeople()
 						return SNew(SBorder).BorderImage(Box(Ink, 6.f, Line, 1.f)).Padding(6)[M];
 					});
 				TSharedRef<SWidget> Sq = SNew(SComboButton).ButtonStyle(&Button()).HasDownArrow(false).IsFocusable(false).ContentPadding(FMargin(3, 0))
-					.ButtonContent()[Live([PC, P] { const FTCSquad* S = ATCGameState::Get(PC)->Squad(P->Squad); return S ? S->Name : FString(TEXT("none")); }, 11)]
+					.ButtonContent()[Live([PC, P] { const FTCSquad* S = ATCGameState::Get(PC)->Squad(P->Squad); return P->bRoad ? FString(TEXT("transport")) : S ? S->Name : FString(TEXT("none")); }, 11)]
 					.OnGetMenuContent_Lambda([PC, P]() -> TSharedRef<SWidget>
 					{
 						TSharedRef<SVerticalBox> M = VBOX;
@@ -634,11 +637,33 @@ int32 STCMap::OnPaint(const FPaintArgs& Args, const FGeometry& G, const FSlateRe
 		Bx(L + 6, P - FVector2D(6, 6), FVector2D(12, 12), Box(TC::AlertColor(ETCAlert::Mission), 6.f, FLinearColor::Black, 1.5f), FLinearColor(1, 1, 1, M.State == 1 ? 1.f : .7f));
 		if (M.State == 1 || Zoom > 2.2) Tx(M.Title, P - FVector2D(0, 22), 9, TC::AlertColor(ETCAlert::Mission));
 	}
+	auto Known = [GS](int32 I) { return I == 0 || (GS->Offices.IsValidIndex(I) && GS->Offices[I] && GS->Offices[I]->bKnown); };
+	const FLinearColor Gold(.95f, .72f, .25f);
 	for (TActorIterator<ATCVehicle> It(PC->GetWorld()); It; ++It)
 	{
+		// vehicles of other offices only up close, and only when we know them
+		if (It->Haul || (It->Base != 0 && (Zoom < 5 || !Known(FMath::Max(0, It->Base))))) continue;
 		const FVector2D P = ToScreen(G, It->GetActorLocation());
-		Bx(L + 6, P - FVector2D(4, 4), FVector2D(8, 8), Box(FLinearColor(.95f, .72f, .25f), 2.f, FLinearColor::Black, 1.f), FLinearColor::White);
+		Bx(L + 6, P - FVector2D(4, 4), FVector2D(8, 8), Box(It->Base == 0 ? Gold : FLinearColor(.55f, .58f, .60f), 2.f, FLinearColor::Black, 1.f), FLinearColor::White);
 		if (Zoom > 5 && It->Def) Tx(It->Def->Name, P + FVector2D(0, 5), 8, FLinearColor(.95f, .8f, .45f));
+	}
+	// supplies on the road
+	for (const FTCHaul& H : GS->Hauls)
+	{
+		if (H.Step == ETCHaulStep::Done || !(H.bOurs || (Known(H.From) && Known(H.To)))) continue;
+		const FLinearColor C = H.bAttacked ? Bad : H.bOurs ? Gold : FLinearColor(.72f, .76f, .78f);
+		if (H.Step >= ETCHaulStep::Out && !H.bAir)
+		{
+			TArray<FVector>* W = Roads.Find(H.Id);
+			if (!W) { const UTCTerrain* T = UTCTerrain::Get(PC); W = &Roads.Add(H.Id, T ? T->RoadRoute(H.From, H.To) : TArray<FVector>()); }
+			TArray<FVector2f> Q;
+			for (int32 i = 0; i < W->Num(); i += 3) Q.Add(FVector2f(ToScreen(G, (*W)[i])));
+			if (Q.Num() > 1) FSlateDrawElement::MakeLines(Out, L + 3, G.ToPaintGeometry(), Q, ESlateDrawEffect::None, FLinearColor(C.R, C.G, C.B, H.bOurs ? .75f : .35f), true, H.bOurs ? 3.f : 2.f);
+		}
+		const FVector2D P = ToScreen(G, H.At);
+		const double R = H.bOurs ? 7 : 5;
+		Bx(L + 6, P - FVector2D(R + 2, R), FVector2D(R * 2 + 4, R * 2), Box(C, 2.f, FLinearColor::Black, 1.5f), FLinearColor::White);
+		if (H.bOurs || Zoom > 3) Tx(H.bAttacked ? FString(TEXT("UNDER ATTACK")) : TC::Goods(H.Load), P - FVector2D(0, R + 15), 9, C);
 	}
 	for (const FTCSquad& S : GS->Squads)
 	{
@@ -755,6 +780,8 @@ TSharedRef<SWidget> STCRoot::TabRadio()
 {
 	ATCPlayerController* PC = Owner.Get();
 	const ATCGameState* GS = ATCGameState::Get(PC);
+	// start with somebody who answers
+	if (!GS->Offices.IsValidIndex(RadioOffice) || RadioOffice == 0) { RadioOffice = INDEX_NONE; for (const ATCOffice* O : GS->Offices) if (O && !O->IsHQ() && O->bKnown && O->Stats.Pop > 0) { RadioOffice = O->Index; break; } }
 	TSharedRef<SVerticalBox> L = VBOX;
 	for (const ATCOffice* O : GS->Offices)
 	{
@@ -779,14 +806,19 @@ TSharedRef<SWidget> STCRoot::TabRadio()
 		for (ETCRes X : {ETCRes::Food, ETCRes::Water, ETCRes::Medicine, ETCRes::Materials, ETCRes::Ammo, ETCRes::Samples, ETCRes::Money}) Rs->AddSlot()[Btn(TC::ResName(X), [this, X] { RadioRes = X; Rebuild(); }, RadioRes == X ? &Primary() : &Button(), 11)];
 		R->AddSlot().AutoHeight()[HBOX HFILL[Text(Sel->OfficeName, 19, White, true)] HAUTO[Live([W] { return W.IsValid() && W->bKnown ? FString::Printf(TEXT("%s, %s"), TC::OfficeTypeName(W->Type), *W->Specialty) : FString(TEXT("no contact yet")); }, 13, Accent)]];
 		R->AddSlot().AutoHeight().Padding(0, 6, 0, 2)[HBOX HAUTO[Text(TEXT("Friendship"), 11, Dim)] HFILL.Padding(10, 0)[Bar([W] { return W.IsValid() ? W->Relation / 100.f : 0.f; }, [W] { return W.IsValid() && W->Relation > 65 ? Good : Warn; }, 6)]];
+		R->AddSlot().AutoHeight().Padding(0, 4, 0, 0)[LiveColor([W] { const FString S = W.IsValid() && W->bKnown ? W->Shortages() : FString(); return S.IsEmpty() ? FString() : FString::Printf(TEXT("They are short of %s."), *S); }, [] { return Warn; }, 11, true)];
 		R->AddSlot().AutoHeight().Padding(0, 4, 0, 12)[Live([W] { if (!W.IsValid() || !W->bKnown) return FString(); FString S = TEXT("They have about: "); for (int32 i = 0; i < 6; ++i) S += FString::Printf(TEXT("%s%s %s"), i ? TEXT(", ") : TEXT(""), *TC::Num(FMath::RoundToFloat(W->Stock.V[i] / 10) * 10), *FString(TC::ResName(ETCRes(i))).ToLower()); return S; }, 11, Dim)];
 		R->AddSlot().AutoHeight().Padding(0, 0, 0, 12)[SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(6, 6)) + SWrapBox::Slot()[Btn(TEXT("Call them"), [Say] { Say(ETCRadio::Status); }, &Primary())] + SWrapBox::Slot()[Btn(TEXT("Send us soldiers"), [Say] { Say(ETCRadio::Reinforce); })] + SWrapBox::Slot()[Btn(TEXT("Joint attack on the hills"), [Say] { Say(ETCRadio::JointAttack); })] + SWrapBox::Slot()[Btn(TEXT("Move in with us"), [Say] { Say(ETCRadio::Invite); })]];
 		R->AddSlot().AutoHeight()[Title(TEXT("Supplies"))];
 		R->AddSlot().AutoHeight().Padding(0, 10, 0, 8)[Rs];
-		R->AddSlot().AutoHeight()[HBOX HFILL[SNew(SSlider).Style(&Slider()).MinValue(10.f).MaxValue(1000.f).Value_Lambda([this] { return RadioAmount; }).OnValueChanged_Lambda([this](float X) { RadioAmount = FMath::RoundToFloat(X / 10) * 10; }).IsFocusable(false)] HAUTO.Padding(14, 0, 0, 0)[SNew(SBox).WidthOverride(60)[Live([this] { return TC::Num(RadioAmount); }, 15, White, true)]]];
+		// who could carry it, and what waits on the road
+		R->AddSlot().AutoHeight().Padding(0, 0, 0, 2)[Live([PC, W, I] { return W.IsValid() && W->bKnown ? FString::Printf(TEXT("Room on free vehicles: theirs %s, ours %s. On the road %s."), *TC::Num(UTCConvoys::Room(PC, I)), *TC::Num(UTCConvoys::Room(PC, 0)), *UTCConvoys::HoursText(UTCConvoys::Hours(PC, 0, I))) : FString(); }, 11, Dim)];
+		R->AddSlot().AutoHeight().Padding(0, 0, 0, 10)[LiveColor([PC, I] { const ATCGameState* G = ATCGameState::Get(PC); const int32 N = G->RoadRisk.IsValidIndex(I) ? G->RoadRisk[I] : 0; return N == 0 ? FString(TEXT("The road is clear as far as anybody has seen.")) : N < UTCConvoys::TooMany ? FString::Printf(TEXT("%d hostile Trollge seen on the road, not enough to stop a transport."), N) : FString::Printf(TEXT("%d hostile Trollge seen on the road. Transports wait until it is clear."), N); }, [PC, I] { const ATCGameState* G = ATCGameState::Get(PC); const int32 N = G->RoadRisk.IsValidIndex(I) ? G->RoadRisk[I] : 0; return N == 0 ? Good : N < UTCConvoys::TooMany ? Dim : Bad; }, 11, true)];
+		R->AddSlot().AutoHeight()[HBOX HFILL[SNew(SSlider).Style(&Slider()).MinValue(10.f).MaxValue(2000.f).Value_Lambda([this] { return RadioAmount; }).OnValueChanged_Lambda([this](float X) { RadioAmount = FMath::RoundToFloat(X / 10) * 10; }).IsFocusable(false)] HAUTO.Padding(14, 0, 0, 0)[SNew(SBox).WidthOverride(60)[Live([this] { return TC::Num(RadioAmount); }, 15, White, true)]]];
 		R->AddSlot().AutoHeight().Padding(0, 10, 0, 0)[SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(6, 6)) + SWrapBox::Slot()[Btn(TEXT("Ask for help"), [Say] { Say(ETCRadio::AskAid); })] + SWrapBox::Slot()[Btn(TEXT("Send as a gift"), [Say] { Say(ETCRadio::Gift); })]
 			+ SWrapBox::Slot()[SNew(SButton).ButtonStyle(&Button()).IsFocusable(false).OnClicked_Lambda([Say] { Sound(); Say(ETCRadio::Buy); return FReply::Handled(); })[Live([this, W] { return FString::Printf(TEXT("Buy for %s"), *TC::Num(RadioAmount * UTCCommand::Price(RadioRes, true, W.Get()))); }, 12, White, true)]]
 			+ SWrapBox::Slot()[SNew(SButton).ButtonStyle(&Button()).IsFocusable(false).OnClicked_Lambda([Say] { Sound(); Say(ETCRadio::Sell); return FReply::Handled(); })[Live([this, W] { return FString::Printf(TEXT("Sell for %s"), *TC::Num(RadioAmount * UTCCommand::Price(RadioRes, false, W.Get()))); }, 12, White, true)]]];
+		R->AddSlot().AutoHeight().Padding(0, 10, 0, 0)[HBOX HAUTO[Btn(TEXT("Transports on the road"), [PC] { PC->OpenTab(ETCTab::Transports); }, &Ghost(), 11)] HFILL.Padding(8, 0, 0, 0)[Live([PC] { int32 N = 0; for (const FTCHaul& H : ATCGameState::Get(PC)->Hauls) N += H.bOurs && H.Step != ETCHaulStep::Done; return N ? FString::Printf(TEXT("%d of ours under way"), N) : FString(); }, 11, Accent)]];
 		R->AddSlot().AutoHeight().Padding(0, 18, 0, 0)[SNew(SBorder).BorderImage(Box(Ink, 7.f, Line, 1.f)).Padding(16)[SNew(STextBlock).Text_Lambda([PC] { return FText::FromString(PC->LastReply.IsEmpty() ? TEXT("...static...") : *PC->LastReply); }).Font(Font(14)).ColorAndOpacity(FLinearColor(.60f, .95f, .88f)).AutoWrapText(true)]];
 	}
 	return VBOX
@@ -812,7 +844,8 @@ TSharedRef<SWidget> STCRoot::TabVehicles()
 				VAUTO[SNew(SBox).HeightOverride(138).HAlign(HAlign_Center).VAlign(VAlign_Center)[SNew(SBox).WidthOverride(246).HeightOverride(138)[SNew(SImage).Image(Icon(Id)).ColorAndOpacity(bT ? FLinearColor::White : FLinearColor(.25f, .27f, .3f, .8f))]]]
 				VAUTO.Padding(0, 6, 0, 0)[Text(D.Name, 15, bT ? White : Dim, true)]
 				VAUTO.Padding(0, 2, 0, 0)[SNew(SBox).HeightOverride(34)[Text(D.Desc, 11, Dim, false, true)]]
-				VAUTO.Padding(0, 4, 0, 6)[Text(FString::Printf(TEXT("%d seats   %.0f km/h   armor %s"), D.Seats, D.MaxSpeed * 3.6f, *TC::Num(D.Hp)), 11, White)]
+				VAUTO.Padding(0, 4, 0, 0)[Text(FString::Printf(TEXT("%d seats   %.0f km/h   armor %s"), D.Seats, D.MaxSpeed * 3.6f, *TC::Num(D.Hp)), 11, White)]
+				VAUTO.Padding(0, 1, 0, 6)[Text(D.Cargo > 0.f ? FString::Printf(TEXT("carries %s supplies"), *TC::Num(D.Cargo)) : FString(TEXT("carries no supplies")), 11, D.Cargo > 0.f ? Accent : Dim, true)]
 				VAUTO[bT ? Btn(FString::Printf(TEXT("Order: %s money, %s materials"), *TC::Num(D.Money), *TC::Num(D.Materials)), [PC, Id] { PC->ServerVehicle(Id); }, &Primary(), 11) : Btn(FString::Printf(TEXT("Research %s"), T ? T->Name : TEXT("")), [PC, T] { if (T) PC->ServerResearch(T->Id, 1); }, nullptr, 11)], Card, 12)]
 		];
 	}
@@ -820,6 +853,96 @@ TSharedRef<SWidget> STCRoot::TabVehicles()
 		VAUTO[Text(TEXT("Vehicles"), 22, White, true)]
 		VAUTO.Padding(0, 6, 0, 12)[Text(TEXT("Delivered to a Vehicle Bay or Helipad if you built one, otherwise to the yard. A garage makes them a fifth cheaper and repairs them."), 12, Dim)]
 		VFILL[SNew(SScrollBox) + SScrollBox::Slot()[G]];
+}
+
+// ------------------------------------------------------------------ transports
+uint32 STCRoot::RoadState() const
+{
+	const ATCGameState* GS = ATCGameState::Get(Owner.Get());
+	uint32 H = 7;
+	if (GS) for (const FTCHaul& Q : GS->Hauls) H = HashCombineFast(H, uint32(Q.Id * 16 + int32(Q.Step)));
+	for (TActorIterator<ATCVehicle> It(Owner->GetWorld()); It; ++It) if (It->Base == 0 && It->Hold() > 0.f && It->HpPct > 0.f) H = HashCombineFast(H, GetTypeHash(It->GetFName()));
+	return H;
+}
+
+TSharedRef<SWidget> STCRoot::TabTransports()
+{
+	ATCPlayerController* PC = Owner.Get();
+	const ATCGameState* GS = ATCGameState::Get(PC);
+	auto Name = [GS](int32 I) { const ATCOffice* O = GS->Offices.IsValidIndex(I) ? GS->Offices[I].Get() : nullptr; return !O ? FString(TEXT("?")) : O->IsHQ() ? FString(TEXT("Headquarters")) : O->bKnown ? O->OfficeName : FString(TEXT("an unknown office")); };
+	auto Known = [GS](int32 I) { return I == 0 || (GS->Offices.IsValidIndex(I) && GS->Offices[I] && GS->Offices[I]->bKnown); };
+	RoadSign = RoadState();
+	RegisterActiveTimer(.5f, FWidgetActiveTimerDelegate::CreateLambda([this, Sign = RoadSign](double, float)
+	{
+		const ATCPlayerController* P = Owner.Get();
+		if (!P || P->Panel != ETCPanel::Tablet || P->Tab != ETCTab::Transports || RoadSign != Sign) return EActiveTimerReturnType::Stop;
+		if (RoadState() == Sign) return EActiveTimerReturnType::Continue;
+		Rebuild();
+		return EActiveTimerReturnType::Stop;
+	}));
+
+	TSharedRef<SVerticalBox> V = VBOX;
+	TArray<FTCHaul> L = GS->Hauls;
+	// ours first, the finished ones last
+	L.StableSort([](const FTCHaul& A, const FTCHaul& B) { const int32 X = (A.Step == ETCHaulStep::Done ? 2 : 0) + !A.bOurs, Y = (B.Step == ETCHaulStep::Done ? 2 : 0) + !B.bOurs; return X != Y ? X < Y : A.Id > B.Id; });
+	int32 Shown = 0;
+	for (const FTCHaul& H : L)
+	{
+		if (!H.bOurs && !(Known(H.From) && Known(H.To))) continue;
+		++Shown;
+		const int32 Id = H.Id;
+		auto Q = [PC, Id] { return ATCGameState::Get(PC)->Haul(Id); };
+		const bool bDone = H.Step == ETCHaulStep::Done;
+		TSharedRef<SHorizontalBox> Act = HBOX;
+		if (H.bOurs && H.Step == ETCHaulStep::Wait) Act->AddSlot().AutoWidth().Padding(0, 0, 6, 0)[Btn(TEXT("Leave anyway"), [PC, Id] { PC->ServerHaul(Id, 1); }, &Danger(), 11, nullptr, TEXT("They leave although hostile Trollge were seen on the road."))];
+		if (H.bOurs && H.Step <= ETCHaulStep::Out) Act->AddSlot().AutoWidth()[Btn(H.Step == ETCHaulStep::Out ? TEXT("Turn around") : TEXT("Call it off"), [PC, Id] { PC->ServerHaul(Id, 0); }, &Ghost(), 11)];
+		const FString What = FString::Printf(TEXT("%s%s"), *TC::Goods(H.Load), H.Price > 0.f ? *FString::Printf(TEXT(" for %s money"), *TC::Num(H.Price)) : H.Deal == ETCDeal::Gift ? TEXT(" as a gift") : TEXT(" as help"));
+		V->AddSlot().AutoHeight().Padding(0, 0, 0, 9)
+		[Framed(VBOX
+			VAUTO[HBOX HFILL[Text(H.bFetch ? FString::Printf(TEXT("%s  picks up at  %s"), *Name(H.From), *Name(H.To)) : FString::Printf(TEXT("%s  to  %s"), *Name(H.From), *Name(H.To)), 14, bDone ? Dim : H.bOurs ? White : FLinearColor(.75f, .80f, .83f), true)]
+				HAUTO[LiveColor([PC, Q] { const FTCHaul* X = Q(); return X ? UTCConvoys::Describe(PC, *X) : FString(TEXT("gone")); }, [Q] { const FTCHaul* X = Q(); return !X ? Dim : X->bAttacked ? Bad : X->Step == ETCHaulStep::Done ? (X->Lost ? Warn : Good) : X->Step == ETCHaulStep::Wait ? Warn : Accent; }, 12, true)]]
+			VAUTO.Padding(0, 3, 0, 0)[HBOX HFILL[Text(What, 12, bDone ? Dim : TC::ResColor(ETCRes::Money))] HAUTO[Live([Q] { const FTCHaul* X = Q(); return X && X->Step != ETCHaulStep::Done && X->Step != ETCHaulStep::Wait ? FString::Printf(TEXT("%d vehicle%s, crew of %d%s"), X->Cars, X->Cars == 1 ? TEXT("") : TEXT("s"), X->Crew, X->Lost ? *FString::Printf(TEXT(", %d lost"), X->Lost) : TEXT("")) : FString(); }, 11, Dim)]]
+			VAUTO.Padding(0, bDone ? 0 : 7, 0, 0)[bDone ? SNullWidget::NullWidget : Bar([Q] { const FTCHaul* X = Q(); return X ? (X->Step == ETCHaulStep::Back ? 1.f - X->Progress : X->Progress) : 0.f; }, [Q] { const FTCHaul* X = Q(); return X && X->bAttacked ? Bad : X && X->Step == ETCHaulStep::Back ? Dim : Accent; }, 4)]
+			VAUTO.Padding(0, H.bOurs && H.Step <= ETCHaulStep::Out ? 8 : 0, 0, 0)[Act], Card, 13)];
+	}
+	if (Shown == 0) V->AddSlot().AutoHeight().Padding(0, 6)[Text(TEXT("The roads are empty. Order or send supplies on the Radio page: soldiers of the sending office load a vehicle, drive there, unload and come back.\n\nOffices also help each other, but only when one of them runs short. Some days nobody drives at all."), 13, Dim, false, true)];
+
+	TSharedRef<SVerticalBox> C = VBOX;
+	C->AddSlot().AutoHeight()[HBOX HFILL[Title(TEXT("Our vehicles"))] HAUTO[Live([PC] { return FString::Printf(TEXT("room for %s right now"), *TC::Num(UTCConvoys::Room(PC, 0))); }, 12, Accent, true)]];
+	C->AddSlot().AutoHeight().Padding(0, 5, 0, 10)[Text(TEXT("Soldiers may take the ones that are switched on. An order that does not fit needs a bigger vehicle, or more of them."), 11, Dim, false, true)];
+	TArray<ATCVehicle*> Cars;
+	for (TActorIterator<ATCVehicle> It(PC->GetWorld()); It; ++It) if (It->Base == 0 && It->Hold() > 0.f && It->HpPct > 0.f) Cars.Add(*It);
+	Cars.Sort([](const ATCVehicle& A, const ATCVehicle& B) { return A.Hold() != B.Hold() ? A.Hold() > B.Hold() : A.GetName() < B.GetName(); });
+	for (ATCVehicle* Car : Cars)
+	{
+		TWeakObjectPtr<ATCVehicle> W = Car;
+		C->AddSlot().AutoHeight().Padding(0, 0, 0, 6)
+		[SNew(SBorder).BorderImage(Box(Ink, 6.f, Line, 1.f)).Padding(FMargin(10, 7))
+			[HBOX
+				HAUTO.Padding(0, 0, 10, 0)[SNew(SBox).WidthOverride(76).HeightOverride(43)[SNew(SImage).Image(Icon(Car->Id))]]
+				HFILL[VBOX
+					VAUTO[HBOX HAUTO[Text(Car->Def ? Car->Def->Name : TEXT("Vehicle"), 12, White, true)] HAUTO.Padding(9, 0, 0, 0)[Text(FString::Printf(TEXT("carries %s"), *TC::Num(Car->Hold())), 11, Accent)]]
+					VAUTO[Live([W, PC]
+					{
+						const ATCVehicle* X = W.Get();
+						const ATCOffice* O = PC->Home();
+						if (!X || !O) return FString(TEXT("gone"));
+						const FString Hp = FString::Printf(TEXT("%.0f%% condition"), X->HpPct * 100);
+						if (X->Haul) return FString::Printf(TEXT("supply transport, %s"), *Hp);
+						if (X->NumRiders()) return FString::Printf(TEXT("in use, %s"), *Hp);
+						const double D = FVector::Dist2D(X->GetActorLocation(), O->GetActorLocation()) / 100;
+						return D < 120 ? FString::Printf(TEXT("in the yard, %s"), *Hp) : FString::Printf(TEXT("stands %.0f m away, %s"), D, *Hp);
+					}, 10, Dim)]]
+				HAUTO[Toggle(TEXT(""), [W] { return W.IsValid() && W->bForWork; }, [PC, W](bool b) { if (W.IsValid()) { W->bForWork = b; PC->ServerForWork(W.Get(), b); } }, TEXT("May soldiers take it for supply transports?"))]]];
+	}
+	if (Cars.Num() == 0) C->AddSlot().AutoHeight().Padding(0, 4)[Text(TEXT("We have nothing that could carry supplies."), 12, Warn, false, true)];
+	C->AddSlot().AutoHeight().Padding(0, 8, 0, 0)[Btn(TEXT("Order more vehicles"), [PC] { PC->OpenTab(ETCTab::Vehicles); }, &Primary(), 12)];
+	return VBOX
+		VAUTO[HBOX HFILL[Text(TEXT("Transports"), 22, White, true)] HAUTO[Live([PC] { const ATCGameState* G = ATCGameState::Get(PC); int32 N = 0; for (const FTCHaul& H : G->Hauls) N += H.Step != ETCHaulStep::Done && H.Step != ETCHaulStep::Wait; return FString::Printf(TEXT("%d on the road now   %d arrived so far   %d vehicles lost"), N, G->HaulsDone, G->HaulsLost); }, 12, Dim)]]
+		VAUTO.Padding(0, 6, 0, 12)[Text(TEXT("Supplies travel by road, and the road belongs to the Trollge. When hostile ones were seen on it, a transport usually stays at home until it is clear."), 12, Dim)]
+		VFILL[HBOX
+			+ SHorizontalBox::Slot().FillWidth(1.55f)[SNew(SScrollBox) + SScrollBox::Slot()[V]]
+			+ SHorizontalBox::Slot().FillWidth(1.f).Padding(14, 0, 0, 0)[Framed(SNew(SScrollBox) + SScrollBox::Slot()[C], Card, 16)]];
 }
 
 TSharedRef<SWidget> STCRoot::TabLog()
@@ -1135,7 +1258,7 @@ TSharedRef<SWidget> TCSettingsPage(TFunction<void()> Back, UWorld* World)
 		Add(Row(TEXT("View"), Q));
 	}
 	Add(Row(TEXT("Outside distance"), Sld(&S->ViewDistance, .6f, 1.8f, [](float V) { return FString::Printf(TEXT("%.0f%%"), V * 100); })));
-	Add(HBOX HFILL[Toggle(TEXT("Fullscreen"), [S] { return S->bFullscreen; }, [S](bool b) { S->bFullscreen = b; })] HFILL[Toggle(TEXT("V-Sync"), [S] { return S->bVSync; }, [S](bool b) { S->bVSync = b; })] HFILL[Toggle(TEXT("Hints"), [S] { return S->bHints; }, [S](bool b) { S->bHints = b; })]);
+	Add(HBOX HFILL[Toggle(TEXT("Fullscreen"), [S] { return S->bFullscreen; }, [S](bool b) { S->bFullscreen = b; })] HFILL[Toggle(TEXT("V-Sync"), [S] { return S->bVSync; }, [S](bool b) { S->bVSync = b; })] HFILL[Toggle(TEXT("Hints"), [S] { return S->bHints; }, [S](bool b) { S->bHints = b; })] HFILL[Toggle(TEXT("FPS counter"), [S] { return S->bShowFps; }, [S](bool b) { S->bShowFps = b; S->Store(); }, TEXT("Shows the frames per second in the top right corner."))]);
 	Add(Title(TEXT("Hands")));
 	Add(Row(TEXT("Mouse sensitivity"), Sld(&S->Sensitivity, .1f, 4.f, [](float V) { return FString::Printf(TEXT("%.2f"), V); })));
 	Add(Row(TEXT("While aiming"), Sld(&S->AimSensitivity, .1f, 2.f, [](float V) { return FString::Printf(TEXT("%.2f"), V); })));

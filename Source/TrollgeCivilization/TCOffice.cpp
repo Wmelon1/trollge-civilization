@@ -61,6 +61,7 @@ void ATCOffice::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetim
 	DOREPLIFETIME(ATCOffice, Specialty);
 	DOREPLIFETIME(ATCOffice, Type);
 	DOREPLIFETIME(ATCOffice, Rooms);
+	DOREPLIFETIME(ATCOffice, Layout);
 	DOREPLIFETIME(ATCOffice, Broken);
 	DOREPLIFETIME(ATCOffice, Stock);
 	DOREPLIFETIME(ATCOffice, Stats);
@@ -95,14 +96,16 @@ ATCOffice* ATCOffice::Closest(const UObject* Ctx, const FVector& P, float MaxDis
 	return Best;
 }
 
-void ATCOffice::Setup(int32 InIndex, const FString& InName, ETCOfficeType InType, const FString& InSpec, int32 Population)
+void ATCOffice::Setup(int32 InIndex, const FString& InName, ETCOfficeType InType, const FString& InSpec, int32 Population, int32 InLayout)
 {
 	Index = InIndex;
 	OfficeName = InName;
 	Type = InType;
 	Specialty = InSpec;
-	Rooms = TCPlan::Initial(InType, InSpec, InIndex + 1);
-	FRandomStream R(InIndex * 997 + 5);
+	Layout = InLayout;
+	Rooms = TCPlan::Initial(InType, InSpec, InIndex + 1, Layout);
+	TCPlan::Mend(Rooms, TCPlan::FurnishSeed(Index), Type, Layout);
+	FRandomStream R(InIndex * 997 + 5 + Layout);
 	switch (InType)
 	{
 	case ETCOfficeType::HQ: Stock = FTCStock::Make(1800, 860, 900, 110, 460, 1000, 40, 3); Population = FMath::Max(Population, 80); bKnown = true; Relation = 100; break;
@@ -117,7 +120,7 @@ void ATCOffice::Setup(int32 InIndex, const FString& InName, ETCOfficeType InType
 	Stats.Pop = Population;
 	if (InType == ETCOfficeType::Abandoned)
 	{
-		TCPlan::Build(Rooms, {}, Index * 7 + 3, Type, false, Plan);
+		TCPlan::Build(Rooms, {}, TCPlan::FurnishSeed(Index), Type, false, Plan, Layout);
 		for (const TPair<uint32, uint8>& E : Plan.EdgeKind)
 		{
 			if (E.Value == 1 && R.FRand() < .30f) Broken.Add(E.Key);
@@ -243,7 +246,7 @@ void ATCOffice::Rebuild()
 	bDirty = false;
 	const double T0 = FPlatformTime::Seconds();
 	FTCLayout New;
-	TCPlan::Build(Rooms, TSet<uint32>(Broken), Index * 7 + 3, Type, IsHQ(), New);
+	TCPlan::Build(Rooms, TSet<uint32>(Broken), TCPlan::FurnishSeed(Index), Type, IsHQ(), New, Layout);
 	Plan = MoveTemp(New);
 	RebuildSpots();
 	bSpecDirty = true;
@@ -447,7 +450,7 @@ void ATCOffice::TuneSpots()
 	FNavLocation Hub;
 	bool bHub = false;
 	for (const FVector& E : Plan.Entrances) if (!bHub) bHub = Nav->ProjectPointToNavigation(ToWorld(E), Hub, FVector(90, 90, 120), D);
-	if (!bHub) bHub = Nav->ProjectPointToNavigation(ToWorld(FVector(456, 420, 0)), Hub, FVector(150, 150, 120), D);
+	if (!bHub) bHub = Nav->ProjectPointToNavigation(ToWorld(FVector(600, 200, 0)), Hub, FVector(150, 150, 120), D);
 	if (!bHub) { TuneWait = 2.f; return; }
 	for (int32 k = 0; k < 9 && TuneAt < Spots.Num(); ++k)
 	{
@@ -537,16 +540,22 @@ bool ATCOffice::AddRoom(FTCRoom R, bool bFree, FString& Reason)
 	}
 	if (!TCPlan::CanPlace(Rooms, R, GS->HasTech(TEXT("eng_wings")), Reason)) return false;
 	bFree |= GS->Rules.bCreative;
-	if (!bFree && !Spend(RoomCost(R)))
+	if (!bFree && !Stock.Covers(RoomCost(R)))
 	{
 		Reason = TEXT("Not enough money or materials.");
 		return false;
 	}
-	int32 Id = 0;
-	for (const FTCRoom& Q : Rooms) Id = FMath::Max(Id, Q.Id);
-	R.Id = Id + 1;
+	R.Id = TCPlan::NextId(Rooms);
 	R.Built = bFree ? 1.f : .01f;
-	Rooms.Add(R);
+	TArray<FTCRoom> After = Rooms;
+	After.Add(R);
+	if (!TCPlan::Settle(After, Rooms, R.Floor, TCPlan::FurnishSeed(Index), Type, Layout))
+	{
+		Reason = TEXT("Nobody could get through there any more. Try another place or size.");
+		return false;
+	}
+	if (!bFree) Spend(RoomCost(R));
+	Rooms = After;
 	bDirty = true;
 	ForceNetUpdate();
 	return true;
@@ -578,63 +587,40 @@ bool ATCOffice::DigFloor(bool bFree, FString& Reason)
 bool ATCOffice::RemoveRoom(int32 Id, FString& Reason)
 {
 	const int32 I = Rooms.IndexOfByPredicate([Id](const FTCRoom& R) { return R.Id == Id; });
-	if (I == INDEX_NONE || Rooms[I].Type == ETCRoom::Stairs || Rooms[I].Type == ETCRoom::Lobby)
+	// neither the stairs nor what they open onto
+	if (I == INDEX_NONE || Rooms[I].Type == ETCRoom::Stairs || Rooms[I].Type == ETCRoom::Lobby || (Rooms[I].Floor < 0 && Rooms[I].Contains(1, 0)))
 	{
 		Reason = TEXT("This part holds the building together.");
 		return false;
 	}
+	TArray<FTCRoom> Rest = Rooms;
 	if (Rooms[I].Floor >= 0)
 	{
 		// above ground a room can only be re-purposed, never knocked out from under the roof
-		Rooms[I].Type = ETCRoom::Corridor;
-		Rooms[I].Built = 1.f;
+		Rest[I].Type = ETCRoom::Corridor;
+		Rest[I].Built = 1.f;
 	}
-	else
+	else Rest.RemoveAt(I);
+	if (!TCPlan::Settle(Rest, Rooms, Rooms[I].Floor, TCPlan::FurnishSeed(Index), Type, Layout))
 	{
-		TArray<FTCRoom> Rest = Rooms;
-		const FTCRoom Gone = Rest[I];
-		Rest.RemoveAt(I);
-		TSet<int32> Seen;
-		TArray<int32> Open;
-		for (int32 k = 0; k < Rest.Num(); ++k) if (Rest[k].Floor == Gone.Floor && Rest[k].Type == ETCRoom::Stairs) Open.Add(k);
-		while (Open.Num())
-		{
-			const int32 k = Open.Pop();
-			if (Seen.Contains(k)) continue;
-			Seen.Add(k);
-			for (int32 j = 0; j < Rest.Num(); ++j)
-			{
-				const FTCRoom &A = Rest[k], &B = Rest[j];
-				if (Seen.Contains(j) || B.Floor != A.Floor) continue;
-				const bool bX = (A.X + A.W == B.X || B.X + B.W == A.X) && A.Y < B.Y + B.H && B.Y < A.Y + A.H;
-				const bool bY = (A.Y + A.H == B.Y || B.Y + B.H == A.Y) && A.X < B.X + B.W && B.X < A.X + A.W;
-				if (bX || bY) Open.Add(j);
-			}
-		}
-		for (int32 k = 0; k < Rest.Num(); ++k)
-		{
-			if (Rest[k].Floor == Gone.Floor && !Seen.Contains(k))
-			{
-				Reason = TEXT("Other rooms can only be reached through this one.");
-				return false;
-			}
-		}
-		Rooms = Rest;
+		Reason = TEXT("Other rooms can only be reached through this one.");
+		return false;
 	}
+	Rooms = Rest;
 	bDirty = true;
 	ForceNetUpdate();
 	return true;
 }
 
-bool ATCOffice::AutoPlace(ETCRoom T, int32 W, int32 H, FTCRoom& Out) const
+bool ATCOffice::AutoPlace(ETCRoom T, int32 W, int32 H, FTCRoom& Out, bool bSure) const
 {
 	const ATCGameState* GS = ATCGameState::Get(this);
 	const bool bWings = GS && GS->HasTech(TEXT("eng_wings"));
 	const int32 Low = TCPlan::Lowest(Rooms);
 	FString Why;
-	for (int32 F = -1; F >= Low; --F)
+	for (int32 Way = 0; Way < (T == ETCRoom::Corridor ? 2 : 1); ++Way) for (int32 F = -1; F >= Low; --F)
 	{
-		int32 Best = MAX_int32;
+		TArray<TPair<int32, FTCRoom>> Found;
 		for (int32 Turn = 0; Turn < 2; ++Turn)
 		{
 			const int32 w = Turn ? H : W, h = Turn ? W : H;
@@ -642,12 +628,10 @@ bool ATCOffice::AutoPlace(ETCRoom T, int32 W, int32 H, FTCRoom& Out) const
 			{
 				for (int32 x = -13; x <= 13; ++x)
 				{
-					const int32 D = FMath::Abs(x * 2 + w - 1) + FMath::Abs(y * 2 + h - 1);
-					if (D >= Best) continue;
 					FTCRoom R;
 					R.Type = T; R.Floor = int8(F); R.X = int16(x); R.Y = int16(y); R.W = uint8(w); R.H = uint8(h);
-					// prefer rooms that open onto a corridor
-					bool bHall = T == ETCRoom::Corridor;
+					// rooms open onto a corridor; a new corridor carries on from another one, or else it starts at a room and gets a door (TCPlan::Build)
+					bool bHall = T == ETCRoom::Corridor && Way > 0;
 					for (const FTCRoom& O : Rooms)
 					{
 						if (O.Floor != F || !TCPlan::IsHall(O.Type)) continue;
@@ -655,13 +639,21 @@ bool ATCOffice::AutoPlace(ETCRoom T, int32 W, int32 H, FTCRoom& Out) const
 						const bool bY = (R.Y + R.H == O.Y || O.Y + O.H == R.Y) && R.X < O.X + O.W && O.X < R.X + R.W;
 						bHall |= bX || bY;
 					}
-					if (!bHall || !TCPlan::CanPlace(Rooms, R, bWings, Why)) continue;
-					Best = D;
-					Out = R;
+					if (bHall && TCPlan::CanPlace(Rooms, R, bWings, Why)) Found.Add({FMath::Abs(x * 2 + w - 1) + FMath::Abs(y * 2 + h - 1), R});
 				}
 			}
 		}
-		if (Best < MAX_int32) return true;
+		// the closest one where everybody still gets everywhere
+		Found.StableSort([](const TPair<int32, FTCRoom>& A, const TPair<int32, FTCRoom>& B) { return A.Key < B.Key; });
+		for (int32 i = 0; i < FMath::Min(Found.Num(), 6); ++i)
+		{
+			Out = Found[i].Value;
+			if (!bSure) return true;
+			TArray<FTCRoom> After = Rooms;
+			After.Add(Out);
+			After.Last().Id = TCPlan::NextId(Rooms);
+			if (TCPlan::Settle(After, Rooms, F, TCPlan::FurnishSeed(Index), Type, Layout)) return true;
+		}
 	}
 	return false;
 }
@@ -820,13 +812,63 @@ void ATCOffice::SpawnActorFor(FTCPerson& P, const FVector* At)
 	else
 	{
 		const int32 S = FindSpot([&](const FTCSpotDef& D) { return D.Type == ETCSpot::Stand || D.Type == ETCSpot::Bench || D.Type == ETCSpot::Lab || D.Type == ETCSpot::Post; }, ToWorld(FVector(TC::Rnd(-3000, 3000), TC::Rnd(-2000, 2000), FMath::RandRange(0, FMath::Max(0, Plan.Highest)) * TC::Storey)), 3000.f);
-		L = S != INDEX_NONE ? ToWorld(Spots[S].Entry) : ToWorld(FVector(600, 600, 0));
+		L = S != INDEX_NONE ? ToWorld(Spots[S].Entry) : HallPoint(0);
 	}
+	Embody(P, L);
+}
+
+ATCNpc* ATCOffice::Embody(FTCPerson& P, const FVector& At)
+{
 	FActorSpawnParameters SP;
 	SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	ATCNpc* N = GetWorld()->SpawnActor<ATCNpc>(L, FRotator(0, TC::Rnd(-180, 180), 0), SP);
+	ATCNpc* N = GetWorld()->SpawnActor<ATCNpc>(At, FRotator(0, TC::Rnd(-180, 180), 0), SP);
 	N->Init(this, P);
 	Actors.Add(P.Id, N);
+	return N;
+}
+
+FVector ATCOffice::HallPoint(int32 Floor) const
+{
+	const FTCRoom* Pick = nullptr;
+	int32 N = 0;
+	for (const FTCRoom& R : Rooms) if (R.Floor == Floor && TCPlan::IsHall(R.Type)) { N += R.Area(); if (FMath::RandRange(1, FMath::Max(1, N)) <= R.Area()) Pick = &R; }
+	if (!Pick) return ToWorld(FVector(600, 200, Floor * TC::Storey));
+	return ToWorld(TCPlan::CellCenter(Floor, Pick->X + FMath::RandRange(0, Pick->W - 1), Pick->Y + FMath::RandRange(0, Pick->H - 1)) + FVector(TC::Rnd(-90, 90), TC::Rnd(-90, 90), 0));
+}
+
+// ------------------------------------------------------------------ what an office needs from the others
+namespace
+{
+	/** Comfortable stock: enough for a few days. */
+	float Comfort(const ATCOffice& O, ETCRes R)
+	{
+		const float Pop = O.Stats.Pop;
+		const bool bArmy = O.Type == ETCOfficeType::Military;
+		switch (R)
+		{
+		case ETCRes::Food: return Pop * 2.88f * 2.5f;
+		case ETCRes::Water: return Pop * 3.36f * 2.5f;
+		case ETCRes::Medicine: return Pop * .8f;
+		case ETCRes::Materials: return 120.f + Pop * 1.5f;
+		case ETCRes::Ammo: return Pop * (bArmy ? 14.f : 4.f);
+		default: return 0.f;
+		}
+	}
+}
+
+float ATCOffice::Lack(ETCRes R) const
+{
+	const float Want = Stats.Pop > 0 ? Comfort(*this, R) : 0.f;
+	return Stock[R] < Want * .4f ? Want - Stock[R] : 0.f;
+}
+
+float ATCOffice::Spare(ETCRes R) const { return Stats.Pop > 0 ? FMath::Max(0.f, Stock[R] - Comfort(*this, R) * 1.15f) : 0.f; }
+
+FString ATCOffice::Shortages() const
+{
+	FString S;
+	for (ETCRes R : {ETCRes::Food, ETCRes::Water, ETCRes::Medicine, ETCRes::Materials, ETCRes::Ammo}) if (Lack(R) > 0.f) S += (S.IsEmpty() ? TEXT("") : TEXT(", ")) + FString(TC::ResName(R)).ToLower();
+	return S;
 }
 
 void ATCOffice::Distress(const FVector& At)
@@ -853,7 +895,8 @@ void ATCOffice::OnPersonDied(int32 Id, const FVector& At, bool bInfected, const 
 	const FTCPerson P = People[I];
 	People.RemoveAt(I);
 	Actors.Remove(Id);
-	Stats.Pop = People.Num();
+	// offices without visitors only have a head count, the list holds no more than their crews on the road
+	Stats.Pop = IsHQ() || bActive ? People.Num() : FMath::Max(0, Stats.Pop - 1);
 	++GS->Deaths;
 	for (FTCPerson& Q : People) Q.Sanity = FMath::Max(0.f, Q.Sanity - 2.2f);
 	if (IsHQ())
@@ -1177,15 +1220,18 @@ void ATCOffice::Autopilot(float H)
 		{
 			FTCRoom R;
 			FString Why;
-			if (AutoPlace(T, W, Hh, R))
+			// a quick look first: checking the way through takes longer
+			const bool bPlace = AutoPlace(T, W, Hh, R, false);
+			const bool bPay = bPlace && Stock.Covers(RoomCost(R)) && Stock[ETCRes::Materials] > RoomCost(R)[ETCRes::Materials] + 60;
+			if (bPlace && (!bPay || AutoPlace(T, W, Hh, R)))
 			{
-				if (Stock.Covers(RoomCost(R)) && Stock[ETCRes::Materials] > RoomCost(R)[ETCRes::Materials] + 60 && AddRoom(R, false, Why)) GS->Alert(ETCAlert::Info, FString::Printf(TEXT("The managers ordered a new %s in basement %d."), TC::RoomName(T), -R.Floor));
+				if (bPay && AddRoom(R, false, Why)) GS->Alert(ETCAlert::Info, FString::Printf(TEXT("The managers ordered a new %s in basement %d."), TC::RoomName(T), -R.Floor));
 			}
 			else
 			{
 				// more corridor, then more depth
 				FTCRoom C;
-				if (AutoPlace(ETCRoom::Corridor, 1, 4, C) && Stock.Covers(RoomCost(C))) AddRoom(C, false, Why);
+				if (AutoPlace(ETCRoom::Corridor, 1, 4, C, false) && Stock.Covers(RoomCost(C)) && AutoPlace(ETCRoom::Corridor, 1, 4, C)) AddRoom(C, false, Why);
 				else if (Stock.Covers(DigCost()) && Stock[ETCRes::Materials] > DigCost()[ETCRes::Materials] + 80 && DigFloor(false, Why)) GS->Alert(ETCAlert::Info, FString::Printf(TEXT("The managers opened basement level %d."), -TCPlan::Lowest(Rooms)));
 			}
 		}
@@ -1308,7 +1354,7 @@ void ATCOffice::RemoteLife(float H)
 	if (Stats.Pop <= 0)
 	{
 		Type = ETCOfficeType::Overrun;
-		People.Reset();
+		People.RemoveAll([](const FTCPerson& P) { return !P.bRoad; });      // whoever is out with a transport lives
 		bAlarm = false;
 		GS->Alert(ETCAlert::Danger, FString::Printf(TEXT("%s has fallen. Nobody answers the radio any more."), *OfficeName), GetActorLocation());
 		for (const TPair<uint32, uint8>& E : Plan.EdgeKind) if (E.Value == 1 && FMath::FRand() < .4f) Broken.AddUnique(E.Key);
@@ -1338,7 +1384,7 @@ void ATCOffice::Activate(bool b)
 		if (!IsHQ())
 		{
 			// match the crowd to the simulated head count
-			while (People.Num() > Stats.Pop) People.Pop();
+			for (int32 i = People.Num() - 1; i >= 0 && People.Num() > Stats.Pop; --i) if (!People[i].bRoad) People.RemoveAt(i);
 			FRandomStream R(Index * 31 + Stats.Pop);
 			while (People.Num() < Stats.Pop)
 			{
@@ -1352,7 +1398,7 @@ void ATCOffice::Activate(bool b)
 		int32 N = 0;
 		for (FTCPerson& P : People)
 		{
-			if (!Actors.Contains(P.Id) && N < 46 + (IsHQ() ? 400 : 0))
+			if (!Actors.Contains(P.Id) && !P.bRoad && N < 46 + (IsHQ() ? 400 : 0))
 			{
 				SpawnActorFor(P);
 				++N;
@@ -1366,8 +1412,15 @@ void ATCOffice::Activate(bool b)
 	}
 	else
 	{
-		for (auto& A : Actors) if (A.Value.IsValid() && A.Value->SquadId == 0) A.Value->Destroy();
-		Actors.Reset();
+		TMap<int32, TWeakObjectPtr<ATCNpc>> Out;
+		for (auto& A : Actors)
+		{
+			if (!A.Value.IsValid()) continue;
+			const FTCPerson* P = Person(A.Key);
+			if (P && P->bRoad) Out.Add(A.Key, A.Value);                     // the crews drive on
+			else if (A.Value->SquadId == 0) A.Value->Destroy();
+		}
+		Actors = MoveTemp(Out);
 		if (!IsHQ()) Stats.Pop = People.Num();
 	}
 }
@@ -1539,7 +1592,11 @@ void ATCOffice::Tick(float Dt)
 				Inv->SetGenerationRadii(IsHQ() ? 9000.f : 6000.f, IsHQ() ? 11000.f : 8000.f);
 				Inv->RegisterComponent();
 			}
-			if (!bInterior) if (UNavigationInvokerComponent* Inv = FindComponentByClass<UNavigationInvokerComponent>()) Inv->DestroyComponent();
+			if (!bInterior) if (UNavigationInvokerComponent* Inv = FindComponentByClass<UNavigationInvokerComponent>())
+			{
+				Inv->Deactivate();                                       // destroying it alone would keep its walking mesh for good
+				Inv->DestroyComponent();
+			}
 		}
 	}
 	RebuildWait -= Dt;

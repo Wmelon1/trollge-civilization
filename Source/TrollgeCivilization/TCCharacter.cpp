@@ -220,9 +220,12 @@ void ATCCharacter::MakeBody()
 }
 
 // ------------------------------------------------------------------ damage and recovery
+/** tc.safe: a test that visits ruins should not end in a sick bed. */
+bool GTCSafe = false;
+
 void ATCCharacter::TCDamage(const FTCHit& Hit)
 {
-	if (!HasAuthority() || bDown) return;
+	if (!HasAuthority() || bDown || GTCSafe) return;
 	const ATCGameState* GS = ATCGameState::Get(this);
 	if (GS->Rules.bCreative && Hit.FromPhase == ETCPhase::Count) return;
 	const float D = Hit.Damage * (Vehicle ? .3f : 1.f);
@@ -843,6 +846,17 @@ FVector ATCCharacter::LookPoint(float Range, AActor** OutActor) const
 }
 
 // ------------------------------------------------------------------ using things
+/** Whose vehicle it is, and what it carries. */
+static FString VehicleNote(const ATCVehicle* V)
+{
+	const ATCGameState* GS = ATCGameState::Get(V);
+	FString S;
+	if (V->Base > 0 && GS && GS->Offices.IsValidIndex(V->Base) && GS->Offices[V->Base]) S = FString::Printf(TEXT("   belongs to %s"), *GS->Offices[V->Base]->OfficeName);
+	else if (V->Base < 0) S = TEXT("   abandoned");
+	if (V->Cargo.Bulk() >= 1.f) S += FString::Printf(TEXT("   on board: %s"), *TC::Goods(V->Cargo));
+	return S;
+}
+
 void ATCCharacter::TickFocus()
 {
 	FocusWait -= GetWorld()->GetDeltaSeconds();
@@ -863,7 +877,7 @@ void ATCCharacter::TickFocus()
 	AActor* On = b ? H.GetActor() : nullptr;
 	const FVector P = b ? H.ImpactPoint : A + D * 200.f;
 	if (ATCNpc* N = Cast<ATCNpc>(On)) { if (!N->bDead) { F.Actor = N; F.Text = FString::Printf(TEXT("[%s] Talk to %s, %s"), *E, *N->PersonName, TC::RoleName(N->Look.Role)); } }
-	else if (ATCVehicle* V = Cast<ATCVehicle>(On)) { if (V->Hp > 0 || !HasAuthority()) { F.Actor = V; F.Text = FString::Printf(TEXT("[%s] Enter %s (%d/%d)"), *E, V->Def ? V->Def->Name : TEXT("vehicle"), V->NumRiders(), V->Seats.Num()); } }
+	else if (ATCVehicle* V = Cast<ATCVehicle>(On)) { if (V->Hp > 0 || !HasAuthority()) { F.Actor = V; F.Text = FString::Printf(TEXT("[%s] Enter %s (%d/%d)%s"), *E, V->Def ? V->Def->Name : TEXT("vehicle"), V->NumRiders(), V->Seats.Num(), *VehicleNote(V)); } }
 	else if (ATCLoot* L = Cast<ATCLoot>(On)) { F.Actor = L; F.Text = FString::Printf(TEXT("[%s] Take: %s"), *E, *L->Describe()); }
 	else if (ATCCharacter* C = Cast<ATCCharacter>(On)) { if (C->bDown) { F.Actor = C; F.Text = FString::Printf(TEXT("[%s] Help up"), *E); } }
 	else if (ATCBuildable* B = Cast<ATCBuildable>(On))

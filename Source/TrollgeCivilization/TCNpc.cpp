@@ -854,7 +854,7 @@ void ATCNpc::PlanRoutine()
 			const FIntRect& B = Home->Plan.Bounds;
 			if (K < .35f) G = Home->ToWorld(FVector(TC::Rnd(B.Min.X * 400 + 200, B.Max.X * 400 - 200), TC::Rnd(B.Min.Y * 400 + 200, B.Max.Y * 400 - 200), Home->Plan.RoofZ));
 			else if (K < .6f && Home->Plan.Entrances.Num()) G = Home->ToWorld(Home->Plan.Entrances[0] + FVector(TC::Rnd(-1600, 1600), TC::Rnd(100, 1200), 0));
-			else G = Home->ToWorld(FVector(TC::Rnd(B.Min.X * 400 + 200, B.Max.X * 400 - 200), 600, FMath::RandRange(0, Home->Plan.Highest) * TC::Storey));
+			else G = Home->HallPoint(FMath::RandRange(0, Home->Plan.Highest));
 			Task = ETCTask::Patrol;
 			StayLeft = TC::Rnd(.15f, .5f);
 			MoveTo(G, 90.f, 165.f);
@@ -864,8 +864,7 @@ void ATCNpc::PlanRoutine()
 	if (FMath::FRand() < .72f && GoToSpot(ETCTask::Relax, [](const FTCSpotDef& S) { return S.Type == ETCSpot::Relax || S.Type == ETCSpot::Stand || (S.Type == ETCSpot::Desk && S.RoomType == ETCRoom::Meeting); }, TC::Rnd(.5f, 1.5f))) return;
 	Task = ETCTask::Wander;
 	StayLeft = TC::Rnd(.1f, .4f);
-	const FIntRect& B = Home->Plan.Bounds;
-	MoveTo(Home->ToWorld(FVector(TC::Rnd(B.Min.X * 400 + 200, B.Max.X * 400 - 200), FMath::RandBool() ? 600 : -600, FMath::RandRange(0, Home->Plan.Highest) * TC::Storey)), 90.f, 130.f);
+	MoveTo(Home->HallPoint(FMath::RandRange(0, Home->Plan.Highest)), 90.f, 130.f);
 }
 
 bool ATCNpc::Combat(float Dt, FTCPerson& P)

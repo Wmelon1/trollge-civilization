@@ -95,6 +95,25 @@ void UTCSettings::Watch()
 
 bool GTCNumberFrames = false;
 
+FString TCFpsLine()
+{
+	static double Since = 0.0;
+	static uint64 First = 0;
+	static FString S;
+	const double Now = FPlatformTime::Seconds();
+	const uint64 Frames = GFrameCounter - First;
+	if (Since > 0.0 && Now - Since < .5 && !S.IsEmpty()) return S;
+	const double T = Now - Since;
+	const bool bValid = Since > 0.0 && T < 5.0 && Frames > 0;
+	const double Drawn = bValid ? Frames / T : 0.0;
+	Since = Now;
+	First = GFrameCounter;
+	if (!bValid) return S;
+	const float K = TCNv::Now().Factor;
+	S = K > 1.02f ? FString::Printf(TEXT("%.0f FPS  (%.0f drawn)"), Drawn * K, Drawn) : FString::Printf(TEXT("%.0f FPS"), Drawn);
+	return S;
+}
+
 FString TCPictureLine()
 {
 	extern ENGINE_API float GAverageFPS;

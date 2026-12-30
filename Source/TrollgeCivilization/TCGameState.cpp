@@ -1,11 +1,14 @@
 #include "TCGameState.h"
 #include "TCOffice.h"
 #include "TrollgeCivilization.h"
+#include "TCBuildable.h"
 #include "TCCatalog.h"
+#include "TCCharacter.h"
 #include "TCFx.h"
 #include "TCSky.h"
 #include "TCScatter.h"
 #include "TCTrollge.h"
+#include "TCVehicle.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
@@ -46,6 +49,10 @@ void ATCGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ATCGameState, Offices);
 	DOREPLIFETIME(ATCGameState, Squads);
 	DOREPLIFETIME(ATCGameState, Missions);
+	DOREPLIFETIME(ATCGameState, Hauls);
+	DOREPLIFETIME(ATCGameState, RoadRisk);
+	DOREPLIFETIME(ATCGameState, HaulsDone);
+	DOREPLIFETIME(ATCGameState, HaulsLost);
 	DOREPLIFETIME(ATCGameState, SuperCooldown);
 	DOREPLIFETIME(ATCGameState, Threat);
 }
@@ -109,6 +116,30 @@ void ATCGameState::Tick(float Dt)
 			Alert(ETCAlert::Warning, TEXT("Storm front moving in. Solar power will drop, wind power will rise."));
 		}
 	}
+}
+
+/** Everybody who can report what is out there: offices in contact, radar, Directors, crews, squads. */
+void ATCGameState::Observe()
+{
+	Intel.Reset();
+	auto Eye = [this](const FVector& P, double Range) { Intel.Add(FVector(P.X, P.Y, Range)); };
+	for (const ATCOffice* O : Offices)
+	{
+		if (!O || !(O->IsHQ() || (O->bKnown && O->Stats.Pop > 0))) continue;
+		Eye(O->GetActorLocation(), 26000.0);
+		if (O->IsHQ()) for (const TWeakObjectPtr<ATCBuildable>& B : O->Objects) if (B.IsValid() && B->Def && B->Def->Func == ETCFunc::Radar && B->Works()) Eye(B->GetActorLocation(), B->Def->Param);
+	}
+	for (const TWeakObjectPtr<AActor>& W : TargetActors)
+	{
+		if (const ATCCharacter* C = Cast<ATCCharacter>(W.Get())) { if (!C->Vehicle) Eye(C->GetActorLocation(), 18000.0); }
+		else if (const ATCVehicle* V = Cast<ATCVehicle>(W.Get()))
+		{
+			// strangers do not tell us what they see
+			if (V->Hp <= 0.f || V->NumRiders() == 0 || (V->Base > 0 && Offices.IsValidIndex(V->Base) && Offices[V->Base] && !Offices[V->Base]->bKnown)) continue;
+			Eye(V->GetActorLocation(), V->Id == TEXT("Drone") ? 36000.0 : V->IsAir() ? 30000.0 : 16000.0);
+		}
+	}
+	for (const FTCSquad& S : Squads) if (!S.Mission) Eye(S.Anchor, 14000.0);
 }
 
 void ATCGameState::SetHour(float H)

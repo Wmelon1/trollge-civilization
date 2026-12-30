@@ -65,6 +65,17 @@ public:
 	UPROPERTY(Replicated) bool bEngine = false;
 	UPROPERTY(Replicated) bool bLights = true;
 	UPROPERTY(Replicated) FString Label;
+	// ---- supplies
+	/** Office that owns it: 0 = ours, -1 = nobody. */
+	UPROPERTY(Replicated) int32 Base = 0;
+	/** Soldiers may take it for supply transports. */
+	UPROPERTY(Replicated) bool bForWork = true;
+	/** Supply transport it drives for right now, 0 = none. */
+	UPROPERTY(Replicated) int32 Haul = 0;
+	UPROPERTY(ReplicatedUsing = OnRep_Cargo) FTCStock Cargo;
+	void SetCargo(const FTCStock& S);
+	/** Supplies it can carry. */
+	float Hold() const;
 	const FTCVehicleDef* Def = nullptr;
 	float Hp = 100.f;
 
@@ -95,8 +106,29 @@ public:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UBoxComponent> Body;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Mesh;
 
-	/** AI pilot: fly/drive to a point and stop there. */
-	void AutoTo(const FVector& P);
+	/** AI pilot: fly/drive to a point and stop there. Stop = how close, in cm. */
+	void AutoTo(const FVector& P, float Stop = 1100.f);
+	/** Length of the way that is left, in cm. */
+	/** Soldiers drive supplies, no Director is on board: the road is more dangerous for them. */
+	bool OnSupplyRun() const;
+	/** Seconds until a transport that ran into something gets going again (tests). */
+	float Stall() const { return StallT; }
+	int32 CratesShown() const { return Crates.Num(); }
+	double RouteLeft() const;
+	/** What it averages on the road, in cm/s. */
+	static float RoadSpeed(const FTCVehicleDef& D);
+	/** Time was skipped (a Director slept): drive on for that long at once. Returns the seconds left over after arriving. */
+	float Forward(float Seconds);
+	/** Too far from every Director to be seen: it glides along its route instead of being simulated wheel by wheel. */
+	bool bRail = false;
+	void SetRail(bool b);
+	/** Stuck for good: slip past whatever is in the way for a few seconds. */
+	void Glide(float Seconds) { GlideT = Seconds; WatchT = 0.f; }
+	/** Puts it on the ground there, level with the slope. */
+	void Settle(const FVector& At, float Yaw);
+	/** How often it had to back up on this trip. */
+	int32 AutoTries = 0;
+	float AutoStop = 1100.f;
 	/** An inhabitant takes the wheel and drives (roads) or flies there. False when nobody is around. */
 	bool SendDriver(const FVector& Goal, class ATCNpc* Prefer = nullptr);
 	TArray<FVector> Route;
@@ -107,7 +139,20 @@ public:
 private:
 	UFUNCTION() void OnRep_Id();
 	UFUNCTION() void OnRep_Seats();
+	UFUNCTION() void OnRep_Cargo();
 	void Setup();
+	void Rail(float Dt);
+	void Watch();
+	void Bump(float Dt);
+	/** Speed that suits the road ahead; Ang = how far to turn towards it. */
+	float Cruise(float V, float& Ang, FVector& Aim2);
+	void LookDownLane(const FVector& Ahead, float V);
+	/** Whoever claws at a transport hangs on for a moment: the part of its speed that is left, 0-1. */
+	float Held(float Dt);
+	float Claws = 0.f;
+	float RailV = 0.f, WatchT = 0.f, GlideT = 0.f, StallT = 0.f, LookT = 0.f, Dodge = 0.f, DodgeNow = 0.f, LaneFree = 1e9f, LaneSpeed = 1e9f;
+	bool bYield = false;
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Crates;
 	void Physics(float Dt);
 	void Wheels(float Dt);
 	void Fly(float Dt);

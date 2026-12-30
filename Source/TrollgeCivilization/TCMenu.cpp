@@ -213,6 +213,10 @@ void STCMenu::Construct(const FArguments& A, UWorld* W)
 		[
 			LiveColor([GI] { return GI ? (!GI->Status.IsEmpty() ? GI->Status : GI->Message) : FString(); }, [GI] { return GI && !GI->Status.IsEmpty() ? Accent : Warn; }, 15, true)
 		]
+		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(0, 24, 34, 0)
+		[
+			Live([] { return UTCSettings::Get().bShowFps ? TCFpsLine() : FString(); }, 13, Accent, true)
+		]
 	];
 	Show(0);
 }
@@ -298,6 +302,13 @@ TSharedRef<SWidget> STCMenu::NewWorld()
 	Add(Row(TEXT("Highest Trollge population"), TEXT("Lower it on slow computers"), Sld([R] { return float(R->TrollCap); }, [R](float X) { R->TrollCap = FMath::RoundToInt32(X / 100) * 100; }, 200, 6000, [R] { return FString::FromInt(R->TrollCap); })));
 	Add(Row(TEXT("Length of a day"), TEXT("Real minutes per game day"), Sld([R] { return R->DayMinutes; }, [R](float X) { R->DayMinutes = FMath::RoundToFloat(X); }, 6, 90, [R] { return FString::Printf(TEXT("%.0f min"), R->DayMinutes); })));
 	Add(Row(TEXT("While you are away"), TEXT("Game hours the staff work on for every real hour the game is closed"), Sld([R] { return R->OfflineHours; }, [R](float X) { R->OfflineHours = FMath::RoundToFloat(X); }, 0, 48, [R] { return R->OfflineHours > 0 ? FString::Printf(TEXT("%.0f h"), R->OfflineHours) : FString(TEXT("paused")); })));
+	{
+		TSharedRef<SHorizontalBox> Q = HBOX;
+		static const TCHAR* N[] = {TEXT("New for this world"), TEXT("The original ones")};
+		static const TCHAR* Tip[] = {TEXT("Every office gets a random name that fits what is done there."), TEXT("Northgate Office Park, Harlow Data Center, Fort Kessler Bunker and the others. The rooms inside are random either way.")};
+		for (int32 i = 0; i < 2; ++i) Q->AddSlot().FillWidth(1.f).Padding(i ? 6 : 0, 0, 0, 0)[SNew(SButton).ButtonStyle(&Button()).HAlign(HAlign_Center).IsFocusable(false).ToolTipText(FText::FromString(Tip[i])).OnClicked_Lambda([R, i] { Sound(); R->bOriginalNames = i == 1; return FReply::Handled(); })[LiveColor([i] { return FString(N[i]); }, [R, i] { return R->bOriginalNames == (i == 1) ? Accent : White; }, 13, true)]];
+		Add(Row(TEXT("Names of the offices"), TEXT("The rooms inside are different in every world"), Q));
+	}
 	Add(HBOX HFILL[Toggle(TEXT("The dead rise as Trollge"), [R] { return R->bInfection; }, [R](bool b) { R->bInfection = b; })] HFILL[Toggle(TEXT("Sandbox: everything unlocked and free"), [R] { return R->bCreative; }, [R](bool b) { R->bCreative = b; })]);
 	return SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)[SNew(SBox).WidthOverride(880)[SNew(SBorder).BorderImage(Box(Panel, 12.f, Line, 1.5f)).Padding(28)[VBOX
 		VAUTO.Padding(0, 0, 0, 22)[HBOX HFILL[Text(TEXT("New world"), 24, White, true)] HAUTO[Btn(TEXT("Back"), [this] { Show(1); }, nullptr, 14)]]

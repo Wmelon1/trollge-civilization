@@ -45,4 +45,6 @@ private:
 	int32 Hint = 0;
 	double HintTime = 0;
 	bool bHintDone = false;
+	/** Seconds spent in the dark without a light. */
+	float Dark = 0.f, DarkWait = 0.f;
 };

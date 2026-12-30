@@ -3,6 +3,7 @@
 #include "TCBuildable.h"
 #include "TCCharacter.h"
 #include "TCCommand.h"
+#include "TCConvoy.h"
 #include "TCGameInstance.h"
 #include "TCNpc.h"
 #include "TCRope.h"
@@ -75,8 +76,9 @@ bool UTCSaveGame::Store(UWorld* W, const FString& Slot)
 		FTCSavedOffice& Q = S->Offices.AddDefaulted_GetRef();
 		Q.Index = O->Index; Q.At = O->GetActorLocation(); Q.Name = O->OfficeName; Q.Spec = O->Specialty; Q.Type = O->Type; Q.Rooms = O->Rooms; Q.Broken = O->Broken; Q.Stock = O->Stock; Q.Stats = O->Stats; Q.Auto = O->Auto; Q.Relation = O->Relation; Q.bKnown = O->bKnown; Q.Specimens = O->Specimens; Q.People = O->People; Q.NextPerson = O->NextPerson;
 		Q.bRuinSearched = Cmd && Cmd->Ruins.Contains(O->Index);
+		Q.Layout = O->Layout;
 	}
-	S->Version = 2;
+	S->Version = 3;
 	TMap<const AActor*, int32> ObjectAt, VehicleAt;
 	for (TActorIterator<ATCBuildable> It(W); It; ++It)
 	{
@@ -91,6 +93,22 @@ bool UTCSaveGame::Store(UWorld* W, const FString& Slot)
 		VehicleAt.Add(*It, S->Vehicles.Num());
 		FTCSavedVehicle& Q = S->Vehicles.AddDefaulted_GetRef();
 		Q.Id = It->Id; Q.At = It->GetActorLocation() - FVector(0, 0, It->Def->BoxZ * 100); Q.Yaw = It->GetActorRotation().Yaw; Q.Hp = It->HpPct;
+		Q.Base = It->Base; Q.bForWork = It->bForWork; Q.Cargo = It->Cargo;
+	}
+	S->Hauls = GS->Hauls;
+	for (FTCHaul& H : S->Hauls) for (FTCHaulCar& C : H.List)
+	{
+		const int32* I = IsValid(C.Car) ? VehicleAt.Find(C.Car) : nullptr;
+		C.Saved = I ? *I : INDEX_NONE;
+		C.Car = nullptr;
+	}
+	if (const UTCConvoys* Road = UTCConvoys::Get(W)) S->bFleets = Road->bFleets;
+	S->HaulsDone = GS->HaulsDone;
+	S->HaulsLost = GS->HaulsLost;
+	for (TActorIterator<ATCLoot> It(W); It; ++It)
+	{
+		FTCSavedLoot& Q = S->Loot.AddDefaulted_GetRef();
+		Q.At = It->GetActorLocation(); Q.Yaw = It->GetActorRotation().Yaw; Q.Content = It->Content; Q.Mission = It->Mission; Q.Look = It->Look;
 	}
 	for (const ATCRope* R : ATCRope::All(W))
 	{
@@ -169,8 +187,17 @@ bool UTCSaveGame::Load(UWorld* W, const FString& Slot)
 	UTCCommand* Cmd = UTCCommand::Get(W);
 	for (const FTCSavedOffice& Q : S->Offices)
 	{
-		ATCOffice* O = W->SpawnActor<ATCOffice>(Q.At, FRotator::ZeroRotator);
-		O->Index = Q.Index; O->OfficeName = Q.Name; O->Specialty = Q.Spec; O->Type = Q.Type; O->Rooms = Q.Rooms; O->Broken = Q.Broken; O->Stock = Q.Stock; O->Stats = Q.Stats; O->Auto = Q.Auto; O->Relation = Q.Relation; O->bKnown = Q.bKnown; O->Specimens = Q.Specimens; O->People = Q.People; O->NextPerson = Q.NextPerson;
+		// offices nobody has ever set foot in get rooms of their own, even in older worlds
+		const bool bNew = S->Version < 3 && Q.Index > 0 && Q.People.Num() == 0 && !Q.bRuinSearched;
+		ATCOffice* O = W->SpawnActor<ATCOffice>(bNew ? ATCOffice::Footing(Q.At - FVector(0, 0, 20)) : Q.At, FRotator::ZeroRotator);
+		O->Index = Q.Index; O->OfficeName = Q.Name; O->Specialty = Q.Spec; O->Type = Q.Type; O->Rooms = Q.Rooms; O->Broken = Q.Broken; O->Stock = Q.Stock; O->Stats = Q.Stats; O->Auto = Q.Auto; O->Relation = Q.Relation; O->bKnown = Q.bKnown; O->Specimens = Q.Specimens; O->People = Q.People; O->NextPerson = Q.NextPerson; O->Layout = Q.Layout;
+		if (bNew)
+		{
+			O->Layout = FMath::RandRange(1, 999999);
+			O->Rooms = TCPlan::Initial(Q.Type, Q.Spec, Q.Index + 1, O->Layout);
+		}
+		// furniture that was in the way in an older version of the game
+		TCPlan::Mend(O->Rooms, TCPlan::FurnishSeed(O->Index), O->Type, O->Layout);
 		if (Q.bRuinSearched && Cmd) Cmd->Ruins.Add(Q.Index);
 		if (!GS->Offices.Contains(O)) GS->Offices.Add(O);
 	}
@@ -192,8 +219,18 @@ bool UTCSaveGame::Load(UWorld* W, const FString& Slot)
 	{
 		ATCVehicle* V = ATCVehicle::Spawn(W, Q.Id, Q.At, Q.Yaw);
 		Cars.Add(V);
-		if (V) { V->HpPct = Q.Hp; V->Hp *= Q.Hp; }
+		if (V) { V->HpPct = Q.Hp; V->Hp *= Q.Hp; V->Base = Q.Base; V->bForWork = Q.bForWork; V->SetCargo(Q.Cargo); }
 	}
+	for (const FTCSavedLoot& Q : S->Loot)
+	{
+		ATCLoot* L = W->SpawnActor<ATCLoot>(Q.At, FRotator(0, Q.Yaw, 0));
+		if (L) { L->Content = Q.Content; L->Mission = Q.Mission; L->Look = Q.Look; L->OnRep_Look(); }
+	}
+	GS->HaulsDone = S->HaulsDone;
+	GS->HaulsLost = S->HaulsLost;
+	GS->Hauls = S->Hauls;
+	for (FTCHaul& H : GS->Hauls) for (FTCHaulCar& C : H.List) C.Car = Cars.IsValidIndex(C.Saved) ? Cast<ATCVehicle>(Cars[C.Saved].Get()) : nullptr;
+	if (UTCConvoys* Road = UTCConvoys::Get(W)) { Road->bFleets = S->bFleets; Road->Restore(); }
 	if (S->Ropes.Num())
 	{
 		// inhabitants get their bodies a little later: keep trying until everybody has turned up
@@ -285,6 +322,7 @@ void UTCSaveGame::Away(UWorld* W, float H)
 	for (FTCRoom& R : O->Rooms) if (R.Built < 1.f) R.Built = FMath::Min(1.f, R.Built + H * .08f);
 	for (FTCPerson& P : O->People) { P.Food = FMath::Max(P.Food, 60.f); P.Water = FMath::Max(P.Water, 60.f); P.Energy = FMath::Max(P.Energy, 60.f); P.Health = FMath::Min(100.f, P.Health + H * 2); }
 	GS->SetTotalHours(GS->Hours + H);
+	if (UTCConvoys* Road = UTCConvoys::Get(W)) Road->Away(H);
 	GS->Alert(ETCAlert::Info, FString::Printf(TEXT("While you were away, %d hours passed: %+d food, %+d water, %+d money, %+d materials, %+d research (finished projects: %d), %+d people."), int32(H), int32(O->Stock[ETCRes::Food] - Before[ETCRes::Food]), int32(O->Stock[ETCRes::Water] - Before[ETCRes::Water]), int32(O->Stock[ETCRes::Money] - Before[ETCRes::Money]), int32(O->Stock[ETCRes::Materials] - Before[ETCRes::Materials]), int32(Studied), GS->Techs.Num() - TechsWas, O->People.Num() - PopWas));
 }
 

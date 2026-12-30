@@ -9,6 +9,7 @@ class ATCTrollgeManager;
 class ATCOffice;
 class ATCSky;
 class ATCNpc;
+class ATCVehicle;
 
 USTRUCT(BlueprintType)
 struct FTCRules
@@ -28,6 +29,8 @@ struct FTCRules
 	UPROPERTY() bool bCreative = false;
 	/** Game hours simulated per real hour away from the save, 0 = off. */
 	UPROPERTY() float OfflineHours = 24.f;
+	/** The offices keep the names they always had; otherwise every world makes up its own. */
+	UPROPERTY() bool bOriginalNames = false;
 };
 
 USTRUCT()
@@ -77,6 +80,83 @@ struct FTCMission
 	UPROPERTY() int32 Goal = 0;
 	UPROPERTY() int32 Count = 0;
 	UPROPERTY() FTCStock Reward;
+};
+
+/** Where a supply transport is in its life. */
+UENUM()
+enum class ETCHaulStep : uint8 { Wait, Board, Out, Unload, Back, Done };
+
+/** Why supplies change hands. */
+UENUM()
+enum class ETCDeal : uint8 { Gift, Aid, Trade };
+
+/** One vehicle of a supply transport (server). */
+USTRUCT()
+struct FTCHaulCar
+{
+	GENERATED_BODY()
+	UPROPERTY() TObjectPtr<ATCVehicle> Car;
+	/** Place in the list of saved vehicles, only used while loading. */
+	UPROPERTY() int32 Saved = INDEX_NONE;
+	UPROPERTY() ETCHaulStep Step = ETCHaulStep::Wait;
+	/** Share of the whole load, 0..1. */
+	UPROPERTY() float Share = 1.f;
+	/** People of the sending office on this vehicle, the driver first. */
+	UPROPERTY() TArray<int32> Crew;
+	/** Where it stood before, and where it unloads. */
+	UPROPERTY() FVector Home = FVector::ZeroVector;
+	UPROPERTY() float HomeYaw = 90.f;
+	UPROPERTY() FVector Goal = FVector::ZeroVector;
+	UPROPERTY() bool bLost = false;
+	/** Its part of the deal is done: goods handed over, money paid. */
+	UPROPERTY() bool bPaid = false;
+	/** Seconds in this step, seconds until the next look at it. */
+	float T = 0.f, Look = 0.f;
+	float HpWas = 1.f;
+	int32 Act = 0;
+};
+
+/** An order on its way: soldiers of one office drive supplies to another one, or fetch them there. */
+USTRUCT()
+struct FTCHaul
+{
+	GENERATED_BODY()
+	UPROPERTY() int32 Id = 0;
+	/** The office whose vehicles and soldiers do the driving, and the other end of the trip. */
+	UPROPERTY() int32 From = 0;
+	UPROPERTY() int32 To = 0;
+	UPROPERTY() FTCStock Load;
+	/** The vehicles leave empty and bring the load back. */
+	UPROPERTY() bool bFetch = false;
+	UPROPERTY() ETCDeal Deal = ETCDeal::Gift;
+	/** Money set aside by whoever receives the load, handed over when it arrives. */
+	UPROPERTY() float Price = 0.f;
+	/** Ordered by a Director, not by another office. */
+	UPROPERTY() bool bOurs = false;
+	UPROPERTY() bool bAir = false;
+	UPROPERTY() ETCHaulStep Step = ETCHaulStep::Wait;
+	UPROPERTY() uint8 Cars = 0;
+	UPROPERTY() uint8 Lost = 0;
+	UPROPERTY() uint8 Crew = 0;
+	UPROPERTY() bool bAttacked = false;
+	/** The first vehicle that is still on its way. */
+	UPROPERTY() FVector_NetQuantize At = FVector::ZeroVector;
+	/** Until the load arrives, then until everybody is home. */
+	UPROPERTY() float HoursLeft = 0.f;
+	/** 0..1 of the way there or back. */
+	UPROPERTY() float Progress = 0.f;
+	UPROPERTY() FString Note;
+	int32 Receiver() const { return bFetch ? From : To; }
+	int32 Giver() const { return bFetch ? To : From; }
+
+	// ---- server only
+	UPROPERTY(NotReplicated) TArray<FTCHaulCar> List;
+	/** They leave although something was seen on the road. */
+	UPROPERTY(NotReplicated) bool bBold = false;
+	UPROPERTY(NotReplicated) float Waited = 0.f;
+	UPROPERTY(NotReplicated) float Arrived = 0.f;
+	float Look = 0.f, AlarmWait = 0.f, Way = 1.f;
+	bool bCalledOff = false, bTold = false;
 };
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FTCOnAlert, const FTCAlertMsg&);
@@ -149,6 +229,8 @@ public:
 	void RegisterTarget(AActor* A) { TargetActors.AddUnique(A); }
 	/** Server: circles (x, y, radius) currently observed by people, radar, drones and allied offices. */
 	TArray<FVector> Intel;
+	/** Server: brings the list above up to date. */
+	void Observe();
 	FTCOnTrollKilled OnTrollKilled;
 	/** Server list of living NPC actors. */
 	TArray<TWeakObjectPtr<ATCNpc>> Npcs;
@@ -158,6 +240,15 @@ public:
 	UPROPERTY(Replicated) TArray<FTCMission> Missions;
 	FTCSquad* Squad(int32 Id) { return Squads.FindByPredicate([Id](const FTCSquad& S) { return S.Id == Id; }); }
 	FTCMission* Mission(int32 Id) { return Missions.FindByPredicate([Id](const FTCMission& S) { return S.Id == Id; }); }
+
+	// ---- supplies on the road
+	UPROPERTY(Replicated) TArray<FTCHaul> Hauls;
+	FTCHaul* Haul(int32 Id) { return Hauls.FindByPredicate([Id](const FTCHaul& H) { return H.Id == Id; }); }
+	/** Hostile Trollge seen on the road between the HQ and every office. */
+	UPROPERTY(Replicated) TArray<uint8> RoadRisk;
+	/** Transports that arrived and that were lost, between all offices. */
+	UPROPERTY(Replicated) int32 HaulsDone = 0;
+	UPROPERTY(Replicated) int32 HaulsLost = 0;
 
 	/** Hours until each superweapon (index 1..4) is ready again. */
 	UPROPERTY(Replicated) float SuperCooldown[5];

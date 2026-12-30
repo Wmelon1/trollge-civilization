@@ -42,6 +42,8 @@ struct FTCPerson
 	UPROPERTY() FVector OrderAt = FVector::ZeroVector;
 	/** Room the person was told to work in, None = any. */
 	UPROPERTY() ETCRoom OrderRoom = ETCRoom::None;
+	/** Out with a supply transport (see TCConvoy). */
+	UPROPERTY() bool bRoad = false;
 };
 
 /** Numbers shown on the Director's tablet. */
@@ -98,9 +100,11 @@ public:
 	virtual void Tick(float Dt) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-	/** Server: fill a fresh office. */
-	void Setup(int32 InIndex, const FString& InName, ETCOfficeType InType, const FString& InSpec, int32 Population);
+	/** Server: fill a fresh office. InLayout: which random floor plan, 0 = the one every office had before. */
+	void Setup(int32 InIndex, const FString& InName, ETCOfficeType InType, const FString& InSpec, int32 Population, int32 InLayout);
 	static ATCOffice* Closest(const UObject* Ctx, const FVector& P, float MaxDist = 1e9f);
+	/** Where a building stands on its site: on whole layers of the walking mesh (10 cm), or the headroom on the stairs is lost to rounding. */
+	static FVector Footing(const FVector& Site) { return FVector(FMath::RoundToDouble(Site.X / 200) * 200, FMath::RoundToDouble(Site.Y / 200) * 200, FMath::CeilToDouble(Site.Z / 10 - .01) * 10 + 20); }
 
 	// ---- ITCTarget: walls and windows
 	virtual bool TCIsAlive() const override { return true; }
@@ -113,6 +117,8 @@ public:
 	UPROPERTY(Replicated) FString Specialty;
 	UPROPERTY(ReplicatedUsing = OnRep_Plan) ETCOfficeType Type = ETCOfficeType::HQ;
 	UPROPERTY(ReplicatedUsing = OnRep_Plan) TArray<FTCRoom> Rooms;
+	/** Number the rooms and their furniture were rolled from, 0 = the fixed plan of older worlds. */
+	UPROPERTY(ReplicatedUsing = OnRep_Plan) int32 Layout = 0;
 	UPROPERTY(ReplicatedUsing = OnRep_Plan) TArray<uint32> Broken;
 	UPROPERTY(Replicated) FTCStock Stock;
 	UPROPERTY(Replicated) FTCOfficeStats Stats;
@@ -140,6 +146,14 @@ public:
 	bool Owns(const FVector& World) const;
 	bool HasRoom(ETCRoom T) const { return Rooms.ContainsByPredicate([T](const FTCRoom& R) { return R.Type == T && R.Built >= 1.f; }); }
 	int32 Cells(ETCRoom T) const;
+	/** Somewhere in a corridor or the lobby of this floor, in the world. */
+	FVector HallPoint(int32 Floor) const;
+	/** How much of something this office needs to feel safe again; 0 = no shortage. Other offices send it (TCConvoy). */
+	float Lack(ETCRes R) const;
+	/** How much it could give away without feeling it. */
+	float Spare(ETCRes R) const;
+	/** "water, medicine": what an office is short of, empty when nothing. */
+	FString Shortages() const;
 	FTCStock RoomCost(const FTCRoom& R) const;
 	FTCStock DigCost() const;
 	bool AddRoom(FTCRoom R, bool bFree, FString& Reason);
@@ -159,6 +173,8 @@ public:
 	UPROPERTY() TArray<FTCPerson> People;
 	FTCPerson* Person(int32 Id) { return People.FindByPredicate([Id](const FTCPerson& P) { return P.Id == Id; }); }
 	int32 AddPerson(ETCRole InRole, bool bSpawn = true, const FVector* At = nullptr);
+	/** A body for somebody who has none right now. */
+	ATCNpc* Embody(FTCPerson& P, const FVector& At);
 	void OnPersonDied(int32 Id, const FVector& At, bool bInfected, const FString& Cause);
 	/** Somebody was hurt here: the closest free guards and soldiers come running. */
 	void Distress(const FVector& At);
@@ -188,7 +204,8 @@ public:
 	void SetAlarm(bool b);
 	float AlarmLeft = 0.f;
 	/** Free place for a room of this size, nearest to the core. */
-	bool AutoPlace(ETCRoom T, int32 W, int32 H, FTCRoom& Out) const;
+	/** bSure: only places where everybody still gets everywhere. */
+	bool AutoPlace(ETCRoom T, int32 W, int32 H, FTCRoom& Out, bool bSure = true) const;
 	bool Capture(ETCPhase P);
 	/** Repairs the worst damage, returns where the engineer should stand; false when nothing is broken. */
 	bool FindRepair(FVector& At, uint32& Edge) const;

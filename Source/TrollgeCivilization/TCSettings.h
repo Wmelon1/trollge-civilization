@@ -7,6 +7,8 @@
 
 /** How the picture is made right now, in one line for F3 and the tests. */
 FString TCPictureLine();
+/** Frames per second on the screen, averaged over half a second; with generated frames also how many were drawn. */
+FString TCFpsLine();
 /** Tests: number the drawn frames in that line, to tell them from generated ones. */
 extern bool GTCNumberFrames;
 
@@ -57,6 +59,10 @@ public:
 	UPROPERTY(Config) bool bFullscreen = true;
 	UPROPERTY(Config) bool bFemale = false;
 	UPROPERTY(Config) bool bHints = true;
+	/** The player has found the flashlight, no need to mention it again. */
+	UPROPERTY(Config) bool bLampFound = false;
+	/** Small counter in the top right corner. */
+	UPROPERTY(Config) bool bShowFps = false;
 	UPROPERTY(Config) TMap<FName, FString> Keys;
 
 	/** Actions the player can rebind, with their default keys. */

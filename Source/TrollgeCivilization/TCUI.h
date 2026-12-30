@@ -35,6 +35,8 @@ private:
 	bool bDrag = false;
 	double Moved = 0;
 	FVector2D Mouse = FVector2D(-1, -1);
+	/** Roads of the transports under way, by haul. */
+	mutable TMap<int32, TArray<FVector>> Roads;
 };
 
 /** Floor plan editor: drag a rectangle to order a room. */
@@ -90,6 +92,7 @@ private:
 	TSharedRef<SWidget> TabSquads();
 	TSharedRef<SWidget> TabMissions();
 	TSharedRef<SWidget> TabRadio();
+	TSharedRef<SWidget> TabTransports();
 	TSharedRef<SWidget> TabVehicles();
 	TSharedRef<SWidget> TabLog();
 	TSharedRef<SWidget> Spawn();
@@ -118,6 +121,9 @@ private:
 	int32 PlanFloor = 0;
 	ETCRoom PlanType = ETCRoom::Dormitory;
 	FString FindText;
+	/** What the transports page shows right now, to notice when it has to be drawn anew. */
+	uint32 RoadSign = 0;
+	uint32 RoadState() const;
 };
 
 /** Settings page shared by the main menu and the pause menu. */

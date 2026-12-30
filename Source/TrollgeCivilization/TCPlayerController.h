@@ -12,7 +12,7 @@ class ATCNpc;
 class STCRoot;
 
 UENUM()
-enum class ETCTab : uint8 { Overview, People, Research, Office, Map, Squads, Missions, Radio, Vehicles, Log, Count };
+enum class ETCTab : uint8 { Overview, People, Research, Office, Map, Squads, Missions, Radio, Transports, Vehicles, Log, Count };
 
 UENUM()
 enum class ETCPanel : uint8 { None, Tablet, Spawn, Dialogue, Loadout, Lift, Pause, Chat, Help };
@@ -75,6 +75,10 @@ public:
 	UFUNCTION(Server, Reliable) void ServerCancelMission(int32 Id);
 	UFUNCTION(Server, Reliable) void ServerRadio(int32 Office, ETCRadio What, ETCRes Res, float Amount);
 	UFUNCTION(Server, Reliable) void ServerVehicle(FName Id);
+	/** A supply transport: 0 call it off, 1 leave although the road is dangerous. */
+	UFUNCTION(Server, Reliable) void ServerHaul(int32 Id, uint8 What);
+	/** May soldiers take this vehicle for supply transports? */
+	UFUNCTION(Server, Reliable) void ServerForWork(ATCVehicle* V, bool b);
 	UFUNCTION(Server, Reliable) void ServerSuper(int32 Kind, FVector_NetQuantize At, float Yaw);
 	UFUNCTION(Server, Reliable) void ServerSuperSoldier(int32 Person);
 	UFUNCTION(Server, Reliable) void ServerCheat(const FString& Cmd);

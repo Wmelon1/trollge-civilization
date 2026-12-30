@@ -3,6 +3,7 @@
 #include "TCBuildable.h"
 #include "TCCatalog.h"
 #include "TCCharacter.h"
+#include "TCConvoy.h"
 #include "TCFx.h"
 #include "TCNpc.h"
 #include "TCOffice.h"
@@ -50,12 +51,7 @@ void ATCLoot::OnRep_Look()
 
 FString ATCLoot::Describe() const
 {
-	FString S;
-	for (int32 i = 0; i < 8; ++i)
-	{
-		if (Content.V[i] > 0) S += FString::Printf(TEXT("%s%s %s"), S.IsEmpty() ? TEXT("") : TEXT(", "), *TC::Num(Content.V[i]), *FString(TC::ResName(ETCRes(i))).ToLower());
-	}
-	return S;
+	return TC::Goods(Content);
 }
 
 FString ATCLoot::Take(ATCCharacter* Who)
@@ -158,7 +154,7 @@ int32 UTCCommand::Muster(APawn* Leader, int32 Count)
 	TArray<TPair<double, int32>> L;
 	for (const FTCPerson& P : HQ->People)
 	{
-		if ((P.Role == ETCRole::Soldier || P.Role == ETCRole::Supersoldier || P.Role == ETCRole::Guard) && P.Squad == 0 && P.Health > 40)
+		if ((P.Role == ETCRole::Soldier || P.Role == ETCRole::Supersoldier || P.Role == ETCRole::Guard) && P.Squad == 0 && !P.bRoad && P.Health > 40)
 		{
 			const ATCNpc* A = HQ->Actor(P.Id);
 			if (A) L.Add({FVector::DistSquared(A->GetActorLocation(), Leader ? Leader->GetActorLocation() : HQ->GetActorLocation()) * (P.Role == ETCRole::Guard ? 9.0 : 1.0), P.Id});
@@ -175,7 +171,7 @@ void UTCCommand::Join(int32 Squad, int32 Person)
 	ATCGameState* GS = GetWorld()->GetGameState<ATCGameState>();
 	FTCSquad* S = GS->Squad(Squad);
 	FTCPerson* P = GS->HQ()->Person(Person);
-	if (!S || !P) return;
+	if (!S || !P || P->bRoad) return;                                     // out with a supply transport
 	P->Squad = Squad;
 	P->Order = ETCTask::Idle;
 	if (P->Role == ETCRole::Civilian) GS->HQ()->Assign(Person, ETCRole::Soldier);
@@ -697,6 +693,30 @@ FString UTCCommand::Radio(int32 OfficeId, ETCRadio What, ETCRes Res, float Amoun
 	const FString N = O->OfficeName;
 	Amount = FMath::Clamp(Amount, 0.f, 5000.f);
 	const FString RN = FString(TC::ResName(Res)).ToLower();
+	UTCConvoys* Road = UTCConvoys::Get(this);
+	FTCStock S;
+	S[Res] = 1.f;
+	const float Size = FMath::Max(.001f, S.Bulk());                       // room one of these takes on a vehicle
+	// what our stores can still take, counting what is on the way already
+	float Space = 1e9f;
+	if (Res != ETCRes::Money && Res != ETCRes::Samples)
+	{
+		Space = FMath::Max(HQ->Stats.Cap, 200.f) * (Res == ETCRes::Ammo ? 3.f : 1.f) - HQ->Stock[Res];
+		for (const FTCHaul& H : GS->Hauls) if (H.Step != ETCHaulStep::Done && H.Receiver() == 0) Space -= H.Load[Res];
+	}
+	// a Director who came with a vehicle takes the goods along at once
+	ATCVehicle* Mine = nullptr;
+	if (bThere) for (TActorIterator<ATCVehicle> It(GetWorld()); It; ++It) if (It->Base == 0 && !It->Haul && It->Hp > 0.f && O->Owns(It->GetActorLocation()) && (!Mine || It->Hold() - It->Cargo.Bulk() > Mine->Hold() - Mine->Cargo.Bulk())) Mine = *It;
+	auto Take = [&](float N) -> FString
+	{
+		if (!Mine || Mine->Hold() - Mine->Cargo.Bulk() < N * Size - .5f) return FString();
+		FTCStock C = Mine->Cargo;
+		C[Res] += N;
+		Mine->SetCargo(C);
+		O->Stock[Res] -= N;
+		return FString::Printf(TEXT("It is on your %s. Drive it home, the stores will take it."), Mine->Def->Name);
+	};
+	FString How;
 	switch (What)
 	{
 	case ETCRadio::Status:
@@ -706,50 +726,55 @@ FString UTCCommand::Radio(int32 OfficeId, ETCRadio What, ETCRes Res, float Amoun
 	{
 		if (O->Relation < 45) return FString::Printf(TEXT("%s: We barely know you. Help us first, then ask."), *N);
 		const float Can = O->Stock[Res] * FMath::GetMappedRangeValueClamped(FVector2f(45, 100), FVector2f(.05f, .4f), O->Relation);
-		const float Give = FMath::Min(Amount, Can);
+		float Give = FMath::FloorToFloat(FMath::Min3(Amount, Can, Space));
+		if (Space < 1.f) return FString::Printf(TEXT("Our stores are full. There is no room for more %s."), *RN);
 		if (Give < 1.f) return FString::Printf(TEXT("%s: We have no %s to spare. Sorry."), *N, *RN);
-		O->Stock[Res] -= Give;
-		O->Relation = FMath::Max(0.f, O->Relation - 6.f - Give / FMath::Max(30.f, O->Stock[Res] + 1.f) * 5.f);
-		FTCStock S;
+		// nobody gives away more than fits on the vehicles
+		const float Fit = FMath::FloorToFloat((UTCConvoys::Room(this, OfficeId) + UTCConvoys::Room(this, 0)) / Size);
+		if (Fit >= 1.f && !(Mine && Mine->Hold() - Mine->Cargo.Bulk() >= Give * Size - .5f)) Give = FMath::Min(Give, Fit);
+		const float Left = O->Stock[Res] - Give;
+		How = Take(Give);
 		S[Res] = Give;
-		HQ->Gain(S);
-		return FString::Printf(TEXT("%s: We can send %s %s. Don't make it a habit."), *N, *TC::Num(Give), *RN);
+		if (How.IsEmpty() && !Road->Order(OfficeId, 0, S, 0.f, ETCDeal::Aid, true, How)) return FString::Printf(TEXT("%s would help, but: %s"), *N, *How);
+		O->Relation = FMath::Max(0.f, O->Relation - 6.f - Give / FMath::Max(30.f, Left + 1.f) * 5.f);
+		return FString::Printf(TEXT("%s: We can send %s %s. Don't make it a habit. %s"), *N, *TC::Num(Give), *RN, *How);
 	}
 	case ETCRadio::Gift:
 	{
-		FTCStock S;
 		S[Res] = Amount;
-		if (Amount < 1.f || !HQ->Spend(S)) return TEXT("We don't have that much ourselves.");
-		O->Stock.Add(S);
-		O->Relation = FMath::Min(100.f, O->Relation + FMath::Clamp(Amount * Price(Res, false, O) / 45.f, 1.f, 25.f) * (O->Type == ETCOfficeType::Struggling ? 1.6f : 1.f));
-		return FString::Printf(TEXT("%s: %s %s? You have no idea what this means to us. Thank you."), *N, *TC::Num(Amount), *RN);
+		if (Amount < 1.f || (!HQ->Stock.Covers(S) && !GS->Rules.bCreative)) return TEXT("We don't have that much ourselves.");
+		if (!Road->Order(0, OfficeId, S, 0.f, ETCDeal::Gift, true, How)) return How;
+		return FString::Printf(TEXT("%s: %s %s? You have no idea what this means to us. We'll keep the gate open. %s"), *N, *TC::Num(Amount), *RN, *How);
 	}
 	case ETCRadio::Buy:
 	{
-		const float Have = FMath::Min(Amount, O->Stock[Res] * .7f);
+		const float Have = FMath::FloorToFloat(FMath::Min(Amount, O->Stock[Res] * .7f));
 		const float Cost = Have * Price(Res, true, O);
+		if (Res == ETCRes::Money) return FString::Printf(TEXT("%s: You want to buy money? Let us know how that works out."), *N);
 		if (Have < 1.f) return FString::Printf(TEXT("%s: We are out of %s."), *N, *RN);
-		if (!HQ->Spend(FTCStock::Make(Cost))) return FString::Printf(TEXT("%s: That would be %s money. You don't have it."), *N, *TC::Num(Cost));
-		O->Stock[Res] -= Have;
-		O->Stock[ETCRes::Money] += Cost;
-		O->Relation = FMath::Min(100.f, O->Relation + 1.f);
-		FTCStock S;
+		if (Have > Space) return FString::Printf(TEXT("Our stores can only take %s more %s. Order less, or build storage rooms."), *TC::Num(FMath::Max(0.f, FMath::FloorToFloat(Space))), *RN);
+		if (HQ->Stock[ETCRes::Money] < Cost && !GS->Rules.bCreative) return FString::Printf(TEXT("%s: That would be %s money. You don't have it."), *N, *TC::Num(Cost));
+		How = Take(Have);
+		if (!How.IsEmpty())
+		{
+			HQ->Spend(FTCStock::Make(Cost));
+			O->Stock[ETCRes::Money] += Cost;
+			O->Relation = FMath::Min(100.f, O->Relation + 1.f);
+			return FString::Printf(TEXT("%s: Deal. %s %s for %s. %s"), *N, *TC::Num(Have), *RN, *TC::Num(Cost), *How);
+		}
 		S[Res] = Have;
-		HQ->Gain(S);
-		return FString::Printf(TEXT("%s: Deal. %s %s for %s."), *N, *TC::Num(Have), *RN, *TC::Num(Cost));
+		if (!Road->Order(OfficeId, 0, S, Cost, ETCDeal::Trade, true, How)) return How;
+		return FString::Printf(TEXT("%s: Deal. %s %s for %s, you pay when it arrives. %s"), *N, *TC::Num(Have), *RN, *TC::Num(Cost), *How);
 	}
 	case ETCRadio::Sell:
 	{
 		const float Pay = Amount * Price(Res, false, O);
-		FTCStock S;
 		S[Res] = Amount;
+		if (Res == ETCRes::Money) return FString::Printf(TEXT("%s: Selling money? Send it as a gift if you have too much of it."), *N);
 		if (O->Stock[ETCRes::Money] < Pay) return FString::Printf(TEXT("%s: We can't afford that. %s money is all we have."), *N, *TC::Num(O->Stock[ETCRes::Money]));
-		if (Amount < 1.f || !HQ->Spend(S)) return TEXT("We don't have that much to sell.");
-		O->Stock.Add(S);
-		O->Stock[ETCRes::Money] -= Pay;
-		HQ->Gain(FTCStock::Make(Pay));
-		O->Relation = FMath::Min(100.f, O->Relation + 1.f);
-		return FString::Printf(TEXT("%s: Sold. %s money is on its way."), *N, *TC::Num(Pay));
+		if (Amount < 1.f || (!HQ->Stock.Covers(S) && !GS->Rules.bCreative)) return TEXT("We don't have that much to sell.");
+		if (!Road->Order(0, OfficeId, S, Pay, ETCDeal::Trade, true, How)) return How;
+		return FString::Printf(TEXT("%s: Sold. You get %s when it is here. %s"), *N, *TC::Num(Pay), *How);
 	}
 	case ETCRadio::Reinforce:
 	{

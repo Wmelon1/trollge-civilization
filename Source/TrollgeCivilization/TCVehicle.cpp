@@ -9,6 +9,7 @@
 #include "TCNpc.h"
 #include "TCOffice.h"
 #include "TCProjectile.h"
+#include "TCRope.h"
 #include "TCSky.h"
 #include "TCTerrain.h"
 #include "TCTrollge.h"
@@ -65,6 +66,10 @@ void ATCVehicle::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
 	DOREPLIFETIME(ATCVehicle, bEngine);
 	DOREPLIFETIME(ATCVehicle, bLights);
 	DOREPLIFETIME(ATCVehicle, Label);
+	DOREPLIFETIME(ATCVehicle, Base);
+	DOREPLIFETIME(ATCVehicle, bForWork);
+	DOREPLIFETIME(ATCVehicle, Haul);
+	DOREPLIFETIME(ATCVehicle, Cargo);
 }
 
 ATCVehicle* ATCVehicle::Spawn(UWorld* W, FName Id, const FVector& At, float Yaw)
@@ -197,6 +202,49 @@ void ATCVehicle::Setup()
 	if (HasAuthority() && Seats.Num() == 0) Seats.SetNum(Def->Seats);
 	NetP = GetActorLocation();
 	NetQ = GetActorQuat();
+	OnRep_Cargo();
+}
+
+// ------------------------------------------------------------------ supplies
+float ATCVehicle::Hold() const { return Def ? Def->Cargo : 0.f; }
+
+void ATCVehicle::SetCargo(const FTCStock& S)
+{
+	Cargo = S;
+	OnRep_Cargo();
+	ForceNetUpdate();
+}
+
+/** The bed fills up with crates, barrels and ammunition boxes according to what is on board. */
+void ATCVehicle::OnRep_Cargo()
+{
+	if (!Def || GetNetMode() == NM_DedicatedServer) return;
+	for (UStaticMeshComponent* C : Crates) if (C) C->DestroyComponent();
+	Crates.Reset();
+	const float All = Cargo.Bulk();
+	if (All < 1.f || Def->Crates.Num() == 0) return;
+	const int32 N = FMath::Clamp(FMath::CeilToInt32(Def->Crates.Num() * All / FMath::Max(1.f, Def->Cargo)), 1, Def->Crates.Num());
+	for (int32 i = 0; i < N; ++i)
+	{
+		// the i-th crate stands for the i-th part of the load
+		float At = (i + .5f) / N * All;
+		int32 R = 1;
+		for (; R < 7; ++R) { const float B = R == 6 ? 0.f : Cargo.V[R]; if (At <= B) break; At -= B; }
+		const bool bWater = R == int32(ETCRes::Water), bAmmo = R == int32(ETCRes::Ammo);
+		UStaticMesh* M = TCCat::Mesh(bWater ? TEXT("Objects/SM_Obj_Barrel") : bAmmo ? TEXT("Objects/SM_Obj_AmmoCrate") : TEXT("Objects/SM_Obj_Crate"));
+		if (!M) continue;
+		const FVector4f& Q = Def->Crates[i];
+		const FVector Z = M->GetBoundingBox().GetSize();
+		const double K = Q.W * 100.0 / FMath::Max(1.0, FMath::Max(Z.X, Z.Y));
+		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+		C->SetCanEverAffectNavigation(false);
+		C->SetStaticMesh(M);
+		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->SetupAttachment(Mesh);
+		C->SetRelativeTransform(FTransform(FRotator(0, (i * 47) % 14 - 7, 0), FVector(Q.X, Q.Y, Q.Z) * 100.0, FVector(K)));
+		C->RegisterComponent();
+		Crates.Add(C);
+	}
 }
 
 bool ATCVehicle::IsAir() const { return Def && (Def->Kind == ETCVehicleKind::Heli || Def->Kind == ETCVehicleKind::Hover || Def->Kind == ETCVehicleKind::Drone); }
@@ -236,6 +284,9 @@ bool ATCVehicle::Enter(AActor* Who, int32 Wish)
 	if (S == INDEX_NONE) return false;
 	Seats[S] = Who;
 	bAuto = false;
+	SetRail(false);
+	SetActorTickInterval(0.f);                                           // a parked one hardly ticks at all
+	WatchT = 0.f;
 	if (ATCCharacter* C = Cast<ATCCharacter>(Who)) C->EnterVehicle(this, S);
 	else if (ATCNpc* N = Cast<ATCNpc>(Who)) N->Board(this, S);
 	PlaceRider(Who, S);
@@ -438,11 +489,16 @@ void ATCVehicle::MulticastFire_Implementation(uint8 G, FVector_NetQuantize End)
 	}
 }
 
-void ATCVehicle::AutoTo(const FVector& P)
+void ATCVehicle::AutoTo(const FVector& P, float Stop)
 {
 	AutoGoal = P;
+	AutoStop = Stop;
 	bAuto = true;
+	AutoTries = 0;
 	AutoStuck = AutoBack = 0.f;
+	Dodge = DodgeNow = 0.f;
+	LaneFree = LaneSpeed = 1e9f;
+	WatchT = 0.f;
 	Route.Reset();
 	const UTCTerrain* T = UTCTerrain::Get(this);
 	if (IsAir() || !T) return;
@@ -458,7 +514,9 @@ void ATCVehicle::AutoTo(const FVector& P)
 		if (R.Num() < 2) continue;
 		int32 K = 0;
 		for (int32 i = 1; i < R.Num(); ++i) if (FVector::DistSquared2D(R[i], At) < FVector::DistSquared2D(R[K], At)) K = i;
-		double Ln = FVector::Dist2D(R[K], At) * 2.2;
+		// across country is slow, and the further it is the worse the ground gets
+		const double Off = FVector::Dist2D(R[K], At);
+		double Ln = Off * 2.2 + FMath::Max(0.0, Off - 12000.0) * 7.0;
 		for (int32 i = K + 1; i < R.Num(); ++i) Ln += FVector::Dist2D(R[i], R[i - 1]);
 		if (Ln < BestL) { BestL = Ln; Best = R; Best.RemoveAt(0, K); }
 	}
@@ -488,7 +546,294 @@ void ATCVehicle::AutoTo(const FVector& P)
 		L.Insert(Arc, From);
 	}
 	L.RemoveAt(0);
+	// keep to the right, somebody may come the other way
+	TArray<FVector> Mid = L;
+	for (int32 i = 0; i < L.Num() - 1; ++i)
+	{
+		const FVector D = (Mid[i + 1] - (i ? Mid[i - 1] : At)).GetSafeNormal2D();
+		L[i] += FVector(-D.Y, D.X, 0) * 175.0;
+	}
 	Route = MoveTemp(L);
+}
+
+double ATCVehicle::RouteLeft() const
+{
+	const FVector P = GetActorLocation();
+	if (Route.Num() == 0) return FVector::Dist2D(P, AutoGoal);
+	double L = FVector::Dist2D(P, Route[0]);
+	for (int32 i = 1; i < Route.Num(); ++i) L += FVector::Dist2D(Route[i], Route[i - 1]);
+	return L;
+}
+
+float ATCVehicle::RoadSpeed(const FTCVehicleDef& D)
+{
+	const bool bFlies = D.Kind == ETCVehicleKind::Heli || D.Kind == ETCVehicleKind::Hover;
+	return D.MaxSpeed * 100.f * (bFlies ? .72f : .62f);
+}
+
+float ATCVehicle::Forward(float Seconds)
+{
+	if (!bAuto || !Def) return Seconds;
+	const double V = RoadSpeed(*Def);
+	const ATCGameState* GS = ATCGameState::Get(this);
+	double Left = Seconds * V;
+	FVector P = GetActorLocation(), D = GetActorForwardVector();
+	auto Step = [&](const FVector& To) -> bool
+	{
+		const double L = FVector::Dist2D(To, P);
+		const double K = FMath::Min(L, Left);
+		if (L > 1.0) D = (To - P).GetSafeNormal2D();
+		P += D * K;
+		Left -= K;
+		return Left > .01;
+	};
+	while (Left > .01 && Route.Num() > 1)
+	{
+		if (!Step(Route[0])) break;
+		Route.RemoveAt(0);
+		// a pack beside the road is not slept through
+		if (!IsAir() && GS && GS->Trolls && GS->Trolls->CountNear(P, 6500.f, true) >= 3) { Left = 0.0; break; }
+	}
+	if (Left > .01 && Route.Num() <= 1 && Step(AutoGoal)) { Route.Reset(); bAuto = false; }
+	SetRail(true);
+	RailV = bAuto ? float(V) : 0.f;
+	Settle(P, D.Rotation().Yaw);
+	if (!bAuto) SetRail(false);
+	return float(Left / V);
+}
+
+// ------------------------------------------------------------------ far away from every Director
+void ATCVehicle::SetRail(bool b)
+{
+	if (bRail == b || !HasAuthority() || !Def) return;
+	bRail = b;
+	const FVector F = GetActorForwardVector();
+	if (b)
+	{
+		RailV = FMath::Max(0.f, float(FVector::DotProduct(Velocity, F)));
+		Body->SetSimulatePhysics(false);
+	}
+	else
+	{
+		Body->SetSimulatePhysics(true);
+		Velocity = LastV = F * RailV;
+		Body->SetPhysicsLinearVelocity(Velocity);
+		Body->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+		Idle = 0.f;
+	}
+}
+
+void ATCVehicle::Settle(const FVector& P, float Yaw)
+{
+	const UTCTerrain* T = UTCTerrain::Get(this);
+	if (!T || !Def) return;
+	const FVector F = FRotator(0, Yaw, 0).Vector(), R(-F.Y, F.X, 0);
+	FRotator Q(0, Yaw, 0);
+	double Z;
+	if (IsAir()) Z = P.Z;
+	else
+	{
+		const double A = Def->Box.X * 35.0, B = Def->Box.Y * 40.0;
+		const double Hf = T->Height(P.X + F.X * A, P.Y + F.Y * A), Hb = T->Height(P.X - F.X * A, P.Y - F.Y * A), Hr = T->Height(P.X + R.X * B, P.Y + R.Y * B), Hl = T->Height(P.X - R.X * B, P.Y - R.Y * B);
+		Q = FRotator(FMath::RadiansToDegrees(FMath::Atan2(Hf - Hb, 2.0 * A)), Yaw, FMath::RadiansToDegrees(FMath::Atan2(Hl - Hr, 2.0 * B)));
+		Z = (Hf + Hb + Hr + Hl) * .25 + Def->BoxZ * 100.0 * Q.Quaternion().GetUpVector().Z;
+	}
+	SetActorLocationAndRotation(FVector(P.X, P.Y, Z), Q, false, nullptr, ETeleportType::TeleportPhysics);
+}
+
+/** Every now and then: who could see it? Decides how much work goes into it. */
+void ATCVehicle::Watch()
+{
+	const FVector P = GetActorLocation();
+	double D = 1e18;
+	bool bPlayer = false;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* PC = It->Get();
+		if (!PC) continue;
+		FVector E;
+		FRotator R;
+		PC->GetPlayerViewPoint(E, R);
+		D = FMath::Min(D, FVector::DistSquared(E, P));
+		if (PC->GetPawn()) D = FMath::Min(D, FVector::DistSquared(PC->GetPawn()->GetActorLocation(), P));
+	}
+	for (const AActor* A : Seats) bPlayer |= A && A->IsA<ATCCharacter>();
+	const bool bDriven = Seats.Num() && Cast<ATCNpc>(Seats[0]) && bAuto;
+	SetRail(bDriven && !bPlayer && Id != TEXT("Drone") && (GlideT > 0.f || D > FMath::Square(bRail ? 21000.0 : 26000.0)) && ATCRope::CountOn(this, this) == 0);
+	const bool bParked = !bRail && NumRiders() == 0 && !bEngine && Idle > 8.f && D > FMath::Square(15000.0);
+	SetActorTickInterval(bParked ? .5f : 0.f);
+	const float Net = bParked ? 1.f : bRail ? 6.f : 30.f;
+	if (GetNetUpdateFrequency() != Net) SetNetUpdateFrequency(Net);
+}
+
+float ATCVehicle::Cruise(float V, float& Ang, FVector& Aim2)
+{
+	// follow the road points, look further ahead when fast
+	const FVector At = GetActorLocation();
+	while (Route.Num() > 1 && FVector::DistSquared2D(Route[0], At) < FMath::Square(700.f + V * .55f)) Route.RemoveAt(0);
+	Aim2 = Route.Num() ? Route[0] : AutoGoal;
+	Ang = FRotator::NormalizeAxis((Aim2 - At).Rotation().Yaw - GetActorRotation().Yaw);
+	float Bend = FMath::Abs(Ang);
+	if (Route.Num() > 2) Bend = FMath::Max(Bend, float(FMath::Abs(FRotator::NormalizeAxis((Route[2] - Route[1]).Rotation().Yaw - (Route[1] - At).Rotation().Yaw))));
+	return Def->MaxSpeed * 100.f * FMath::GetMappedRangeValueClamped(FVector2f(6.f, 55.f), FVector2f(.72f, .22f), Bend) * FMath::Clamp(float(FVector::Dist2D(AutoGoal, At)) / 5000.f, .18f, 1.f);
+}
+
+void ATCVehicle::Rail(float Dt)
+{
+	const UTCTerrain* T = UTCTerrain::Get(this);
+	if (!T) return;
+	FVector P = GetActorLocation();
+	float Yaw = GetActorRotation().Yaw;
+	bool bThere = false;
+	if (IsAir())
+	{
+		RotorSpeed = 1.f;
+		const FVector D = AutoGoal - P;
+		const double L = D.Size2D();
+		const double Floor = T->Height(P.X, P.Y) + Def->BoxZ * 100.0;
+		if (L > 300) Yaw = FMath::FixedTurn(Yaw, D.Rotation().Yaw, 45.f * Dt);
+		const bool bHigh = P.Z - Floor > 1500 || L < 2600;
+		const float Go = bHigh && FMath::Abs(FRotator::NormalizeAxis(D.Rotation().Yaw - Yaw)) < 40.f ? Def->MaxSpeed * 85.f * FMath::Clamp(float(L) / 9000.f, .07f, 1.f) : 0.f;
+		RailV = FMath::FInterpConstantTo(RailV, L < 350 ? 0.f : Go, Dt, Def->Accel * 70.f);
+		P += FRotator(0, Yaw, 0).Vector() * RailV * Dt;
+		P.Z = FMath::FInterpConstantTo(P.Z, Floor + (L > 2500 ? 6500.0 : 0.0), Dt, 1100.f);
+		bThere = L < 900 && P.Z - Floor < 6;
+	}
+	else
+	{
+		float Ang;
+		FVector Aim2;
+		const float Go = Cruise(RailV, Ang, Aim2), L = FVector::Dist2D(AutoGoal, P);
+		const float Want = L < AutoStop || StallT > 0.f ? 0.f : Go * Held(Dt);
+		RailV = FMath::FInterpConstantTo(RailV, Want, Dt, (Want > RailV ? Def->Accel * .7f : 9.f) * 100.f);
+		if (RailV > 40.f) Yaw += FMath::Clamp(Ang, -1.f, 1.f) * FMath::Min(FMath::Abs(Ang), (30.f + FMath::Min(60.f, RailV * .06f)) * Dt);
+		P += FRotator(0, Yaw, 0).Vector() * RailV * Dt;
+		bThere = L < AutoStop && RailV < 60.f;
+	}
+	Settle(P, Yaw);
+	Velocity = GetActorForwardVector() * RailV;
+	Body->ComponentVelocity = Velocity;                                   // for the other computers
+	Bump(Dt);
+	if (bThere) { bAuto = false; Route.Reset(); RailV = 0.f; if (IsAir()) bEngine = false; SetRail(false); }
+}
+
+/** Whatever stands in the way gets hit, and that hurts both sides. */
+void ATCVehicle::Bump(float Dt)
+{
+	RamWait -= Dt;
+	ATCGameState* GS = ATCGameState::Get(this);
+	if (RamWait > 0.f || !GS->Trolls) return;
+	RamWait = .08f;
+	const bool bSupplies = OnSupplyRun();
+	const float V = Velocity.Size();
+	int32 Giants = 0;
+	const int32 N = GS->Trolls->Ram(GetActorLocation(), GetActorForwardVector(), Def->Box.X * 50, Def->Box.Y * 50, Velocity, this, bRail, &Giants);
+	if (N <= 0) return;
+	const float Loss = bSupplies ? FMath::Min(.65f, (N * 600.f + Giants * 5000.f) / Def->Mass) : FMath::Min(.5f, N * 260.f / Def->Mass);
+	if (bRail) RailV *= 1.f - Loss;
+	else Body->AddImpulse(-Velocity * Def->Mass * Loss);
+	FTCHit H;
+	H.Damage = N * FMath::Clamp(9.f - Def->Mass / 3000.f, 1.f, 9.f);
+	if (bSupplies && V > 700.f && StallT <= -2.f)
+	{
+		// a loaded truck is no battering ram: bodies under the wheels throw it off, and nobody drives through a giant
+		const float Slip = .28f * FMath::Pow(2100.f / Def->Mass, .7f);
+		if (Giants || FMath::FRand() > FMath::Pow(1.f - Slip, float(N)))
+		{
+			StallT = TC::Rnd(4.f, 7.f);
+			H.Damage += V * (Giants ? .12f : .03f);
+			if (bRail) RailV = 0.f;
+			else Body->SetPhysicsLinearVelocity(Velocity * .25f);
+		}
+	}
+	TCDamage(H);
+}
+
+float ATCVehicle::Held(float Dt)
+{
+	Claws *= FMath::Exp(-Dt / 1.6f);
+	return 1.f / (1.f + Claws * 1100.f / Def->Mass);
+}
+
+bool ATCVehicle::OnSupplyRun() const
+{
+	if (!Haul || Seats.Num() == 0 || !Cast<ATCNpc>(Seats[0])) return false;
+	for (const AActor* A : Seats) if (A && A->IsA<ATCCharacter>()) return false;
+	return true;
+}
+
+/** What is in front of the driver, and would it be better a little to the side? */
+void ATCVehicle::LookDownLane(const FVector& Ahead, float V)
+{
+	const ATCGameState* GS = ATCGameState::Get(this);
+	const UTCTerrain* T = UTCTerrain::Get(this);
+	if (!GS || !T) return;
+	const FVector P = GetActorLocation(), F = Ahead.GetSafeNormal2D(), R(-F.Y, F.X, 0);
+	const double Nose = Def->Box.X * 50.0, Half = Def->Box.Y * 50.0 + 45.0, Far = 700.0 + V * 1.7;
+	struct FThing { double X, Y, R; bool bAlive; };
+	TArray<FThing, TInlineAllocator<24>> Things;
+	LaneSpeed = 1e9f;
+	for (const TWeakObjectPtr<AActor>& W : GS->TargetActors)
+	{
+		const AActor* A = W.Get();
+		if (!A || A == this || A->GetAttachParentActor()) continue;        // passengers count with their vehicle
+		const FVector D = A->GetActorLocation() - P;
+		if (D.SizeSquared2D() > FMath::Square(Far + Nose + 900.0) || FMath::Abs(D.Z) > 420.0) continue;
+		double X = FVector::DotProduct(D, F) - Nose, Y = FVector::DotProduct(D, R), Rad = 60.0;
+		if (const ATCVehicle* O = Cast<ATCVehicle>(A))
+		{
+			if (!O->Def) continue;
+			const FVector Of = O->GetActorForwardVector();
+			const double C = FMath::Abs(FVector::DotProduct(Of, F)), S = FMath::Abs(FVector::DotProduct(Of, R));
+			X -= O->Def->Box.X * 50.0 * C + O->Def->Box.Y * 50.0 * S;
+			Rad = O->Def->Box.Y * 50.0 * C + O->Def->Box.X * 50.0 * S + 20.0;
+			const float Vo = FVector::DotProduct(O->Velocity, F);
+			// somebody drives in front: follow, do not overtake
+			if (X > -50.0 && FMath::Abs(Y) < Half + Rad && Vo > 180.f) { LaneSpeed = FMath::Min(LaneSpeed, Vo + float(X - 1000.0) * .5f); continue; }
+		}
+		else if (!Cast<ATCNpc>(A) && !Cast<ATCCharacter>(A)) continue;     // doors and the like are found by the rays below
+		if (X < -Nose || X > Far || FMath::Abs(Y) > 950.0) continue;
+		Things.Add({FMath::Max(0.0, X), Y, Rad, !A->IsA<ATCVehicle>()});
+	}
+	if (GS->Trolls)
+	{
+		TArray<int32> L;
+		GS->Trolls->InRadius(P + F * (Nose + Far * .5), Far * .5 + 500.0, L);
+		for (int32 I : L)
+		{
+			// the calm ones are driven around, the others over
+			const FTCTroll& Q = GS->Trolls->Trolls[I];
+			if (ATCTrollgeManager::IsHostile(Q.Phase)) continue;
+			const FVector D = FVector(Q.P) - P;
+			const double X = FVector::DotProduct(D, F) - Nose, Y = FVector::DotProduct(D, R);
+			if (X > -100.0 && X < Far && FMath::Abs(Y) < 950.0) Things.Add({FMath::Max(0.0, X), Y, 65.0, false});
+		}
+	}
+	FCollisionQueryParams Skip(SCENE_QUERY_STAT(VehLane), false, this);
+	for (const AActor* A : Seats) if (A) Skip.AddIgnoredActor(A);
+	float Best = -1e9f;
+	const float Was = Dodge;
+	for (const double O : {0.0, 230.0, -230.0, 470.0, -470.0})
+	{
+		double Free = Far;
+		bool bAlive = false;
+		for (const FThing& Q : Things) if (FMath::Abs(Q.Y - O) < Half + Q.R && Q.X < Free) { Free = Q.X; bAlive = Q.bAlive; }
+		for (int32 s = -1; s <= 1; s += 2)
+		{
+			// walls, barriers, trees: two rays at the height of the bumper
+			const FVector A = P + R * (O * .35 + s * Half * .7) + F * (Nose * .6), B = P + R * (O + s * Half * .7) + F * (Nose + FMath::Min(Free, 1700.0));
+			FHitResult H;
+			if (GetWorld()->LineTraceSingleByChannel(H, FVector(A.X, A.Y, T->Height(A.X, A.Y) + 70.0), FVector(B.X, B.Y, T->Height(B.X, B.Y) + 70.0), ECC_Vehicle, Skip) && H.ImpactNormal.Z < .5f && !Cast<ATCNpc>(H.GetActor()) && !Cast<ATCCharacter>(H.GetActor()))
+			{
+				const ATCVehicle* O2 = Cast<ATCVehicle>(H.GetActor());
+				if (O2 && FVector::DotProduct(O2->Velocity, F) > 180.0) continue;
+				const double X = FMath::Max(0.0, H.Distance - Nose * .4);
+				if (X < Free) { Free = X; bAlive = false; }
+			}
+		}
+		const float Score = float(Free - FMath::Abs(O) * .9 - (O < 0 ? 60.0 : 0.0) - FMath::Abs(O - Was) * .25);
+		if (Score > Best) { Best = Score; Dodge = float(O); LaneFree = Free >= Far ? 1e9f : float(Free); bYield = bAlive && Free < 450.0; }
+	}
 }
 
 bool ATCVehicle::SendDriver(const FVector& Goal, ATCNpc* Prefer)
@@ -558,7 +903,7 @@ void ATCVehicle::AiCrew(float Dt)
 		}
 	}
 	if (AiWait <= 0.f) AiWait = .4f;
-	if (bAuto && Seats.Num() && Seats[0] && Seats[0]->IsA<ATCNpc>())
+	if (bAuto && !bRail && Seats.Num() && Seats[0] && Seats[0]->IsA<ATCNpc>())
 	{
 		const FVector D = AutoGoal - GetActorLocation();
 		const float L = D.Size2D();
@@ -572,17 +917,25 @@ void ATCVehicle::AiCrew(float Dt)
 		}
 		else
 		{
-			// follow the road points, look further ahead when fast
 			const FVector At = GetActorLocation();
 			const float V = Velocity.Size2D();
-			while (Route.Num() > 1 && FVector::DistSquared2D(Route[0], At) < FMath::Square(700.f + V * .55f)) Route.RemoveAt(0);
-			const FVector Aim2 = Route.Num() ? Route[0] : AutoGoal;
-			const float Ang = FRotator::NormalizeAxis((Aim2 - At).Rotation().Yaw - GetActorRotation().Yaw);
-			float Bend = FMath::Abs(Ang);
-			if (Route.Num() > 2) Bend = FMath::Max(Bend, float(FMath::Abs(FRotator::NormalizeAxis((Route[2] - Route[1]).Rotation().Yaw - (Route[1] - At).Rotation().Yaw))));
-			const float Cruise = Def->MaxSpeed * 100.f * FMath::GetMappedRangeValueClamped(FVector2f(6.f, 55.f), FVector2f(.72f, .22f), Bend) * FMath::Clamp(L / 5000.f, .18f, 1.f);
-			AutoStuck = V < 90.f ? AutoStuck + Dt : FMath::Max(0.f, AutoStuck - Dt * 2.f);
-			if (AutoStuck > 3.f) { AutoStuck = 0.f; AutoBack = 1.8f; }
+			float Ang;
+			FVector Aim2;
+			float Go = Cruise(V, Ang, Aim2);
+			LookT -= Dt;
+			if (LookT <= 0.f) { LookT = .18f; LookDownLane(Aim2 - At, V); }
+			DodgeNow = FMath::FInterpConstantTo(DodgeNow, Dodge, Dt, 420.f);
+			if (FMath::Abs(DodgeNow) > 5.f)
+			{
+				const FVector F = (Aim2 - At).GetSafeNormal2D();
+				Aim2 = At + F * FMath::Clamp((Aim2 - At).Size2D(), 600.0, 1600.0) + FVector(-F.Y, F.X, 0) * DodgeNow;
+				Ang = FRotator::NormalizeAxis((Aim2 - At).Rotation().Yaw - GetActorRotation().Yaw);
+			}
+			// slow enough to stop in front of whatever is there
+			Go = FMath::Min(Go * Held(Dt), FMath::Max(0.f, LaneSpeed));
+			if (LaneFree < 1e8f) Go = FMath::Min(Go, FMath::Sqrt(2.f * 420.f * FMath::Max(0.f, LaneFree - 230.f)));
+			AutoStuck = V < 90.f && !bYield ? AutoStuck + Dt : FMath::Max(0.f, AutoStuck - Dt * 2.f);
+			if (AutoStuck > 3.f) { AutoStuck = 0.f; AutoBack = 1.8f; ++AutoTries; }
 			if (AutoBack > 0.f)
 			{
 				AutoBack -= Dt;
@@ -591,10 +944,11 @@ void ATCVehicle::AiCrew(float Dt)
 			else
 			{
 				Drive.Steer = FMath::Clamp(Ang / 26.f, -1.f, 1.f);
-				Drive.bBrake = V > Cruise * 1.25f;
-				Drive.Throttle = V < Cruise ? .9f : 0.f;
+				Drive.bBrake = V > Go * 1.25f || Go < 40.f;
+				Drive.Throttle = V < Go ? .9f : 0.f;
 			}
-			if (L < 1100.f) { Drive.bBrake = true; Drive.Throttle = 0.f; if (V < 120.f) { bAuto = false; Route.Reset(); } }
+			if (StallT > 0.f) { Drive.bBrake = true; Drive.Throttle = AutoStuck = AutoBack = 0.f; }
+			if (L < AutoStop) { Drive.bBrake = true; Drive.Throttle = 0.f; if (V < 120.f) { bAuto = false; Route.Reset(); } }
 		}
 	}
 }
@@ -743,20 +1097,7 @@ void ATCVehicle::Physics(float Dt)
 	}
 	if (IsAir()) Fly(Dt);
 	else Wheels(Dt);
-	RamWait -= Dt;
-	ATCGameState* GS = ATCGameState::Get(this);
-	if (RamWait <= 0.f && GS->Trolls)
-	{
-		RamWait = .08f;
-		const int32 N = GS->Trolls->Ram(GetActorLocation(), GetActorForwardVector(), Def->Box.X * 50, Def->Box.Y * 50, Velocity, this);
-		if (N > 0)
-		{
-			Body->AddImpulse(-Velocity * Def->Mass * FMath::Min(.5f, N * 260.f / Def->Mass));
-			FTCHit H;
-			H.Damage = N * FMath::Clamp(9.f - Def->Mass / 3000.f, 1.f, 9.f);
-			TCDamage(H);
-		}
-	}
+	Bump(Dt);
 	// drowned engines
 	const UTCTerrain* T = UTCTerrain::Get(this);
 	float Sf = 0;
@@ -786,7 +1127,8 @@ void ATCVehicle::TCDamage(const FTCHit& Hit)
 	if (!HasAuthority() || Hp <= 0.f || !Def) return;
 	// heavy armour shrugs off claws
 	const float Armor = Id == TEXT("Tank") ? .28f : Id == TEXT("APC") || Id == TEXT("Bus") || Id == TEXT("Hovership") ? .5f : 1.f;
-	Hp -= Hit.Damage * (Hit.bExplosive ? 1.f : Armor);
+	if (Hit.FromPhase != ETCPhase::Count && OnSupplyRun()) Claws += Hit.FromPhase == ETCPhase::Tangled ? 8.f : 1.f;
+	Hp -= Hit.Damage * (Hit.bExplosive ? 1.f : Armor) * (Hit.FromPhase != ETCPhase::Count && OnSupplyRun() ? 2.3f : 1.f);
 	HpPct = FMath::Clamp(Hp / Def->Hp, 0.f, 1.f);
 	if (Hp <= 0.f)
 	{
@@ -803,7 +1145,8 @@ void ATCVehicle::TCDamage(const FTCHit& Hit)
 		if (ATCGameState* GS = ATCGameState::Get(this))
 		{
 			if (GS->Trolls) GS->Trolls->Explode(GetActorLocation(), 650.f, 260.f, nullptr);
-			GS->Alert(ETCAlert::Warning, FString::Printf(TEXT("We lost a %s."), Def->Name), GetActorLocation());
+			// supply transports and other offices report their losses themselves (TCConvoy)
+			if (Base == 0 && !Haul) GS->Alert(ETCAlert::Warning, FString::Printf(TEXT("We lost a %s."), Def->Name), GetActorLocation());
 		}
 		MulticastWreck();
 		SetLifeSpan(22.f);
@@ -903,8 +1246,13 @@ void ATCVehicle::Tick(float Dt)
 		if (Hp > 0.f)
 		{
 			if (Seats.Num() && Seats[0] && !bEngine) bEngine = true;
+			WatchT -= Dt;
+			GlideT -= Dt;
+			StallT -= Dt;
+			if (WatchT <= 0.f) { WatchT = .4f; Watch(); }
 			AiCrew(Dt);
-			Physics(Dt);
+			if (bRail) Rail(Dt);
+			else Physics(Dt);
 			Healing -= Dt;
 			if (Healing <= 0.f)
 			{
@@ -934,6 +1282,16 @@ void ATCVehicle::Tick(float Dt)
 		Velocity = NetV;
 		const FVector P = GetActorLocation();
 		SetActorLocationAndRotation(FVector::DistSquared(P, T) > FMath::Square(1500.f) ? T : FMath::Lerp(P, T, FMath::Min(1.f, Dt * 14.f)), FQuat::Slerp(GetActorQuat(), NetQ, FMath::Min(1.f, Dt * 12.f)));
+		WatchT -= Dt;
+		if (WatchT <= 0.f)
+		{
+			WatchT = .5f;
+			const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+			FVector E = P;
+			FRotator R;
+			if (PC) PC->GetPlayerViewPoint(E, R);
+			SetActorTickInterval(NumRiders() == 0 && NetV.SizeSquared() < 100.0 && FVector::DistSquared(E, P) > FMath::Square(15000.0) ? .5f : 0.f);
+		}
 	}
 	if (GetNetMode() != NM_DedicatedServer) Visuals(Dt);
 }

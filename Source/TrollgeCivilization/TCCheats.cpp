@@ -103,6 +103,8 @@ static FAutoConsoleCommandWithWorldAndArgs CGround(TEXT("tc.ground"), TEXT("log 
 #include "DynamicRHI.h"
 #include "RHI.h"
 #include "RenderTimer.h"
+#include "ImageUtils.h"
+#include "Misc/FileHelper.h"
 
 /** Every own animation side by side. */
 static FAutoConsoleCommandWithWorldAndArgs CPoses(TEXT("tc.poses"), TEXT("tc.poses <x> <y> [z]"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
@@ -281,6 +283,7 @@ static FAutoConsoleCommandWithWorldAndArgs CUi(TEXT("tc.ui"), TEXT("tc.ui <panel
 	}
 }));
 static FAutoConsoleCommandWithWorldAndArgs CSave(TEXT("tc.save"), TEXT("tc.save <slot>"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { const bool b = UTCSaveGame::Store(W, A.Num() ? A[0] : TEXT("Test")); UE_LOG(LogTC, Display, TEXT("TCTEST save %d"), b); }));
+static FAutoConsoleCommandWithWorldAndArgs CAway(TEXT("tc.away"), TEXT("tc.away <hours>: the world goes on while nobody plays"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { NewObject<UTCSaveGame>()->Away(W, Arg(A, 0, 8)); }));
 static FAutoConsoleCommandWithWorldAndArgs CSuper(TEXT("tc.super"), TEXT("tc.super <1-4> <x> <y>"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { const FString R = UTCCommand::Get(W)->FireSuper(int32(Arg(A, 0, 1)), UTCTerrain::Get(W)->Ground(Arg(A, 1, 0), Arg(A, 2, 0)), 0, nullptr); UE_LOG(LogTC, Display, TEXT("TCTEST super: %s"), *R); }));
 static FAutoConsoleCommandWithWorldAndArgs CBuild(TEXT("tc.build"), TEXT("tc.build <object id>"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { if (ATCCharacter* C = MeOf(W)) C->BuildSelect(A.Num() ? FName(*A[0]) : NAME_None); }));
 static FAutoConsoleCommandWithWorldAndArgs CRoom(TEXT("tc.room"), TEXT("tc.room <type> <floor> <x> <y> <w> <h>"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
@@ -311,11 +314,11 @@ static FAutoConsoleCommandWithWorldAndArgs CStuck(TEXT("tc.stuck"), TEXT("tc.stu
 	if (G) for (const auto& Q : G->Npcs) if (Q.IsValid() && !Q->bDead && Q->TravelTime() > Arg(A, 0, 25)) { ++N; UE_LOG(LogTC, Display, TEXT("TCTEST stuck %s"), *Q->TravelInfo()); }
 	UE_LOG(LogTC, Display, TEXT("TCTEST stuck total %d"), N);
 }));
-static FAutoConsoleCommandWithWorldAndArgs CProbe(TEXT("tc.probe"), TEXT("tc.probe <x> <y> <z> in HQ space: what is below this point, per channel"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+static FAutoConsoleCommandWithWorldAndArgs CProbe(TEXT("tc.probe"), TEXT("tc.probe <x> <y> <z> [office] in office space: what is below this point, per channel"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
 {
 	ATCGameState* G = GSOf(W);
 	if (!G || !G->HQ()) return;
-	const FVector P = G->HQ()->ToWorld(FVector(Arg(A, 0, 0), Arg(A, 1, 0), Arg(A, 2, 100)));
+	const FVector P = (G->Offices.IsValidIndex(int32(Arg(A, 3, 0))) ? G->Offices[int32(Arg(A, 3, 0))].Get() : G->HQ())->ToWorld(FVector(Arg(A, 0, 0), Arg(A, 1, 0), Arg(A, 2, 100)));
 	const TPair<const TCHAR*, ECollisionChannel> Ch[] = {{TEXT("visibility"), ECC_Visibility}, {TEXT("shot"), ECC_GameTraceChannel1}, {TEXT("trollge"), ECC_GameTraceChannel2}, {TEXT("pawn"), ECC_Pawn}};
 	for (const auto& C : Ch)
 	{
@@ -373,7 +376,118 @@ static FAutoConsoleCommandWithWorldAndArgs CSpots(TEXT("tc.spots"), TEXT("tc.spo
 		}
 	}
 	UE_LOG(LogTC, Display, TEXT("TCTEST spots %d of %d cannot be reached in %s"), N, O->Spots.Num(), *O->OfficeName);
+	int32 Shut = 0;
+	for (const FTCRoom& R : O->Rooms)
+	{
+		bool bIn = R.Type == ETCRoom::Stairs;
+		for (int32 y = 0; y < R.H * 4 && !bIn; ++y) for (int32 x = 0; x < R.W * 4 && !bIn; ++x)
+		{
+			const FVector E = O->ToWorld(FVector(R.X * 400.0 + 50 + x * 100, R.Y * 400.0 + 50 + y * 100, R.Floor * 440.0));
+			FNavLocation At;
+			if (!Nav->ProjectPointToNavigation(E, At, FVector(30, 30, 40))) continue;
+			UNavigationPath* P = UNavigationSystemV1::FindPathToLocationSynchronously(W, S, At.Location);
+			bIn = P && P->PathPoints.Num() && FVector::Dist(P->PathPoints.Last(), At.Location) < 60;
+		}
+		if (!bIn) { ++Shut; UE_LOG(LogTC, Display, TEXT("TCTEST ROOM SHUT: %s floor %d at %d %d, %d x %d in office %d"), TC::RoomName(R.Type), R.Floor, R.X, R.Y, R.W, R.H, Oi); }
+	}
+	UE_LOG(LogTC, Display, TEXT("TCTEST rooms %d of %d cannot be entered in office %d"), Shut, O->Rooms.Num(), Oi);
 	for (const auto& B : Bad) UE_LOG(LogTC, Display, TEXT("TCTEST   %s: %d"), *B.Key, B.Value);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CNavI(TEXT("tc.navinfo"), TEXT("what the walking mesh was made with"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	for (TActorIterator<ARecastNavMesh> It(W); It; ++It)
+	{
+		int32 Tiles = 0, Polys = 0, Most = 0;
+		TMap<FIntPoint, int32> At;
+		TArray<FNavTileRef> All;
+		It->GetAllNavMeshTiles(All);
+		for (const FNavTileRef Ref : All)
+		{
+			int32 X = 0, Y = 0, L = 0;
+			if (!It->GetNavMeshTileXY(Ref, X, Y, L)) continue;
+			++Tiles;
+			Most = FMath::Max(Most, ++At.FindOrAdd(FIntPoint(X, Y)));
+			TArray<FNavPoly> P;
+			It->GetPolysInTile(Ref, P);
+			Polys += P.Num();
+		}
+		UE_LOG(LogTC, Display, TEXT("TCTEST nav %s: tile %.0f, cell %.0f x %.0f, layers cut by %d, regions by %d, climb %.0f, radius %.0f, height %.0f | %d pieces in %d tiles, at most %d on top of each other, %d polygons"), *It->GetName(), It->TileSizeUU,
+			It->GetCellSize(ENavigationDataResolution::Default), It->GetCellHeight(ENavigationDataResolution::Default), int32(It->LayerPartitioning), int32(It->RegionPartitioning), It->GetAgentMaxStepHeight(ENavigationDataResolution::Default), It->AgentRadius, It->AgentHeight, Tiles, At.Num(), Most, Polys);
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CNavP(TEXT("tc.navpic"), TEXT("tc.navpic [office] [name]: draws the walking mesh of every floor into Saved/Shots. Green = can be reached from the front door, red = cannot, grey = what stands there, blue = borders of the tiles"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(W);
+	const int32 Oi = int32(Arg(A, 0, 0));
+	const ARecastNavMesh* M = nullptr;
+	for (TActorIterator<ARecastNavMesh> It(W); It; ++It) M = *It;
+	if (!G || !Nav || !M || !G->Offices.IsValidIndex(Oi)) return;
+	const ATCOffice* O = G->Offices[Oi];
+	TSet<NavNodeRef> Seen;
+	TArray<NavNodeRef> Open;
+	FNavLocation S;
+	if (Nav->ProjectPointToNavigation(O->ToWorld((O->Plan.Entrances.Num() ? O->Plan.Entrances[0] : FVector(0, 2000, 0)) + FVector(0, 0, 10)), S, FVector(60, 60, 60))) { Open.Add(S.NodeRef); Seen.Add(S.NodeRef); }
+	while (Open.Num())
+	{
+		TArray<NavNodeRef> L;
+		M->GetPolyNeighbors(Open.Pop(), L);
+		for (const NavNodeRef Q : L) if (Q != INVALID_NAVNODEREF && !Seen.Contains(Q)) { Seen.Add(Q); Open.Add(Q); }
+	}
+	constexpr double Px = 10.0;
+	const double X0 = O->Plan.Bounds.Min.X * 400.0 - 300, X1 = O->Plan.Bounds.Max.X * 400.0 + 300, Y0 = O->Plan.Bounds.Min.Y * 400.0 - 300, Y1 = O->Plan.Bounds.Max.Y * 400.0 + 500, T = M->GetTileSizeUU();
+	const int32 Pw = int32((X1 - X0) / Px), Ph = int32((Y1 - Y0) / Px);
+	for (int32 F = O->Plan.Lowest; F <= O->Plan.Highest; ++F)
+	{
+		TArray<FColor> C;
+		C.SetNumUninitialized(Pw * Ph);
+		int32 Good = 0, Bad = 0;
+		for (int32 y = 0; y < Ph; ++y) for (int32 x = 0; x < Pw; ++x)
+		{
+			const FVector P = O->ToWorld(FVector(X0 + (x + .5) * Px, Y1 - (y + .5) * Px, F * 440.0));
+			FHitResult H;
+			const bool bHit = W->LineTraceSingleByChannel(H, P + FVector(0, 0, 190), P - FVector(0, 0, 30), ECC_Pawn, FCollisionQueryParams(SCENE_QUERY_STAT(NavPic), false));
+			const double Up = bHit ? H.ImpactPoint.Z - P.Z : -30;
+			const uint8 V = uint8(FMath::Clamp(30 + Up * 1.1, 12.0, 235.0));
+			FColor Q(V, V, V);
+			FNavLocation N;
+			if (Nav->ProjectPointToNavigation(P, N, FVector(4, 4, 60)))
+			{
+				const bool bIn = Seen.Contains(N.NodeRef);
+				const uint8 K = uint8(140 + (GetTypeHash(uint64(N.NodeRef)) * 37u) % 80);
+				Q = bIn ? FColor(20, K, 60) : FColor(K + 30, 20, 30);
+				++(bIn ? Good : Bad);
+			}
+			if (FMath::Floor(P.X / T) != FMath::Floor((P.X + Px) / T) || FMath::Floor(P.Y / T) != FMath::Floor((P.Y + Px) / T)) Q.B = 255;
+			C[y * Pw + x] = Q;
+		}
+		TArray64<uint8> Png;
+		FImageUtils::PNGCompressImageArray(Pw, Ph, C, Png);
+		const FString Name = FString::Printf(TEXT("%sShots/nav_%s_%d_%d.png"), *FPaths::ProjectSavedDir(), A.IsValidIndex(1) ? *A[1] : TEXT("a"), Oi, F);
+		FFileHelper::SaveArrayToFile(Png, *Name);
+		UE_LOG(LogTC, Display, TEXT("TCTEST picture of office %d floor %d: %d x %d, %.1f m2 reached, %.1f m2 not"), Oi, F, Pw, Ph, Good * Px * Px * 1e-4, Bad * Px * Px * 1e-4);
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CHintsOff(TEXT("tc.hints"), TEXT("tc.hints <0|1>: the hints at the bottom of the screen"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { UTCSettings::Get().bHints = Arg(A, 0, 1) > 0; }));
+static FAutoConsoleCommandWithWorldAndArgs CFps(TEXT("tc.fps"), TEXT("tc.fps <0|1>: the FPS counter of the settings"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { UTCSettings::Get().bShowFps = Arg(A, 0, 1) > 0; UE_LOG(LogTC, Display, TEXT("TCTEST fps line: %s"), *TCFpsLine()); }));
+extern bool GTCSafe;
+static FAutoConsoleCommandWithWorldAndArgs CSafe(TEXT("tc.safe"), TEXT("tc.safe <0|1>: nothing hurts the players"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { GTCSafe = Arg(A, 0, 1) > 0; }));
+static FAutoConsoleCommandWithWorldAndArgs CNavT(TEXT("tc.navtime"), TEXT("report how long the walking mesh takes from now on until it is finished"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const double From = FPlatformTime::Seconds();
+	TWeakObjectPtr<UWorld> Wp = W;
+	TSharedRef<TPair<double, int32>> Seen = MakeShared<TPair<double, int32>>(0.0, 0);
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([From, Wp, Seen](float)
+	{
+		UNavigationSystemV1* Nav = Wp.IsValid() ? FNavigationSystem::GetCurrent<UNavigationSystemV1>(Wp.Get()) : nullptr;
+		if (!Nav) return false;
+		const double Now = FPlatformTime::Seconds();
+		const int32 Left = Nav->GetNumRemainingBuildTasks();
+		if (Left > 0) { Seen->Key = Now; Seen->Value = FMath::Max(Seen->Value, Left); }
+		if (Seen->Value > 0 ? Now - Seen->Key < 1.6 : Now - From < 6) return true;
+		UE_LOG(LogTC, Display, TEXT("TCTEST walking mesh: %.2f s until finished, at most %d pieces waiting"), Seen->Value ? Seen->Key - From : 0.0, Seen->Value);
+		return false;
+	}));
 }));
 static FAutoConsoleCommandWithWorldAndArgs CHost(TEXT("tc.host"), TEXT("tc.host <0|1> [slot]: start a world from the menu, 1 = LAN"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
 {
@@ -551,23 +665,203 @@ static FAutoConsoleCommandWithWorldAndArgs CDig(TEXT("tc.dig"), TEXT("tc.dig <le
 		UE_LOG(LogTC, Display, TEXT("TCTEST dig %d (%s), %d rooms added, lowest level %d, rooms %d"), b, *Why, N, TCPlan::Lowest(G->HQ()->Rooms), G->HQ()->Rooms.Num());
 	}
 }));
-static FAutoConsoleCommandWithWorldAndArgs CRooms(TEXT("tc.rooms"), TEXT("tc.rooms <floor>: rooms, doors and whether each room can be entered"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+static FAutoConsoleCommandWithWorldAndArgs CMix(TEXT("tc.mix"), TEXT("tc.mix <rooms> [seed] [office]: rooms of every kind and size, underground and beside the building, and some cleared again"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	const int32 At = int32(Arg(A, 2, 0));
+	ATCOffice* O = G && G->Offices.IsValidIndex(At) ? G->Offices[At] : nullptr;
+	if (!O) return;
+	const bool bOwn = G->Rules.bCreative;
+	G->Rules.bCreative = true;                                             // every kind of room
+	FRandomStream Rs(int32(Arg(A, 1, 1)) * 131 + 7);
+	const TArray<FTCRoomDef>& Defs = TCCat::Rooms();
+	FString Why, Kinds;
+	int32 N = 0, Out = 0, Gone = 0;
+	for (int32 i = 0; i < 4000 && N < int32(Arg(A, 0, 10)); ++i)
+	{
+		const FTCRoomDef& D = Defs[Rs.RandRange(0, Defs.Num() - 1)];
+		if (!D.bBuildable) continue;
+		FTCRoom R;
+		if (i % 3 == 0)
+		{
+			// one of the shell outside, wherever it fits
+			R.Type = D.Type; R.Floor = int8(Rs.RandRange(0, 1)); R.X = int16(Rs.RandRange(-14, 12)); R.Y = int16(Rs.RandRange(-11, 10)); R.W = uint8(D.MinW + Rs.RandRange(0, 2)); R.H = uint8(D.MinH + Rs.RandRange(0, 2));
+			if (!TCPlan::CanPlace(O->Rooms, R, true, Why)) continue;
+			++Out;
+		}
+		else if (D.Type == ETCRoom::Garage || !O->AutoPlace(D.Type, D.MinW + Rs.RandRange(0, 2), D.MinH + Rs.RandRange(0, 1), R)) continue;
+		if (!O->AddRoom(R, true, Why)) { Out -= R.Floor >= 0; continue; }
+		++N;
+		Kinds += FString::Printf(TEXT("%s %dx%d, "), TC::RoomName(R.Type), R.W, R.H);
+		if (N % 5 == 0) Gone += O->RemoveRoom(O->Rooms[Rs.RandRange(0, O->Rooms.Num() - 1)].Id, Why);
+	}
+	G->Rules.bCreative = bOwn;
+	UE_LOG(LogTC, Display, TEXT("TCTEST mixed %d rooms, %d of them above ground, %d cleared: %d rooms now | %s"), N, Out, Gone, O->Rooms.Num(), *Kinds);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CGrow(TEXT("tc.grow"), TEXT("tc.grow <rooms>: what the managers build underground in the course of weeks, all at once"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	ATCOffice* O = G ? G->HQ() : nullptr;
+	if (!O) return;
+	const struct { ETCRoom T; int32 W, H; } K[] = {{ETCRoom::Recreation, 4, 3}, {ETCRoom::Dormitory, 4, 3}, {ETCRoom::Dormitory, 4, 3}, {ETCRoom::Lab, 4, 3}, {ETCRoom::Storage, 4, 2}, {ETCRoom::Dormitory, 4, 3}, {ETCRoom::Lab, 4, 3}, {ETCRoom::Recreation, 4, 3}, {ETCRoom::Dormitory, 4, 3}, {ETCRoom::Lab, 4, 3}};
+	FString Why;
+	const double T0 = FPlatformTime::Seconds();
+	int32 N = 0, Halls = 0, Levels = 0;
+	for (int32 Guard = 0; N < int32(Arg(A, 0, 10)) && Guard < 400; ++Guard)
+	{
+		FTCRoom R;
+		const auto& Q = K[N % UE_ARRAY_COUNT(K)];
+		if (O->AutoPlace(Q.T, Q.W, Q.H, R)) N += O->AddRoom(R, true, Why);
+		else if (O->AutoPlace(ETCRoom::Corridor, 1, 4, R)) Halls += O->AddRoom(R, true, Why);
+		else Levels += O->DigFloor(true, Why);
+	}
+	UE_LOG(LogTC, Display, TEXT("TCTEST grown by %d rooms, %d corridors, %d levels: %d rooms now, lowest level %d, %.0f ms each %s"), N, Halls, Levels, O->Rooms.Num(), TCPlan::Lowest(O->Rooms), (FPlatformTime::Seconds() - T0) * 1000.0 / FMath::Max(1, N + Halls), *Why);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CGrowTest(TEXT("tc.growtest"), TEXT("tc.growtest <offices> [type 0-4] [specialty] [1: the fixed plan] [changes]: adds and clears rooms at random, on paper, and checks after every change that nothing got shut off"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	ATCOffice* O = G ? G->HQ() : nullptr;
+	if (!O) return;
+	const TArray<FTCRoom> OwnRooms = O->Rooms;
+	const int32 OwnLayout = O->Layout, Offices = int32(Arg(A, 0, 10)), Changes = int32(Arg(A, 4, 40)), Seed = TCPlan::FurnishSeed(O->Index);
+	const ETCOfficeType OwnType = O->Type, T = ETCOfficeType(FMath::Clamp(int32(Arg(A, 1, 0)), 0, 4));
+	const bool bOwn = G->Rules.bCreative;
+	const FString Spec = A.IsValidIndex(2) ? A[2] : FString(TEXT("Command"));
+	const TArray<FTCRoomDef>& Defs = TCCat::Rooms();
+	G->Rules.bCreative = true;                                             // every kind of room
+	O->Type = T;
+	int32 Added[3] = {0}, Cleared = 0, Refused = 0, Dug = 0, Broken = 0, Lost = 0, Places = 0, Shut = 0, All = 0, Shown = 0, Differ = 0, Sites = 0, Seats = 0, Denied = 0;
+	double Longest = 0, Sum = 0, Mending = 0;
+	for (int32 k = 1; k <= Offices; ++k)
+	{
+		FRandomStream Rs(k * 7919 + 5);
+		O->Layout = Arg(A, 3, 0) > 0 ? 0 : k * 317 % 999983 + 1;
+		O->Rooms = TCPlan::Initial(T, Spec, 1, O->Layout);
+		const double T1 = FPlatformTime::Seconds();
+		TCPlan::Mend(O->Rooms, Seed, T, O->Layout);
+		Mending += FPlatformTime::Seconds() - T1;
+		for (int32 F = -1; F < 2; ++F) Seats += TCPlan::Walk(O->Rooms, F, Seed, T, O->Layout).Lost;
+		for (int32 Step = 0; Step < Changes; ++Step)
+		{
+			const TArray<FTCRoom> Before = O->Rooms;
+			const int32 What = Rs.RandRange(0, 9);
+			int32 F = 99;
+			FString Why, Did;
+			const double T0 = FPlatformTime::Seconds();
+			if (What < 4)                                                      // the managers
+			{
+				const FTCRoomDef& D = Defs[Rs.RandRange(0, Defs.Num() - 1)];
+				FTCRoom R;
+				if (!D.bBuildable || D.Type == ETCRoom::Garage) continue;
+				if (!O->AutoPlace(D.Type, D.MinW + Rs.RandRange(0, 2), D.MinH + Rs.RandRange(0, 1), R) && !O->AutoPlace(ETCRoom::Corridor, 1, 4, R)) { Dug += O->DigFloor(true, Why); continue; }
+				if (O->AddRoom(R, true, Why)) { F = R.Floor; ++Added[0]; Did = FString::Printf(TEXT("managers: %s %dx%d at %d %d %d"), TC::RoomName(R.Type), R.W, R.H, R.X, R.Y, R.Floor); }
+			}
+			else if (What < 8)                                                 // a Director, wherever it fits
+			{
+				for (int32 Try = 0; Try < 400 && F == 99; ++Try)
+				{
+					const FTCRoomDef& D = Defs[Rs.RandRange(0, Defs.Num() - 1)];
+					FTCRoom R;
+					R.Type = D.Type; R.Floor = int8(Rs.RandRange(TCPlan::Lowest(O->Rooms), 1)); R.X = int16(Rs.RandRange(-16, 14)); R.Y = int16(Rs.RandRange(-12, 11));
+					const bool bTurn = Rs.RandRange(0, 1) > 0;
+					R.W = uint8((bTurn ? D.MinH : D.MinW) + Rs.RandRange(0, 3)); R.H = uint8((bTurn ? D.MinW : D.MinH) + Rs.RandRange(0, 3));
+					if (!TCPlan::CanPlace(O->Rooms, R, true, Why)) continue;
+					const double T2 = FPlatformTime::Seconds();
+					if (!O->AddRoom(R, true, Why)) { ++Denied; if (++Shown <= 400) UE_LOG(LogTC, Display, TEXT("TCTEST denied, office %d step %d: %s %dx%d at %d %d %d, %.0f ms"), k, Step, TC::RoomName(R.Type), R.W, R.H, R.X, R.Y, R.Floor, (FPlatformTime::Seconds() - T2) * 1000.0); continue; }
+					F = R.Floor; ++Added[F < 0 ? 1 : 2];
+					Did = FString::Printf(TEXT("Director: %s %dx%d at %d %d %d"), TC::RoomName(R.Type), R.W, R.H, R.X, R.Y, R.Floor);
+				}
+			}
+			else
+			{
+				const FTCRoom Q = O->Rooms[Rs.RandRange(0, O->Rooms.Num() - 1)];
+				if (Q.Type == ETCRoom::Stairs || Q.Type == ETCRoom::Lobby || (Q.Floor >= 0 && Q.Type == ETCRoom::Corridor)) continue;
+				if (O->RemoveRoom(Q.Id, Why)) { F = Q.Floor; ++Cleared; Did = FString::Printf(TEXT("cleared: %s %dx%d at %d %d %d"), TC::RoomName(Q.Type), Q.W, Q.H, Q.X, Q.Y, Q.Floor); } else ++Refused;
+			}
+			const double Took = FPlatformTime::Seconds() - T0;
+			Longest = FMath::Max(Longest, Took); Sum += Took;
+			if (F == 99) continue;
+			const TArray<int32> Was = TCPlan::Walk(Before, F, Seed, T, O->Layout).Hurt;
+			FString Bad;
+			const FTCPlanReport After = TCPlan::Walk(O->Rooms, F, Seed, T, O->Layout);
+			for (int32 Id : After.Hurt) if (!Was.Contains(Id)) if (const FTCRoom* Q = O->Rooms.FindByPredicate([Id](const FTCRoom& X) { return X.Id == Id; })) Bad += FString::Printf(TEXT(" %s %dx%d at %d %d;"), TC::RoomName(Q->Type), Q->W, Q->H, Q->X, Q->Y);
+			// the same while the room is still being built
+			if (Did.StartsWith(TEXT("managers")) || Did.StartsWith(TEXT("Director")))
+			{
+				TArray<FTCRoom> Site = O->Rooms;
+				Site.Last().Built = .01f;
+				const FTCPlanReport Half = TCPlan::Walk(Site, F, Seed, T, O->Layout, true);
+				for (int32 Id : Half.Hurt) if (!Was.Contains(Id))
+				{
+					++Sites;
+					if (++Shown <= 400) UE_LOG(LogTC, Display, TEXT("TCTEST site, office %d step %d, %s (%s)"), k, Step, *Did, *FString::Join(Half.Notes, TEXT(", ")));
+					break;
+				}
+			}
+			if (Bad.IsEmpty()) continue;
+			++Broken;
+			if (++Shown <= 400) UE_LOG(LogTC, Display, TEXT("TCTEST office %d step %d, %s -> not reachable any more:%s (%s)"), k, Step, *Did, *Bad, *FString::Join(After.Notes, TEXT(", ")));
+		}
+		// the whole building at the end
+		int32 Top = 0;
+		for (const FTCRoom& Q : O->Rooms) { Top = FMath::Max(Top, int32(Q.Floor)); All += Q.Type != ETCRoom::Stairs; }
+		int32 Above = 0;
+		for (int32 F = TCPlan::Lowest(O->Rooms); F <= Top; ++F) { const FTCPlanReport Rep = TCPlan::Walk(O->Rooms, F, Seed, T, O->Layout); Lost += Rep.Lost; Places += Rep.Places; if (F >= 0) Above += Rep.Lost; }
+		FTCLayout L;
+		FTCPlanReport Rep;
+		TCPlan::Build(O->Rooms, {}, Seed, T, false, L, O->Layout, &Rep);
+		Shut += Rep.Shut;
+		Differ += Rep.Lost != Above;                                       // one floor alone has to look the same as in the whole building
+	}
+	const FString Result = FString::Printf(TEXT("growtest %d offices of type %d: %d rooms by managers, %d underground and %d above by Directors, %d denied, %d cleared, %d refused, %d levels dug | %d changes shut something off, %d while building | %d places lost at the start, %.0f ms to mend | at the end %d rooms, %d shut, %d of %d places lost, %d differ | %.0f ms per change, at most %.0f ms"), Offices, int32(T), Added[0], Added[1], Added[2], Denied, Cleared, Refused, Dug, Broken, Sites, Seats, Mending * 1000.0 / FMath::Max(1, Offices), All, Shut, Lost, Places, Differ, Sum * 1000.0 / FMath::Max(1, Offices * Changes), Longest * 1000.0);
+	UE_LOG(LogTC, Display, TEXT("TCTEST %s"), *Result);
+	FFileHelper::SaveStringToFile(Result, *(FPaths::ProjectSavedDir() / TEXT("Shots/growtest.txt")));   // the finished game keeps no log
+	O->Rooms = OwnRooms; O->Layout = OwnLayout; O->Type = OwnType; G->Rules.bCreative = bOwn;
+}));
+/** A floor drawn with letters: lower case halls, capital rooms, one letter per kind, numbers would not fit. */
+static void DrawPlan(const TArray<FTCRoom>& Rooms, const FTCLayout& L, int32 Floor, TArray<FString>& Out)
+{
+	static const TCHAR K[] = TEXT("..=#OMCLHKBDAST WRvXcyPUbZNG");
+	const FIntRect& B = L.Bounds;
+	for (int32 y = B.Min.Y; y < B.Max.Y; ++y)
+	{
+		FString Up, Mid;
+		for (int32 x = B.Min.X; x < B.Max.X; ++x)
+		{
+			const FTCRoom* R = Rooms.FindByPredicate([&](const FTCRoom& Q) { return Q.Floor == Floor && Q.Contains(x, y); });
+			auto Same = [&](int32 X, int32 Y) { return R && R->Contains(X, Y); };
+			const bool bUp = Same(x, y - 1), bUpWay = L.Ways.Contains(TCPlan::Edge(Floor, x, y - 1, 1)), bLeft = Same(x - 1, y), bLeftWay = L.Ways.Contains(TCPlan::Edge(Floor, x - 1, y, 0));
+			Up += FString(TEXT("+")) + (bUp ? TEXT("  ") : bUpWay ? TEXT("''") : TEXT("--"));
+			const TCHAR* N = !R ? TEXT("??") : R->Type == ETCRoom::Corridor ? TEXT("  ") : R->Type == ETCRoom::Lobby ? TEXT("::") : R->Type == ETCRoom::Stairs ? TEXT("##") : nullptr;
+			FString Name = N ? FString(N) : FString(TC::RoomName(R->Type)).Left(2);
+			if (!N && !(R->X == x && R->Y == y)) Name = TEXT("  ");
+			Mid += (bLeft ? TEXT(" ") : bLeftWay ? TEXT(":") : TEXT("|")) + Name;
+		}
+		Out.Add(Up + TEXT("+"));
+		Out.Add(Mid + TEXT("|"));
+	}
+}
+
+static FAutoConsoleCommandWithWorldAndArgs CRooms(TEXT("tc.rooms"), TEXT("tc.rooms <floor> [office]: rooms, doors and whether each room can be entered"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
 {
 	ATCGameState* G = GSOf(W);
 	if (!G || !G->HQ()) return;
-	const ATCOffice* O = G->HQ();
+	const int32 Oi = int32(Arg(A, 1, 0));
+	const ATCOffice* O = G->Offices.IsValidIndex(Oi) ? G->Offices[Oi].Get() : G->HQ();
 	const int32 F = int32(Arg(A, 0, -1));
-	const FVector S = O->ToWorld(FVector(456, 420, F * 440 + 10));
+	const FVector S = O->ToWorld((A.IsValidIndex(1) && O->Plan.Entrances.Num() ? O->Plan.Entrances[0] : FVector(600, 200, F * 440)) + FVector(0, 0, 10));
+	{ TArray<FString> D; DrawPlan(O->Rooms, O->Plan, F, D); for (int32 k = 0; k < D.Num(); ++k) UE_LOG(LogTC, Display, TEXT("TCPLAN %d.%d.%02d %s"), O->Index, F, k, *D[k]); }
 	auto Way = [&](const FVector& L) { UNavigationPath* P = UNavigationSystemV1::FindPathToLocationSynchronously(W, S, O->ToWorld(L)); const FVector E = P && P->PathPoints.Num() ? O->ToLocal(P->PathPoints.Last()) : FVector::ZeroVector; return FString::Printf(TEXT("%s (ends %.0f %.0f %.0f)"), P && P->IsValid() && !P->IsPartial() ? TEXT("ok") : TEXT("NO"), E.X, E.Y, E.Z); };
 	for (const FTCRoom& R : O->Rooms) if (R.Floor == F) UE_LOG(LogTC, Display, TEXT("TCTEST room %d %s x %d y %d w %d h %d: %s"), R.Id, TC::RoomName(R.Type), R.X, R.Y, R.W, R.H, *Way(TCPlan::CellCenter(F, R.X, R.Y)));
 	for (const FTCDoorDef& D : O->Plan.Doors) if (D.Floor == F) UE_LOG(LogTC, Display, TEXT("TCTEST door room %d at %.0f %.0f %.0f yaw %.0f: %s"), D.Room, D.P.X, D.P.Y, D.P.Z, D.Yaw, *Way(D.P));
 }));
-static FAutoConsoleCommandWithWorldAndArgs CNav(TEXT("tc.nav"), TEXT("tc.nav <x> <y> <z>: navigation around an office-local point and what shapes it"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+static FAutoConsoleCommandWithWorldAndArgs CNav(TEXT("tc.nav"), TEXT("tc.nav <x> <y> <z> [office]: navigation around an office-local point and what shapes it"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
 {
 	ATCGameState* G = GSOf(W);
 	UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(W);
 	if (!G || !G->HQ() || !Nav) return;
-	const ATCOffice* O = G->HQ();
+	const int32 Oi = int32(Arg(A, 3, 0));
+	const ATCOffice* O = G->Offices.IsValidIndex(Oi) ? G->Offices[Oi].Get() : G->HQ();
 	const FVector L(Arg(A, 0, 0), Arg(A, 1, 0), Arg(A, 2, 0));
 	UE_LOG(LogTC, Display, TEXT("TCTEST nav around %.0f %.0f %.0f (rows y +120..-120, columns x -120..120), building %d"), L.X, L.Y, L.Z, Nav->IsNavigationBuildInProgress());
 	for (int32 y = 6; y >= -6; --y)
@@ -608,11 +902,13 @@ static FAutoConsoleCommandWithWorldAndArgs CNav(TEXT("tc.nav"), TEXT("tc.nav <x>
 		}
 	}
 }));
-static FAutoConsoleCommandWithWorldAndArgs CNavB(TEXT("tc.navbuild"), TEXT("rebuild navigation around the office"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+static FAutoConsoleCommandWithWorldAndArgs CNavB(TEXT("tc.navbuild"), TEXT("tc.navbuild [office] [half size]: rebuild navigation around an office"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
 {
 	ATCGameState* G = GSOf(W);
 	UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(W);
-	if (G && G->HQ() && Nav) Nav->AddDirtyArea(FBox::BuildAABB(G->HQ()->GetActorLocation(), FVector(6000, 6000, 4000)), ENavigationDirtyFlag::All, TEXT("test"));
+	const int32 Oi = int32(Arg(A, 0, 0));
+	const float K = Arg(A, 1, 6000);
+	if (G && Nav && G->Offices.IsValidIndex(Oi)) Nav->AddDirtyArea(FBox::BuildAABB(G->Offices[Oi]->GetActorLocation(), FVector(K, K, FMath::Min(K, 4000.f))), ENavigationDirtyFlag::All, TEXT("test"));
 }));
 // ------------------------------------------------------------------ shooting range
 struct FTCRange
@@ -1248,4 +1544,253 @@ static FAutoConsoleCommandWithWorldAndArgs COrbit(TEXT("tc.orbit"), TEXT("tc.orb
 	Cam->GetCameraComponent()->bConstrainAspectRatio = false;
 	Cam->GetCameraComponent()->SetFieldOfView(Arg(A, 4, 70));
 	PC->SetViewTarget(Cam);
+}));
+
+// ================================================================== floor plans, names, supply transports
+#include "TCConvoy.h"
+#include "TCNames.h"
+
+static FAutoConsoleCommandWithWorldAndArgs CLayouts(TEXT("tc.layouts"), TEXT("tc.layouts <count> [office type 0-4] [specialty] [draw n]: roll random floor plans and check every one of them"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const int32 Count = int32(Arg(A, 0, 100)), Ty = FMath::Clamp(int32(Arg(A, 1, 0)), 0, 4), Draw = int32(Arg(A, 3, 0));
+	const ETCOfficeType T = ETCOfficeType(Ty);
+	const FString Spec = A.IsValidIndex(2) ? A[2] : FString(TEXT("Command"));
+	auto Tally = [](const FTCLayout& L) { int32 N[int32(ETCSpot::Count)] = {0}; for (const FTCSpotDef& S : L.Spots) ++N[int32(S.Type)]; FString S; for (int32 i = 0; i < int32(ETCSpot::Count); ++i) S += FString::Printf(TEXT("%d "), N[i]); return S; };
+	{
+		// the fixed plan, for comparison
+		const TArray<FTCRoom> R = TCPlan::Initial(T, Spec, 1, 0);
+		FTCLayout L;
+		FTCPlanReport Q;
+		TCPlan::Build(R, {}, TCPlan::FurnishSeed(0), T, false, L, 0, &Q);
+		UE_LOG(LogTC, Display, TEXT("TCTEST fixed plan: %d rooms, %d places, %d beds, shut %d, blocked %d, lost %d of %d | spots desk lab console bed eat relax patient treat cook grow bench counsel client command post toilet train stand shelter: %s"), R.Num(), L.Spots.Num(), TCPlan::CountBeds(L), Q.Shut, Q.Blocked, Q.Lost, Q.Places, *Tally(L));
+	}
+	int32 Bad = 0, None = 0, Holes = 0, Overlap = 0, Tries = 0, Misfit = 0, Unreach = 0, Lack = 0, Lost = 0, Places = 0, Doors0 = 0, RoomsMin = 999, RoomsMax = 0, BedsMin = 9999, BedsMax = 0, Far = 0;
+	TSet<uint32> Kinds;
+	TMap<FString, int32> Why;
+	double Worst = 0, T0 = FPlatformTime::Seconds();
+	for (int32 i = 1; i <= Count; ++i)
+	{
+		const double T1 = FPlatformTime::Seconds();
+		FTCRollStats St;
+		const int32 Layout = i * 317 % 999983 + 1;
+		const TArray<FTCRoom> R = TCPlan::Random(T, Spec, 1, Layout, &St);
+		Worst = FMath::Max(Worst, FPlatformTime::Seconds() - T1);
+		Tries += St.Tries; Misfit += St.Misfits; Unreach += St.Unreachable; Lack += St.Lacking;
+		for (const auto& Q : St.Why) Why.FindOrAdd(Q.Key) += Q.Value;
+		if (R.Num() == 0) { ++None; continue; }
+		FTCLayout L;
+		FTCPlanReport Q;
+		TCPlan::Build(R, {}, TCPlan::FurnishSeed(0), T, false, L, Layout, &Q);
+		// every square of the shell belongs to exactly one room
+		const int32 X0 = Ty == 0 ? -9 : -6, Y0 = Ty == 0 ? -6 : -4;
+		int32 Top = 0;
+		for (const FTCRoom& X : R) Top = FMath::Max(Top, int32(X.Floor));
+		uint32 H = 0;
+		for (int32 f = 0; f <= Top; ++f) for (int32 y = Y0; y < -Y0; ++y) for (int32 x = X0; x < -X0; ++x)
+		{
+			int32 N = 0;
+			for (const FTCRoom& X : R) if (X.Floor == f && X.Contains(x, y)) { ++N; H = HashCombineFast(H, uint32(X.Type) * 131 + uint32(X.X + 20) * 7 + uint32(X.Y + 20)); }
+			Holes += N == 0; Overlap += N > 1;
+		}
+		for (const FTCRoom& X : R) if (X.X < X0 || X.Y < Y0 || X.X + X.W > -X0 || X.Y + X.H > -Y0) ++Far;
+		Kinds.Add(H);
+		Bad += Q.Shut > 0 || Q.Blocked > 0 || Q.CutOff >= 5.f;
+		Lost += Q.Lost; Places += Q.Places;
+		int32 Entry = 0;
+		for (const FTCDoorDef& D : L.Doors) Entry += D.Kind == 1;
+		Doors0 += Entry != (Ty == 0 ? 4 : 2);
+		int32 Above = 0;
+		for (const FTCRoom& X : R) Above += X.Floor >= 0;
+		RoomsMin = FMath::Min(RoomsMin, Above); RoomsMax = FMath::Max(RoomsMax, Above);
+		const int32 Beds = TCPlan::CountBeds(L);
+		BedsMin = FMath::Min(BedsMin, Beds); BedsMax = FMath::Max(BedsMax, Beds);
+		if (i <= Draw)
+		{
+			UE_LOG(LogTC, Display, TEXT("TCTEST plan %d: layout %d, %d tries, %d beds, lost %d of %d | %s"), i, Layout, St.Tries, Beds, Q.Lost, Q.Places, *Tally(L));
+			for (int32 f = 0; f <= Top; ++f) { TArray<FString> D; DrawPlan(R, L, f, D); for (int32 k = 0; k < D.Num(); ++k) UE_LOG(LogTC, Display, TEXT("TCPLAN %d.%d.%02d %s"), i, f, k, *D[k]); }
+		}
+	}
+	UE_LOG(LogTC, Display, TEXT("TCTEST %d plans of type %d %s: %d different, none found %d, not reachable %d, holes %d, overlaps %d, outside %d, wrong front doors %d, places lost %d of %d | %d-%d rooms, %d-%d beds | %.1f tries each (misfits %d, unreachable %d, lacking %d) %.1f ms each, worst %.0f ms"),
+		Count, Ty, *Spec, Kinds.Num(), None, Bad, Holes, Overlap, Far, Doors0, Lost, Places, RoomsMin, RoomsMax, BedsMin, BedsMax, float(Tries) / FMath::Max(1, Count), Misfit, Unreach, Lack, (FPlatformTime::Seconds() - T0) * 1000.0 / FMath::Max(1, Count), Worst * 1000.0);
+	for (const auto& Q : Why) UE_LOG(LogTC, Display, TEXT("TCTEST   turned down %d times for: %s"), Q.Value, *Q.Key);
+}));
+
+static FAutoConsoleCommandWithWorldAndArgs CNames(TEXT("tc.names"), TEXT("tc.names <worlds>: names a new world could get"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const UTCTerrain* T = UTCTerrain::Get(W);
+	int32 Twice = 0, Longest = 0;
+	for (int32 k = 0; T && k < int32(Arg(A, 0, 3)); ++k)
+	{
+		FRandomStream R(k * 7717 + 5);
+		TArray<FString> Taken, Mine;
+		for (const FTCSiteDef& S : T->Sites) Taken.Add(S.Name);
+		for (const FTCSiteDef& S : T->Sites) Mine.Add(TCNames::Office(S.Type, S.Specialty, R, Taken));
+		for (const FString& N : Mine) Longest = FMath::Max(Longest, N.Len());
+		Twice += Mine.Num() - TSet<FString>(Mine).Num();
+		if (k < 6) UE_LOG(LogTC, Display, TEXT("TCTEST names %d: %s"), k, *FString::Join(Mine, TEXT(" | ")));
+	}
+	UE_LOG(LogTC, Display, TEXT("TCTEST names: %d used twice in one world, longest has %d letters"), Twice, Longest);
+}));
+
+static FAutoConsoleCommandWithWorldAndArgs CHaul(TEXT("tc.haul"), TEXT("tc.haul <giver> <getter> <resource 1-7> <amount> [bold 0|1] [director 0|1]: send supplies from one office to another"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	UTCConvoys* C = UTCConvoys::Get(W);
+	ATCGameState* G = GSOf(W);
+	if (!C || !G) return;
+	FTCStock S;
+	S.V[FMath::Clamp(int32(Arg(A, 2, 1)), 0, 7)] = Arg(A, 3, 100);
+	FString Say;
+	const bool b = C->Order(int32(Arg(A, 0, 1)), int32(Arg(A, 1, 0)), S, 0.f, ETCDeal::Gift, Arg(A, 5, 0) > 0, Say);
+	if (b && Arg(A, 4, 0) > 0) C->GoNow(G->Hauls.Last().Id);
+	UE_LOG(LogTC, Display, TEXT("TCTEST haul %s: %s"), b ? TEXT("ordered") : TEXT("refused"), *Say);
+}));
+
+static FAutoConsoleCommandWithWorldAndArgs CHauls(TEXT("tc.hauls"), TEXT("every supply transport and what it is doing"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	if (!G) return;
+	UE_LOG(LogTC, Display, TEXT("TCTEST hauls: %d listed, %d arrived, %d vehicles lost, day %d %.1f h, %d hostile"), G->Hauls.Num(), G->HaulsDone, G->HaulsLost, G->Day(), G->HourOfDay(), G->Census[1] + G->Census[3]);
+	for (const FTCHaul& H : G->Hauls)
+	{
+		FString S;
+		for (const FTCHaulCar& C : H.List) S += FString::Printf(TEXT(" [%s step %d act %d crew %d hp %.0f%% cargo %.0f rail %d auto %d tries %d left %.0f m at %.0f %.0f v %.0f]"), C.Car && C.Car->Def ? C.Car->Def->Name : TEXT("gone"), int32(C.Step), C.Act, C.Crew.Num(), C.Car ? C.Car->HpPct * 100 : 0.f, C.Car ? C.Car->Cargo.Bulk() : 0.f, C.Car && C.Car->bRail, C.Car && C.Car->bAuto, C.Car ? C.Car->AutoTries : 0, C.Car ? C.Car->RouteLeft() / 100 : 0.0, C.Car ? C.Car->GetActorLocation().X : 0.0, C.Car ? C.Car->GetActorLocation().Y : 0.0, C.Car ? C.Car->Speed() * .036f : 0.f);
+		UE_LOG(LogTC, Display, TEXT("TCTEST haul %d %d>%d %s %s: %s%s"), H.Id, H.From, H.To, *TC::Goods(H.Load), H.bFetch ? TEXT("(fetch)") : TEXT(""), *UTCConvoys::Describe(W, H), *S);
+	}
+}));
+
+static FAutoConsoleCommandWithWorldAndArgs CMishap(TEXT("tc.mishap"), TEXT("tc.mishap [office] [resource]: an office runs short of something"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { if (UTCConvoys* C = UTCConvoys::Get(W)) C->Mishap(A.Num() ? int32(Arg(A, 0, 1)) : INDEX_NONE, A.Num() > 1 ? ETCRes(int32(Arg(A, 1, 2))) : ETCRes::Count); }));
+static FAutoConsoleCommandWithWorldAndArgs CBusy(TEXT("tc.busy"), TEXT("tc.busy <n>: how much goes wrong in the other offices today"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { if (UTCConvoys* C = UTCConvoys::Get(W)) C->Busy = Arg(A, 0, 3); }));
+static FAutoConsoleCommandWithWorldAndArgs CRisk(TEXT("tc.risk"), TEXT("hostile Trollge seen on every road from the HQ, and the length of the road"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	UTCConvoys* C = UTCConvoys::Get(W);
+	const ATCGameState* G = GSOf(W);
+	FString S;
+	for (int32 i = 1; C && G && i < G->Offices.Num(); ++i) S += FString::Printf(TEXT(" %d:%d/%.1fh/%.0f"), i, C->Danger(0, i, false), UTCConvoys::Hours(W, 0, i), UTCConvoys::Room(W, i));
+	UE_LOG(LogTC, Display, TEXT("TCTEST risk office:seen/hours/room%s | ours %.0f, eyes %d"), *S, UTCConvoys::Room(W, 0), G ? G->Intel.Num() : 0);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CNeed(TEXT("tc.offices"), TEXT("stock and shortages of every office"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const ATCGameState* G = GSOf(W);
+	for (const ATCOffice* O : G ? G->Offices : TArray<TObjectPtr<ATCOffice>>()) if (O) UE_LOG(LogTC, Display, TEXT("TCTEST office %d %s (%s, %s): %d people, relation %.0f, %s | short of: %s | layout %d, %d rooms, %d beds"), O->Index, *O->OfficeName, TC::OfficeTypeName(O->Type), *O->Specialty, O->Stats.Pop, O->Relation, *TC::Goods(O->Stock), *O->Shortages(), O->Layout, O->Rooms.Num(), TCPlan::CountBeds(O->Plan));
+}));
+static FAutoConsoleCommandWithWorldAndArgs CClear(TEXT("tc.clear"), TEXT("tc.clear [1 = and nobody comes back]: no Trollge anywhere"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	if (!G || !G->Trolls) return;
+	for (int32 i = G->Trolls->Trolls.Num() - 1; i >= 0; --i) G->Trolls->Remove(i);
+	if (Arg(A, 0, 0) > 0) { G->Rules.Growth = 0.f; G->Rules.TrollCap = 0; G->Trolls->NextRaidHours = 1e6f; }
+}));
+static FAutoConsoleCommandWithWorldAndArgs CAmbush(TEXT("tc.ambush"), TEXT("tc.ambush <count> [phase 0-3] [metres ahead] [spread cm] [n-th newest transport]: Trollge on the road in front of a transport"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	const UTCTerrain* T = UTCTerrain::Get(W);
+	int32 Nth = int32(Arg(A, 4, 0));
+	for (int32 h = G->Hauls.Num() - 1; h >= 0; --h)
+	{
+		FTCHaul& H = G->Hauls[h];
+		if (H.Step == ETCHaulStep::Done || H.List.Num() == 0 || !H.List[0].Car || !H.List[0].Car->bAuto || Nth-- > 0) continue;
+		const ATCVehicle* V = H.List[0].Car;
+		FVector P = V->GetActorLocation();
+		double Left = Arg(A, 2, 200) * 100.0;
+		for (int32 i = 0; i < V->Route.Num() && Left > 0; ++i) { const double D = FVector::Dist2D(P, V->Route[i]); P = D > Left ? P + (V->Route[i] - P).GetSafeNormal2D() * Left : V->Route[i]; Left -= D; }
+		for (int32 i = 0; i < int32(Arg(A, 0, 5)); ++i) { const FVector2D O = FVector2D(FMath::VRand()) * Arg(A, 3, 900); G->Trolls->Spawn(T->Ground(P.X + O.X, P.Y + O.Y), ETCPhase(FMath::Clamp(int32(Arg(A, 1, 1)), 0, 3))); }
+		UE_LOG(LogTC, Display, TEXT("TCTEST ambush: %d of phase %d in front of transport %d at %.0f %.0f"), int32(Arg(A, 0, 5)), int32(Arg(A, 1, 1)), H.Id, P.X, P.Y);
+		return;
+	}
+	UE_LOG(LogTC, Display, TEXT("TCTEST ambush: nobody is on the road"));
+}));
+static FAutoConsoleCommandWithWorldAndArgs CAsk(TEXT("tc.ask"), TEXT("tc.ask radio <office> <kind> <resource> <amount> | haul <n-th of ours> <0 back 1 leave anyway> | work <0|1>: press the buttons of the tablet, also as a guest"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCPlayerController* PC = Cast<ATCPlayerController>(W->GetFirstPlayerController());
+	ATCGameState* G = GSOf(W);
+	if (!PC || !G || A.Num() < 2) return;
+	if (A[0] == TEXT("radio")) PC->ServerRadio(int32(Arg(A, 1, 1)), ETCRadio(int32(Arg(A, 2, 0))), ETCRes(int32(Arg(A, 3, 1))), Arg(A, 4, 50));
+	else if (A[0] == TEXT("haul")) { int32 N = int32(Arg(A, 1, 0)); for (const FTCHaul& H : G->Hauls) if (H.bOurs && H.Step != ETCHaulStep::Done && N-- == 0) PC->ServerHaul(H.Id, uint8(Arg(A, 2, 0))); }
+	else if (A[0] == TEXT("work")) for (TActorIterator<ATCVehicle> It(W); It; ++It) if (It->Base == 0 && It->Hold() > 0.f) { PC->ServerForWork(*It, Arg(A, 1, 1) > 0); break; }
+}));
+static FAutoConsoleCommandWithWorldAndArgs CWork(TEXT("tc.work"), TEXT("which of our vehicles may be used for transports, and what they carry"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	for (TActorIterator<ATCVehicle> It(W); It; ++It) if (It->Base == 0) UE_LOG(LogTC, Display, TEXT("TCTEST vehicle %s for work %d, transport %d, holds %.0f, cargo %.0f, crates %d, riders %d, at %.0f %.0f"), *It->Id.ToString(), It->bForWork, It->Haul, It->Hold(), It->Cargo.Bulk(), It->CratesShown(), It->NumRiders(), It->GetActorLocation().X, It->GetActorLocation().Y);
+}));
+static FAutoConsoleCommandWithWorldAndArgs CHaunts(TEXT("tc.haunts"), TEXT("where angry Trollge gather at the roads"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W) { if (ATCGameState* G = GSOf(W)) UE_LOG(LogTC, Display, TEXT("TCTEST haunts:%s"), *G->Trolls->HauntLine()); }));
+static FAutoConsoleCommandWithWorldAndArgs CChase(TEXT("tc.chase"), TEXT("tc.chase <n-th newest transport, -1 = stop> [metres behind] [metres to the right] [metres up] [metres ahead to look at]: a camera that follows a transport"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	static TWeakObjectPtr<ACameraActor> Cam;
+	static TWeakObjectPtr<ATCVehicle> Car;
+	static FVector Off;
+	static float Ahead = 0.f;
+	APlayerController* PC = W->GetFirstPlayerController();
+	int32 Nth = int32(Arg(A, 0, 0));
+	Car.Reset();
+	if (Nth < 0) { if (PC && PC->GetPawn()) PC->SetViewTarget(PC->GetPawn()); return; }
+	const ATCGameState* G = GSOf(W);
+	for (int32 h = G->Hauls.Num() - 1; h >= 0; --h) if (G->Hauls[h].Step != ETCHaulStep::Done && G->Hauls[h].List.Num() && G->Hauls[h].List[0].Car && Nth-- == 0) { Car = G->Hauls[h].List[0].Car.Get(); break; }
+	if (!Car.IsValid() || !PC) return;
+	Off = FVector(-Arg(A, 1, 11), Arg(A, 2, 3), Arg(A, 3, 4)) * 100.0;
+	Ahead = Arg(A, 4, 6) * 100.f;
+	const bool bNew = !Cam.IsValid();
+	if (bNew) { Cam = W->SpawnActor<ACameraActor>(); Cam->GetCameraComponent()->bConstrainAspectRatio = false; }
+	Cam->GetCameraComponent()->SetFieldOfView(80);
+	PC->SetViewTarget(Cam.Get());
+	if (bNew) FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([](float)
+	{
+		if (!Cam.IsValid()) return false;
+		if (!Car.IsValid()) return true;
+		const FRotator Y(0, Car->GetActorRotation().Yaw, 0);
+		const FVector C = Car->GetActorLocation();
+		FVector P = C + Y.RotateVector(Off);
+		if (const UTCTerrain* T = UTCTerrain::Get(Car.Get())) P.Z = FMath::Max(P.Z, double(T->Height(P.X, P.Y)) + 90.0);
+		Cam->SetActorLocationAndRotation(P, (C + Y.Vector() * Ahead + FVector(0, 0, 60) - P).Rotation());
+		return true;
+	}));
+}));
+static FAutoConsoleCommandWithWorldAndArgs CAround(TEXT("tc.around"), TEXT("tc.around [n-th newest transport] [lines]: what the closest hostile Trollge around a transport are up to"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	int32 Nth = int32(Arg(A, 0, 0));
+	for (int32 h = G->Hauls.Num() - 1; h >= 0; --h)
+	{
+		FTCHaul& H = G->Hauls[h];
+		if (H.List.Num() == 0 || !H.List[0].Car || Nth-- > 0) continue;
+		const ATCVehicle* V = H.List[0].Car;
+		TArray<int32> L;
+		G->Trolls->InRadius(V->GetActorLocation(), 2500.f, L);
+		L.RemoveAll([&](int32 I) { return !ATCTrollgeManager::IsHostile(G->Trolls->Trolls[I].Phase); });
+		L.Sort([&](int32 X, int32 Y) { return FVector::DistSquared2D(FVector(G->Trolls->Trolls[X].P), V->GetActorLocation()) < FVector::DistSquared2D(FVector(G->Trolls->Trolls[Y].P), V->GetActorLocation()); });
+		UE_LOG(LogTC, Display, TEXT("TCTEST around transport %d (%s, hp %.0f%%, v %.0f, stall %.1f): %d hostile within 25 m"), H.Id, *V->Id.ToString(), V->HpPct * 100, V->Speed() * .036f, V->Stall(), L.Num());
+		FString Crew;
+		for (const TObjectPtr<AActor>& S : V->Seats) if (S) { const ATCNpc* N = Cast<ATCNpc>(S); Crew += FString::Printf(TEXT(" %s(vehicle %s)"), *S->GetName(), N ? *GetNameSafe(N->Vehicle) : TEXT("-")); }
+		UE_LOG(LogTC, Display, TEXT("TCTEST    this is %s, seats:%s | sensed here:%s"), *V->GetName(), *Crew, *G->Trolls->Sensed(V->GetActorLocation(), 2500.f));
+		for (int32 k = 0; k < L.Num() && k < int32(Arg(A, 1, 5)); ++k)
+		{
+			const FTCTroll& T = G->Trolls->Trolls[L[k]];
+			const FVector D = V->GetActorTransform().InverseTransformPosition(FVector(T.P));
+			UE_LOG(LogTC, Display, TEXT("TCTEST    at %.0f %.0f %.0f state %d target %s cool %.1f think %.1f near %d freeze %.1f slow %.1f hp %.0f stuck %.1f"), D.X, D.Y, D.Z, int32(T.State), *GetNameSafe(T.Target.Get()), T.Cooldown, T.Think, T.bNear, T.Freeze, T.Slow, T.Hp, T.Stuck);
+		}
+		return;
+	}
+}));
+static FAutoConsoleCommandWithWorldAndArgs CStairs(TEXT("tc.stairs"), TEXT("tc.stairs [office] [draw 0|1]: is there a walking mesh on every flight, and where does a walk from the front door to each floor end"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	ATCGameState* G = GSOf(W);
+	UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(W);
+	const int32 Oi = int32(Arg(A, 0, 0));
+	if (!G || !Nav || !G->Offices.IsValidIndex(Oi)) return;
+	const ATCOffice* O = G->Offices[Oi];
+	auto On = [&](const FVector& L) { FNavLocation N; return Nav->ProjectPointToNavigation(O->ToWorld(L), N, FVector(9, 9, 40)); };
+	for (int32 F = O->Plan.Lowest; F <= O->Plan.Highest; ++F)
+	{
+		// the lower flight climbs west at y 300, the upper one comes back east at y 100
+		const double Z = F * 440.0;
+		if (Arg(A, 1, 0) > 0) for (double Y = 390; Y > 0; Y -= 20)
+		{
+			FString S;
+			for (double X = -390; X < 400; X += 20) { const double K = FMath::Clamp((195 - X) / 378, 0.0, 1.0); S += On(FVector(X, Y, Z + (Y > 200 ? K * 220 : 440 - K * 220))) ? TEXT("o") : TEXT("."); }
+			UE_LOG(LogTC, Display, TEXT("TCTEST flight %d.%d y %3.0f %s"), Oi, F, Y, *S);
+		}
+		const FVector From = O->ToWorld((O->Plan.Entrances.Num() ? O->Plan.Entrances[0] : FVector(0, 2000, 0)) + FVector(0, 0, 10)), To = O->ToWorld(FVector(600, 200, Z + 10));
+		UNavigationPath* P = UNavigationSystemV1::FindPathToLocationSynchronously(W, From, To);
+		const FVector E = P && P->PathPoints.Num() ? O->ToLocal(P->PathPoints.Last()) : FVector::ZeroVector;
+		UE_LOG(LogTC, Display, TEXT("TCTEST stairs of office %d at z %.0f: walk to floor %d ends at %.0f %.0f %.0f%s, building %d"), Oi, O->GetActorLocation().Z, F, E.X, E.Y, E.Z, FVector::Dist(E, FVector(600, 200, Z)) < 150 ? TEXT(" (there)") : TEXT(" (NOT there)"), Nav->IsNavigationBuildInProgress());
+	}
 }));

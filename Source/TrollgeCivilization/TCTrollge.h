@@ -135,7 +135,11 @@ public:
 	void Damage(int32 Index, float Amount, const FVector& From, AActor* Instigator, uint32 Flags = 0);
 	int32 Explode(const FVector& C, float RadiusCm, float Amount, AActor* Instigator, uint32 Flags = TCDmg_Blast);
 	/** A vehicle ploughs through; returns how many were hit. */
-	int32 Ram(const FVector& C, const FVector& Fwd, float HalfL, float HalfW, const FVector& Velocity, AActor* Vehicle);
+	/** The gathering places at the roads (tests). */
+	FString HauntLine() const;
+	/** What hostile ones can sense around a point (tests). */
+	FString Sensed(const FVector& P, float Radius) const;
+	int32 Ram(const FVector& C, const FVector& Fwd, float HalfL, float HalfW, const FVector& Velocity, AActor* Vehicle, bool bHostileOnly = false, int32* Giants = nullptr);
 	int32 Spawn(const FVector& P, ETCPhase Phase, int32 Group = INDEX_NONE);
 	void Remove(int32 Index);
 	/** Removes it alive (containment). */
@@ -174,10 +178,26 @@ private:
 		bool bHuman = true;
 		/** Behind the blast doors of a bunker. */
 		bool bHidden = false;
+		/** Vehicles are long: which way it points, and half its length and width. */
+		FVector2D Fwd = FVector2D(1, 0), Half = FVector2D::ZeroVector;
+		/** A supply transport on the road. Its speed: whoever leaps at one has to aim ahead of it. */
+		bool bSupplies = false;
+		FVector Vel = FVector::ZeroVector;
+		/** How far away its closest side is, plus its radius. */
+		double Dist(const FVector& From) const
+		{
+			const FVector2D D(From.X - P.X, From.Y - P.Y);
+			if (Half.X <= 0.0) return D.Size();
+			return FMath::Sqrt(FMath::Square(FMath::Max(0.0, FMath::Abs(FVector2D::DotProduct(D, Fwd)) - Half.X)) + FMath::Square(FMath::Max(0.0, FMath::Abs(FVector2D::CrossProduct(D, Fwd)) - Half.Y))) + R;
+		}
 	};
 	struct FField { FVector P; float R; float S; float T; };
 	struct FPath { TArray<FVector> Pts; int32 I = 0; float Age = 0.f; };
 
+	/** Stretches of road where angry ones gather for a day or so: people drive past there. */
+	struct FHaunt { FVector2f P = FVector2f::ZeroVector; float Until = 0.f; };
+	TArray<FHaunt> Haunts;
+	void TickHaunts(int32 Angry);
 	void SlowTick(float Dt);
 	void GatherTargets();
 	void Rehash();
@@ -185,7 +205,7 @@ private:
 	void ThinkHostile(FTCTroll& T, int32 I);
 	void ThinkDocile(FTCTroll& T);
 	void Move(FTCTroll& T, int32 I, const FVector2D& Dir, float Speed, float Dt);
-	bool TryLeap(FTCTroll& T, const FVector& To, float MaxRange);
+	bool TryLeap(FTCTroll& T, const FVector& At, float MaxRange, const FVector& Lead = FVector::ZeroVector);
 	void Hang(FTCTroll& T, float Dt);
 	float FloorOf(const FVector& P, ETCPhase Phase) const;
 	/** Inside a building without prey: walk out through the entrance instead of scratching at the walls. */
@@ -214,6 +234,7 @@ private:
 	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> Meshes;
 	UPROPERTY() TArray<TObjectPtr<UAudioComponent>> Voices;
 	TArray<FTargetRef> Targets;
+	/** Places that are simulated in full (x, y, radius): around Directors, the HQ and every crew on the road. */
 	TArray<FVector> Interest;
 	TArray<FField> Fields;
 	TMap<uint32, FPath> Paths;
