@@ -12,6 +12,7 @@
 #include "TCPlay.h"
 #include "TCPlayerController.h"
 #include "TCProfile.h"
+#include "TCUpdate.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/World.h"
@@ -160,7 +161,7 @@ FUN(FunRange, "tc.lane", "tc.lane <go | start | shoot | state>")
 	for (const FTCShooter& X : R->Shooters) S += FString::Printf(TEXT(" [%s %d, %d/%d]"), *X.Name, X.Points, X.Hits, X.Shots);
 	UE_LOG(LogTC, Display, TEXT("TCTEST range %s: room %d, %d targets, stage %d, %d s%s, mag %d spare %d"), *K, R->Room, R->Targets(), R->Stage, R->Left, *S, C->Slot() ? C->Slot()->Mag : 0, C->Slot() ? C->Slot()->Spare : 0);
 }));
-FUN(FunCat, "tc.cat", "tc.cat <stay | out | 0-6 [bearing] | pet | see | state>")
+FUN(FunCat, "tc.cat", "tc.cat <stay | out | 0-6 [bearing] | skip | cam | pet | see | state>")
 {
 	UTCDuty* D = UTCDuty::Get(W);
 	const FString K = A.Num() ? A[0] : FString(TEXT("state"));
@@ -172,6 +173,7 @@ FUN(FunCat, "tc.cat", "tc.cat <stay | out | 0-6 [bearing] | pet | see | state>")
 	if (K == TEXT("pet")) { if (ATCCharacter* Me = FunMe(W)) Me->ServerDuty(12, C, FVector::ZeroVector); }
 	else if (K == TEXT("see")) { if (ATCCharacter* Me = FunMe(W)) FunStand(Me, FVector(C->GetActorLocation().X, C->GetActorLocation().Y, W->GetGameState<ATCGameState>()->HQ()->GetActorLocation().Z + W->GetGameState<ATCGameState>()->HQ()->FloorAt(C->GetActorLocation().Z + 20) * double(TC::Storey)) + FRotator(0, C->GetActorRotation().Yaw + FunArg(A, 1, 0), 0).Vector() * FunArg(A, 2, 130), C->GetActorLocation() + FVector(0, 0, 15)); }
 	else if (K == TEXT("cam")) FunCam(W, C->GetActorLocation() + FRotator(0, C->GetActorRotation().Yaw + FunArg(A, 1, 30), 0).Vector() * FunArg(A, 2, 95) + FVector(0, 0, FunArg(A, 3, 45)), C->GetActorLocation() + FVector(0, 0, 14), FunArg(A, 4, 50));
+	else if (K == TEXT("skip")) C->Skip();
 	else if (FChar::IsDigit(K[0])) { b = false; for (int32 i = 0; i < 12 && !b; ++i) b = C->Send(FCString::Atoi(*K), FunArg(A, 1, 0)); }
 	UE_LOG(LogTC, Display, TEXT("TCTEST cat %s %s: %s"), *K, b ? TEXT("ok") : TEXT("FAILED"), *C->State());
 }));
@@ -180,7 +182,8 @@ FUN(FunTroy, "tc.troy", "tc.troy <hire | see | say words | state>")
 	UTCDuty* D = UTCDuty::Get(W);
 	const FString K = A.Num() ? A[0] : FString(TEXT("state"));
 	ATCOffice* HQ = W->GetGameState<ATCGameState>()->HQ();
-	if (K == TEXT("hire")) UE_LOG(LogTC, Display, TEXT("TCTEST troy hired %d"), D->Hire());
+	const bool bHired = K == TEXT("hire") && D->Hire();                  // a log line is not there in the finished game
+	if (K == TEXT("hire")) UE_LOG(LogTC, Display, TEXT("TCTEST troy hired %d"), bHired);
 	ATCNpc* N = nullptr;
 	for (TActorIterator<ATCNpc> It(W); It; ++It) if (It->Look.bTroll) N = *It;
 	if (!N) { UE_LOG(LogTC, Display, TEXT("TCTEST troy: not here, state %d, day %d"), D->Troy, D->TroyDay); return; }
@@ -255,5 +258,12 @@ FUN(FunView, "tc.roomview", "tc.roomview <name of a room> [corner 0-3] [height] 
 FUN(FunEyes, "tc.eyes", "back to my own eyes")
 {
 	if (APlayerController* PC = W->GetFirstPlayerController()) PC->SetViewTarget(PC->GetPawn());
+}));
+FUN(FunUpdate, "tc.update", "tc.update <0 state | 1 install>: the updater, with -TCUpdate=http://127.0.0.1:<port>/latest.json")
+{
+	FTCUpdate& U = FTCUpdate::Get();
+	const int32 K = int32(FunArg(A, 0, 0));
+	UE_LOG(LogTC, Display, TEXT("TCTEST update: step %d %s %s"), int32(U.Step), *U.Version, *U.Why);
+	if (K == 1) U.Install();
 }));
 #undef FUN

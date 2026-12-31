@@ -86,7 +86,7 @@ namespace
 			if (N <= 0) return;
 			FTCTip T;
 			T.Kind = ETCTip::Roles; T.Role = R; T.N = N; T.Why = Why;
-			T.Text = FString::Printf(TEXT("Make %d %s %s"), N, N == 1 ? TEXT("civilian a") : TEXT("civilians"), *(FString(TC::RoleName(R)).ToLower() + (N == 1 ? TEXT("") : TEXT("s"))));
+			T.Text = FString::Printf(TEXT("Make %d %s %s"), N, N == 1 ? TEXT("civilian a") : TEXT("civilians"), *(FString(R == ETCRole::Manager ? TEXT("manager") : TC::RoleName(R)).ToLower() + (N == 1 ? TEXT("") : TEXT("s"))));
 			Add(Weight, T);
 		};
 		auto Room = [&](float Weight, ETCRoom R, const FString& Why)

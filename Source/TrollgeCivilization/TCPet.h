@@ -32,6 +32,8 @@ public:
 	/** Server, tests: 0 a keyboard, 1 a seat, 2 a Director, 3 somebody of the staff, 4 a rug, 5 Troy, 6 the raid (bearing). */
 	bool Send(int32 What, float Bearing = 0.f);
 	FString State() const;
+	/** Tests: she has walked long enough. */
+	void Skip() { if (Doing == 1 && Path.Num()) { SetActorLocation(Path.Last()); PathI = Path.Num(); } }
 	UFUNCTION(NetMulticast, Unreliable) void MulticastSound(uint8 Kind);
 
 private:

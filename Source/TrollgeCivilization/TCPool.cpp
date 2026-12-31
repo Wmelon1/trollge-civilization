@@ -375,9 +375,9 @@ void ATCPool::Settle()
 		for (const FTCPoolPlayer& Q : Players) if (Q.Points > Top->Points) Top = &Q;
 		Say = Players.Num() > 1 ? FString::Printf(TEXT("%s wins with %d. New rack!"), *Top->Name, Top->Points) : FString::Printf(TEXT("The table is clear: %d. New rack!"), Top->Points);
 		if (Players.Num() > 1) for (FTCPoolPlayer& Q : Players) Q.Points = 0;
-		const FTCBall White = Balls[0];
+		const FTCBall Cue0 = Balls[0];
 		FTCPoolSim::Rack(Balls);
-		if (FVector2D(White.P).X < 30.f) Balls[0].P = White.P;
+		if (Cue0.P.X < 30.f) Balls[0].P = Cue0.P;
 	}
 	Sim.Set(Balls);
 	ForceNetUpdate();

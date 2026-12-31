@@ -25,25 +25,34 @@ static const TCHAR* const UpdateLatest = TEXT("https://api.github.com/repos/Wmel
 static const TCHAR* const UpdateFrom = TEXT("https://github.com/Wmelon1/trollge-civilization/releases/download/");
 
 /** Runs after the game has closed: checks the download, puts the new files in the place of the old ones, and puts everything back when something goes wrong. */
-static const TCHAR* const UpdateScript = TEXT(R"PS(param([int]$GamePid, [string]$Zip, [string]$Hash, [string]$To, [string]$Version)
+static const TCHAR* const UpdateScript = TEXT(R"PS(param([int]$GamePid, [string]$Zip, [string]$Hash, [string]$To, [string]$Version, [string]$Url)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# a window that cannot be written to is no reason to give up
+function Say([string]$Text) { try { Write-Host $Text } catch {} }
 try { $Host.UI.RawUI.WindowTitle = 'Trollge Civilization ' + $Version } catch {}
-Write-Host ''
-Write-Host ('  Trollge Civilization is being updated to ' + $Version + '.')
-Write-Host '  Your worlds and settings stay as they are. The game starts again by itself.'
-Write-Host ''
+Say ''
+Say ('  Trollge Civilization is being updated to ' + $Version + '.')
+Say '  Your worlds and settings stay as they are. The game starts again by itself.'
+Say ''
 $New = Join-Path $To '.update_new'
 $Old = Join-Path $To '.update_old'
 $Done = @()
 $Now = $null
+# not from inside the folder that is to be replaced: Windows would not let go of it
+Set-Location -LiteralPath (Split-Path -Parent $Zip)
+[Environment]::CurrentDirectory = (Split-Path -Parent $Zip)
 try {
     try { Wait-Process -Id $GamePid -Timeout 180 } catch {}
     Start-Sleep -Milliseconds 800
-    Write-Host '  Checking the download...'
+    Say '  Downloading...'
+    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    if (Test-Path -LiteralPath $curl) { & $curl -L --fail --retry 5 --retry-delay 3 -o $Zip $Url } else { Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Zip }
+    if (-not (Test-Path -LiteralPath $Zip)) { throw 'The download broke off. Is the internet still there?' }
+    Say '  Checking the download...'
     if ($Hash -and ((Get-FileHash -Algorithm SHA256 -LiteralPath $Zip).Hash -ne $Hash)) { throw 'The download is damaged. Please try again.' }
     foreach ($d in $New, $Old) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } ; New-Item -ItemType Directory -Path $d | Out-Null }
-    Write-Host '  Unpacking...'
+    Say '  Unpacking...'
     $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
     $ok = $false
     if (Test-Path -LiteralPath $tar) { & $tar -xf $Zip -C $New ; $ok = ($LASTEXITCODE -eq 0) }
@@ -53,7 +62,7 @@ try {
         $Src = Get-ChildItem -LiteralPath $New -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'TrollgeCivilization.exe') } | Select-Object -First 1 -ExpandProperty FullName
         if (-not $Src) { throw 'There is no game in the download.' }
     }
-    Write-Host '  Exchanging the files...'
+    Say '  Exchanging the files...'
     foreach ($i in Get-ChildItem -LiteralPath $Src -Force) {
         $Now = $i.Name
         $t = Join-Path $To $Now
@@ -69,7 +78,7 @@ try {
     if ((Test-Path -LiteralPath $s) -and -not (Test-Path -LiteralPath (Join-Path $To 'TrollgeCivilization\Saved'))) { Move-Item -LiteralPath $s -Destination (Join-Path $To 'TrollgeCivilization\Saved') }
     foreach ($d in $New, $Old) { try { Remove-Item -LiteralPath $d -Recurse -Force } catch {} }
     try { Remove-Item -LiteralPath $Zip -Force } catch {}
-    Write-Host '  Done.'
+    Say '  Done.'
 }
 catch {
     $what = $_.Exception.Message
@@ -81,9 +90,9 @@ catch {
     if ($Now -and (Test-Path -LiteralPath (Join-Path $Old $Now)) -and -not (Test-Path -LiteralPath (Join-Path $To $Now))) { try { Move-Item -LiteralPath (Join-Path $Old $Now) -Destination (Join-Path $To $Now) } catch {} }
     try { Remove-Item -LiteralPath $New -Recurse -Force } catch {}
     try { if ((Test-Path -LiteralPath $Old) -and -not (Get-ChildItem -LiteralPath $Old -Force)) { Remove-Item -LiteralPath $Old -Force } } catch {}
-    Write-Host ''
-    Write-Host ('  The update did not work: ' + $what)
-    Write-Host '  Nothing has been changed. You can also download the new version from GitHub.'
+    Say ''
+    Say ('  The update did not work: ' + $what)
+    Say '  Nothing has been changed. You can also download the new version from GitHub.'
     if (-not $env:TC_UPDATE_TEST) { Read-Host '  Press Enter to start the game' | Out-Null }
 }
 Start-Process -FilePath (Join-Path $To 'TrollgeCivilization.exe') -WorkingDirectory $To
@@ -113,7 +122,10 @@ FString FTCUpdate::Zip() const { return FPaths::ConvertRelativePathToFull(FPaths
 /** The folder the player unpacked the game into. */
 FString FTCUpdate::Home() const
 {
-	const FString R = FPaths::ConvertRelativePathToFull(FPaths::RootDir());
+	FString R = FPaths::ConvertRelativePathToFull(FPaths::RootDir());
+#if !UE_BUILD_SHIPPING
+	FParse::Value(FCommandLine::Get(), TEXT("-TCUpdateHome="), R);
+#endif
 	return FPaths::FileExists(R / TEXT("TrollgeCivilization.exe")) ? R : FString();
 }
 
@@ -121,7 +133,6 @@ void FTCUpdate::Fail(const FString& Text)
 {
 	Why = Text;
 	Step = EStep::Failed;
-	Load.Reset();
 	UE_LOG(LogTC, Display, TEXT("Update: %s"), *Text);
 }
 
@@ -171,8 +182,7 @@ void FTCUpdate::Look()
 			Hash = Sum;
 			Size = int64(Bytes);
 			Version = Tag;
-			// downloaded last time, but the game was closed before it could be put in place
-			Step = Size > 0 && IFileManager::Get().FileSize(*Zip()) == Size ? EStep::Ready : EStep::Found;
+			Step = EStep::Found;
 			break;
 		}
 	});
@@ -180,65 +190,26 @@ void FTCUpdate::Look()
 #endif
 }
 
-void FTCUpdate::Download()
+void FTCUpdate::Install()
 {
 	if (Step != EStep::Found && Step != EStep::Failed) return;
-	Got = 0;
-	Why.Empty();
-	const FString To = Home();
+	const FString To = Home(), Script = FPaths::GetPath(Zip()) / TEXT("update.ps1");
 	if (To.IsEmpty()) { Fail(TEXT("The game's folder was not found. Please download the new version from GitHub.")); return; }
 	// may we write there at all?
 	const FString Probe = To / TEXT(".update_probe");
 	if (!FFileHelper::SaveStringToFile(TEXT("x"), *Probe)) { Fail(TEXT("Windows does not let the game change its own folder. Move it out of Program Files, or download the new version from GitHub.")); return; }
 	IFileManager::Get().Delete(*Probe);
-	uint64 Total = 0, Free1 = 0, Free2 = 0;
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(Zip()), true);
+	uint64 Total = 0, Free1 = 0, Free2 = 0;
 	FPlatformMisc::GetDiskTotalAndFreeSpace(FPaths::GetPath(Zip()), Total, Free1);
 	FPlatformMisc::GetDiskTotalAndFreeSpace(To, Total, Free2);
 	if (Free1 < uint64(Size) * 11 / 10 || Free2 < uint64(Size) * 3) { Fail(FString::Printf(TEXT("Not enough space on the disk: %.0f GB are needed for a moment."), FMath::CeilToDouble(Size * 4.0 / 1e9))); return; }
-	FArchive* F = IFileManager::Get().CreateFileWriter(*(Zip() + TEXT(".part")));
-	if (!F) { Fail(TEXT("The download could not be written.")); return; }
-	const TSharedRef<FArchive> File = MakeShareable(F);
-	Load = FHttpModule::Get().CreateRequest();
-	Load->SetURL(Url);
-	Load->SetVerb(TEXT("GET"));
-	Load->SetHeader(TEXT("User-Agent"), TEXT("TrollgeCivilization-Updater"));
-	Load->SetTimeout(6.f * 3600.f);
-	Load->SetActivityTimeout(60.f);
-	Load->SetResponseBodyReceiveStream(File);
-	Load->OnRequestProgress64().BindLambda([this](FHttpRequestPtr, uint64, uint64 N) { Got = int64(N); });
-	Load->OnProcessRequestComplete().BindLambda([this, File](FHttpRequestPtr, FHttpResponsePtr A, bool bOk)
-	{
-		File->Close();
-		if (Step != EStep::Loading) { IFileManager::Get().Delete(*(Zip() + TEXT(".part"))); return; }
-		const int64 N = IFileManager::Get().FileSize(*(Zip() + TEXT(".part")));
-		if (!bOk || !A.IsValid() || A->GetResponseCode() != 200 || N != Size) { IFileManager::Get().Delete(*(Zip() + TEXT(".part"))); Fail(TEXT("The download broke off. Is the internet still there?")); return; }
-		if (!IFileManager::Get().Move(*Zip(), *(Zip() + TEXT(".part")), true)) { Fail(TEXT("The download could not be written.")); return; }
-		Load.Reset();
-		Step = EStep::Ready;
-		UE_LOG(LogTC, Display, TEXT("Update: %s has arrived"), *Version);
-	});
-	Step = EStep::Loading;
-	Load->ProcessRequest();
-}
-
-void FTCUpdate::Cancel()
-{
-	if (Step != EStep::Loading) return;
-	Step = EStep::Found;
-	if (Load.IsValid()) Load->CancelRequest();
-	Load.Reset();
-}
-
-void FTCUpdate::Install()
-{
-	if (Step != EStep::Ready) return;
-	const FString To = Home(), Script = FPaths::GetPath(Zip()) / TEXT("update.ps1");
-	if (To.IsEmpty() || !FFileHelper::SaveStringToFile(UpdateScript, *Script, FFileHelper::EEncodingOptions::ForceUTF8)) { Fail(TEXT("The update could not be started.")); return; }
+	if (!FFileHelper::SaveStringToFile(UpdateScript, *Script, FFileHelper::EEncodingOptions::ForceUTF8)) { Fail(TEXT("The update could not be started.")); return; }
 	auto Q = [](FString S) { FPaths::NormalizeFilename(S); S.RemoveFromEnd(TEXT("/")); return TEXT("\"") + S + TEXT("\""); };
-	const FString Args = FString::Printf(TEXT("-NoProfile -ExecutionPolicy Bypass -File %s -GamePid %u -Zip %s -Hash %s -To %s -Version %s"), *Q(Script), FPlatformProcess::GetCurrentProcessId(), *Q(Zip()), *Hash, *Q(To), *Version);
+	const FString Args = FString::Printf(TEXT("-NoProfile -ExecutionPolicy Bypass -File %s -GamePid %u -Zip %s -Hash %s -To %s -Version %s -Url \"%s\""), *Q(Script), FPlatformProcess::GetCurrentProcessId(), *Q(Zip()), *Hash, *Q(To), *Version, *Url);
 	const FString Shell = FPlatformMisc::GetEnvironmentVariable(TEXT("SystemRoot")) / TEXT("System32/WindowsPowerShell/v1.0/powershell.exe");
-	FProcHandle P = FPlatformProcess::CreateProc(*Shell, *Args, true, false, false, nullptr, 0, nullptr, nullptr);
+	// with a window of its own, and not from inside the folder that is to be replaced
+	FProcHandle P = FPlatformProcess::CreateProc(*Shell, *Args, false, false, false, nullptr, 0, *FPaths::GetPath(Script), nullptr);
 	if (!P.IsValid()) { Fail(TEXT("The update could not be started.")); return; }
 	UE_LOG(LogTC, Display, TEXT("Update: closing for %s"), *Version);
 	FPlatformMisc::RequestExit(false);
@@ -248,7 +219,6 @@ TSharedRef<SWidget> FTCUpdate::Card()
 {
 	using namespace TCS;
 	FTCUpdate* U = &Get();
-	auto When = [U](std::initializer_list<EStep> L) { TArray<EStep> S(L); return TAttribute<EVisibility>::CreateLambda([U, S] { return S.Contains(U->Step) ? EVisibility::Visible : EVisibility::Collapsed; }); };
 	auto Gb = [](int64 B) { return FString::Printf(TEXT("%.2f GB"), B / 1e9); };
 	return SNew(SBox).WidthOverride(400).Visibility_Lambda([U] { return U->Step == EStep::Nothing || U->bLater ? EVisibility::Collapsed : EVisibility::Visible; })
 	[
@@ -258,23 +228,11 @@ TSharedRef<SWidget> FTCUpdate::Card()
 			+ SVerticalBox::Slot().AutoHeight()[Live([U] { return FString::Printf(TEXT("Version %s is out"), *U->Version); }, 18, White, true)]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0, 5, 0, 12)[SNew(STextBlock).AutoWrapText(true).Font(Font(12)).ColorAndOpacity(Dim).Text_Lambda([U, Gb]
 			{
-				switch (U->Step)
-				{
-				case EStep::Found: return FText::FromString(FString::Printf(TEXT("You have %s. The game downloads %s, closes, and starts again. Your worlds and settings stay."), *FNetworkVersion::GetProjectVersion(), *Gb(U->Size)));
-				case EStep::Loading: return FText::FromString(FString::Printf(TEXT("%s of %s. You can play meanwhile."), *Gb(U->Got), *Gb(U->Size)));
-				case EStep::Ready: return FText::FromString(TEXT("Everything has arrived. The game closes for a minute and starts again by itself."));
-				default: return FText::FromString(U->Why);
-				}
+				return FText::FromString(U->Step == EStep::Failed ? U->Why : FString::Printf(TEXT("You have %s. The game closes, downloads %s and starts again by itself. Your worlds and settings stay."), *FNetworkVersion::GetProjectVersion(), *Gb(U->Size)));
 			})]
-			+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility(When({EStep::Loading}))[SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 12)[Bar([U] { return U->Size > 0 ? float(double(U->Got) / U->Size) : 0.f; }, [] { return Accent; }, 7.f)]
-				+ SVerticalBox::Slot().AutoHeight()[Btn(TEXT("Stop"), [U] { U->Cancel(); }, &Ghost(), 13)]]]
-			+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility(When({EStep::Found, EStep::Failed}))[SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 8, 0)[Btn(TEXT("Update now"), [U] { U->Download(); }, &Primary(), 14)]
-				+ SHorizontalBox::Slot().FillWidth(.7f)[Btn(TEXT("Later"), [U] { U->bLater = true; }, nullptr, 14)]]]
-			+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).Visibility(When({EStep::Ready}))[SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 8, 0)[Btn(TEXT("Restart and update"), [U] { U->Install(); }, &Primary(), 14)]
-				+ SHorizontalBox::Slot().FillWidth(.7f)[Btn(TEXT("Later"), [U] { U->bLater = true; }, nullptr, 14)]]]
+			+ SVerticalBox::Slot().AutoHeight()[SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().FillWidth(1.f).Padding(0, 0, 8, 0)[Btn(TEXT("Update now"), [U] { U->Install(); }, &Primary(), 14)]
+				+ SHorizontalBox::Slot().FillWidth(.7f)[Btn(TEXT("Later"), [U] { U->bLater = true; }, nullptr, 14)]]
 		]
 	];
 }

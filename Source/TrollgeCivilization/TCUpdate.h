@@ -8,13 +8,11 @@ class SWidget;
 class FTCUpdate
 {
 public:
-	enum class EStep : uint8 { Nothing, Found, Loading, Ready, Failed };
+	enum class EStep : uint8 { Nothing, Found, Failed };
 	static FTCUpdate& Get();
 	/** Once per start. */
 	void Look();
-	void Download();
-	void Cancel();
-	/** Closes the game, exchanges the files and starts it again. */
+	/** Closes the game; a helper downloads the new version, exchanges the files and starts the game again. */
 	void Install();
 	/** The card in the main menu. */
 	static TSharedRef<SWidget> Card();
@@ -29,7 +27,6 @@ private:
 	FString Zip() const;
 	FString Home() const;
 	FString Url, Hash;
-	int64 Size = 0, Got = 0;
+	int64 Size = 0;
 	bool bLooked = false;
-	TSharedPtr<class IHttpRequest, ESPMode::ThreadSafe> Load;
 };
