@@ -6,7 +6,7 @@
 class UStaticMesh;
 class UMaterialInterface;
 
-enum class ETCWeaponKind : uint8 { Melee, Hitscan, Projectile, Flame, Beam, Cryo, Throw, Capture, Manipulator, Scanner, Medkit, Designator, Rope };
+enum class ETCWeaponKind : uint8 { Melee, Hitscan, Projectile, Flame, Beam, Cryo, Throw, Capture, Manipulator, Scanner, Medkit, Designator, Rope, Foam };
 /** Tools never aim down sights and do not shoot. */
 inline bool TCIsTool(ETCWeaponKind K) { return K == ETCWeaponKind::Manipulator || K == ETCWeaponKind::Rope; }
 
@@ -31,6 +31,8 @@ struct FTCWeaponDef
 	float Recoil = 1.f;
 	float ZoomFov = 65.f;
 	bool bAuto = true;
+	/** Hangs beside the elevators for emergencies: not in the loadout, not saved. */
+	bool bBorrowed = false;
 	bool bPistolPose = false;
 	FName Tech = NAME_None;
 	float AmmoCost = 1.f;

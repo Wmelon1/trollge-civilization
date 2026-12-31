@@ -183,6 +183,12 @@ public:
 	UPROPERTY() int32 HaulsDone = 0;
 	UPROPERTY() int32 HaulsLost = 0;
 	UPROPERTY() TArray<FTCAlertMsg> Log;
+	UPROPERTY() FTCToday Today;
+	UPROPERTY() TArray<FTCDirector> Directors;
+	/** World hours of the next emergency and the next visitor, below zero = not rolled yet. */
+	UPROPERTY() float NextTrouble = -1.f;
+	UPROPERTY() float NextCase = -1.f;
+	UPROPERTY() bool bCat = false;
 
 	static bool Store(UWorld* W, const FString& Slot);
 	/** The staff goes on while nobody plays. */

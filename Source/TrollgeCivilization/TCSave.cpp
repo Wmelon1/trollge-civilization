@@ -4,6 +4,7 @@
 #include "TCCharacter.h"
 #include "TCCommand.h"
 #include "TCConvoy.h"
+#include "TCCatalog.h"
 #include "TCGameInstance.h"
 #include "TCLab.h"
 #include "TCNpc.h"
@@ -37,7 +38,12 @@ static FTCSavedPlayer PlayerRecord(const ATCCharacter* C)
 	Q.At = C->Vehicle ? C->Vehicle->GetActorLocation() + FVector(0, 0, 200) : C->Sit.b ? C->StoodAt : C->GetActorLocation();
 	Q.Yaw = C->GetControlRotation().Yaw;
 	Q.Health = FMath::Max(20.f, C->Health); Q.Food = C->Food; Q.Water = C->Water; Q.Sanity = C->Sanity; Q.Energy = C->Energy;
-	for (const FTCSlot& B : C->Bag) { Q.Weapons.Add(B.Id); Q.Mags.Add(B.Mag); Q.Spares.Add(B.Spare); }
+	for (const FTCSlot& B : C->Bag)
+	{
+		// borrowed tools stay in the office
+		if (const FTCWeaponDef* W = TCCat::Weapon(B.Id); W && W->bBorrowed) continue;
+		Q.Weapons.Add(B.Id); Q.Mags.Add(B.Mag); Q.Spares.Add(B.Spare);
+	}
 	return Q;
 }
 
@@ -156,6 +162,17 @@ bool UTCSaveGame::Store(UWorld* W, const FString& Slot)
 	for (FTCSquad& Q : S->Squads) Q.Leader = nullptr;
 	S->Missions = GS->Missions;
 	S->Log = GS->Log;
+	S->Today = GS->Today;
+	S->Today.Stage = 0;
+	S->Directors = GS->Directors;
+	if (const UTCDuty* D = UTCDuty::Get(W))
+	{
+		S->NextTrouble = D->NextTrouble;
+		S->NextCase = D->NextCase;
+		S->bCat = D->bCat;
+		// a briefing that was going on is not there any more when the world is loaded
+		if (S->Offices.Num()) for (FTCPerson& P : S->Offices[0].People) if (D->AtBriefing(P.Id) && P.Order == ETCTask::Hold) P.Order = ETCTask::Idle;
+	}
 	const bool bOk = UGameplayStatics::SaveGameToSlot(S, Slot, 0);
 
 	UTCSaveIndex* I = UTCSaveIndex::Get();
@@ -189,6 +206,9 @@ bool UTCSaveGame::Load(UWorld* W, const FString& Slot, FDateTime* Since)
 	GS->PeakTrolls = S->PeakTrolls;
 	for (int32 i = 0; i < S->SuperCooldown.Num() && i < 5; ++i) GS->SuperCooldown[i] = S->SuperCooldown[i];
 	GS->Log = S->Log;
+	GS->Today = S->Today;
+	GS->Directors = S->Directors;
+	if (UTCDuty* D = UTCDuty::Get(W)) { D->NextTrouble = S->NextTrouble; D->NextCase = S->NextCase; D->bCat = S->bCat; }
 	UTCCommand* Cmd = UTCCommand::Get(W);
 	for (const FTCSavedOffice& Q : S->Offices)
 	{
@@ -212,7 +232,7 @@ bool UTCSaveGame::Load(UWorld* W, const FString& Slot, FDateTime* Since)
 	{
 		ATCOffice* Of = Q.Base > 0 && GS->Offices.IsValidIndex(Q.Base) && GS->Offices[Q.Base] ? GS->Offices[Q.Base].Get() : GS->HQ();
 		ATCBuildable* B = ATCBuildable::Place(W, Q.Id, Q.T, Q.Finish, Of, Q.bLoose, Q.Key, &Q.Kit, Q.State);
-		if (B && B->Key && Q.State && B->Def && B->Def->Func == ETCFunc::Cell) ++Of->SpecOut;
+		if (B && Q.State && B->Def && B->Def->Func == ETCFunc::Cell) ++Of->SpecOut;
 		Objects.Add(B);
 		if (B)
 		{
@@ -334,9 +354,11 @@ void UTCSaveGame::Away(UWorld* W, float H)
 		Studied += Points;
 		GS->AddResearch(Points);
 		if (FMath::FRand() < .05f && O->Stats.Beds > O->People.Num() && O->Stock[ETCRes::Food] > 100) O->AddPerson(ETCRole::Civilian, false);
+		O->Drip(1.f);
 	}
 	for (FTCRoom& R : O->Rooms) if (R.Built < 1.f) R.Built = FMath::Min(1.f, R.Built + H * .08f);
 	for (FTCPerson& P : O->People) { P.Food = FMath::Max(P.Food, 60.f); P.Water = FMath::Max(P.Water, 60.f); P.Energy = FMath::Max(P.Energy, 60.f); P.Health = FMath::Min(100.f, P.Health + H * 2); }
+	if (UTCDuty* D = UTCDuty::Get(W)) D->Skip(H);
 	GS->SetTotalHours(GS->Hours + H);
 	if (UTCConvoys* Road = UTCConvoys::Get(W)) Road->Away(H);
 	GS->Alert(ETCAlert::Info, FString::Printf(TEXT("While you were away, %d hours passed: %+d food, %+d water, %+d money, %+d materials, %+d research (finished projects: %d), %+d people."), int32(H), int32(O->Stock[ETCRes::Food] - Before[ETCRes::Food]), int32(O->Stock[ETCRes::Water] - Before[ETCRes::Water]), int32(O->Stock[ETCRes::Money] - Before[ETCRes::Money]), int32(O->Stock[ETCRes::Materials] - Before[ETCRes::Materials]), int32(Studied), GS->Techs.Num() - TechsWas, O->People.Num() - PopWas));

@@ -74,7 +74,7 @@ void UTCClips::Initialize(FSubsystemCollectionBase& Collection)
 	{
 		Load(E.Key, M + E.Value);
 	}
-	const TCHAR* Own[] = {TEXT("SitIdle"), TEXT("SitType"), TEXT("SitTalk"), TEXT("SitEat"), TEXT("Sleep"), TEXT("Talk"), TEXT("TalkCalm"), TEXT("Work"), TEXT("Console"), TEXT("Farm"), TEXT("Repair"), TEXT("Treat"), TEXT("Salute"), TEXT("Cower"), TEXT("Panic"), TEXT("Drive"), TEXT("Gunner"), TEXT("Cheer"), TEXT("Think"), TEXT("CrossArms"), TEXT("Lean"), TEXT("Pushups"), TEXT("Wave"), TEXT("Point"), TEXT("Wounded"), TEXT("Pray"), TEXT("Cook"), TEXT("Radio"), TEXT("Clipboard"), TEXT("AtEase"), TEXT("Dance")};
+	const TCHAR* Own[] = {TEXT("Carry"), TEXT("Carried"), TEXT("SitIdle"), TEXT("SitType"), TEXT("SitTalk"), TEXT("SitEat"), TEXT("Sleep"), TEXT("Talk"), TEXT("TalkCalm"), TEXT("Work"), TEXT("Console"), TEXT("Farm"), TEXT("Repair"), TEXT("Treat"), TEXT("Salute"), TEXT("Cower"), TEXT("Panic"), TEXT("Drive"), TEXT("Gunner"), TEXT("Cheer"), TEXT("Think"), TEXT("CrossArms"), TEXT("Lean"), TEXT("Pushups"), TEXT("Wave"), TEXT("Point"), TEXT("Wounded"), TEXT("Pray"), TEXT("Cook"), TEXT("Radio"), TEXT("Clipboard"), TEXT("AtEase"), TEXT("Dance")};
 	int32 Have = 0;
 	for (const TCHAR* C : Own)
 	{
@@ -133,6 +133,16 @@ void FTCAnimProxy::PreUpdate(UAnimInstance* I, float Dt)
 		Act.Rate = A->ActRate;
 		Act.Blend = OldAct.Blend = FMath::Max(.01f, A->ActBlend);
 		Act.Time = Act.Seq && Act.bLoop ? In.Seed / 255.f * Act.Seq->GetPlayLength() : 0.f;
+	}
+	if (UpSerial != A->UpSerial)
+	{
+		UpSerial = A->UpSerial;
+		OldUp = Up2;
+		OldUp.bOut = true;
+		Up2 = FPlay();
+		Up2.Seq = Lib ? Lib->Find(A->UpName) : nullptr;
+		Up2.bUpper = true;
+		Up2.Blend = OldUp.Blend = .3f;
 	}
 	if (ShotSerial != A->ShotSerial)
 	{
@@ -219,6 +229,8 @@ void FTCAnimProxy::Update(float Dt)
 	};
 	Step(Act, true);
 	Step(OldAct, true);
+	Step(OldUp, true);
+	Step(Up2, true);
 	Step(Shot, false);
 }
 
@@ -380,6 +392,8 @@ bool FTCAnimProxy::Evaluate(FPoseContext& Output)
 	};
 	Layer(OldAct);
 	Layer(Act);
+	Layer(OldUp);
+	Layer(Up2);
 	Layer(Shot);
 
 	// ---- procedural touches in component space (mannequin faces +Y, left is +X)

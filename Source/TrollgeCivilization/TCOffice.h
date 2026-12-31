@@ -51,6 +51,13 @@ struct FTCPerson
 	UPROPERTY() uint8 Lab = 0;
 	/** World hour at which the Phoenix Heart works again. */
 	UPROPERTY() float Phoenix = 0.f;
+	/** World hour a Director was last seen (-1 = not counted yet) and last talked to. */
+	UPROPERTY() float Seen = -1.f;
+	UPROPERTY() float Talked = -99.f;
+	/** Hours of extra zeal left, from meeting a Director. */
+	UPROPERTY() float Drive = 0.f;
+	/** Has the day off until this world hour. */
+	UPROPERTY() float OffUntil = 0.f;
 };
 
 /** Numbers shown on the Director's tablet. */
@@ -62,6 +69,10 @@ struct FTCOfficeStats
 	UPROPERTY() int32 Beds = 0;
 	UPROPERTY() uint8 Roles[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 	UPROPERTY() uint8 Wounded = 0;
+	/** Tubes and cells for living Trollge. */
+	UPROPERTY() uint8 Cells = 0;
+	/** One survivor every two hours: 0 they come, 1 no free bed, 2 not enough food, 3 nobody is let in, 4 full. */
+	UPROPERTY() uint8 Drip = 0;
 	UPROPERTY() float Sanity = 75.f;
 	UPROPERTY() float Hunger = 85.f;
 	/** Net change per hour. */
@@ -137,7 +148,7 @@ public:
 	UPROPERTY(Replicated) bool bAlarm = false;
 	/** Specimens held in containment tubes (phase per tube). */
 	UPROPERTY(ReplicatedUsing = OnRep_Specimens) TArray<uint8> Specimens;
-	/** How many of them (the last ones in the list) are in tubes that somebody carried off. */
+	/** How many of them (the last ones in the list) are in cells that stand around as objects: put up by somebody, or tubes that were carried off. */
 	UPROPERTY(ReplicatedUsing = OnRep_Specimens) uint8 SpecOut = 0;
 	/** Furniture that somebody took with the manipulation gun (FTCPiece::Key): it stands around as ATCBuildable now. */
 	UPROPERTY(ReplicatedUsing = OnRep_Plan) TArray<uint32> Taken;
@@ -187,6 +198,10 @@ public:
 	bool Claim(int32 Spot, ATCNpc* Who);
 	void Release(int32 Spot, ATCNpc* Who);
 	uint32 PlanSerial = 0;
+	/** Counts every rebuild of the building, on every machine. */
+	uint32 BuildSerial = 0;
+	/** Server: can somebody walk there from the front door? Out = the closest place where they can stand. */
+	bool Reachable(const FVector& World, FVector& Out) const;
 
 	// ---- people (server)
 	UPROPERTY() TArray<FTCPerson> People;
@@ -221,11 +236,18 @@ public:
 	void UnregisterObject(ATCBuildable* B);
 	float ObjectSum(uint8 Func) const;
 	void SetAlarm(bool b);
+	/** The next survivors come sooner. */
+	void Hurry(float Hours) { ArriveTimer -= Hours; }
+	/** One survivor every two hours finds the way alone, besides the groups that follow the signal. */
+	void Drip(float Hours);
 	float AlarmLeft = 0.f;
 	/** Free place for a room of this size, nearest to the core. */
 	/** bSure: only places where everybody still gets everywhere. */
 	bool AutoPlace(ETCRoom T, int32 W, int32 H, FTCRoom& Out, bool bSure = true) const;
-	bool Capture(ETCPhase P);
+	/** Somebody caught a Trollge. Say: where it is kept, or why there is no place for it. */
+	bool Capture(ETCPhase P, FString& Say);
+	/** A cell that was put up somewhere is gone, and so is what was in it. */
+	void LoseSpecimen(uint8 Phase);
 	/** Repairs the worst damage, returns where the engineer should stand; false when nothing is broken. */
 	bool FindRepair(FVector& At, uint32& Edge) const;
 	void Repair(uint32 Edge, float Amount);
@@ -258,6 +280,8 @@ private:
 	void Activate(bool b);
 	void SpawnActorFor(FTCPerson& P, const FVector* At = nullptr);
 	void RefreshStats();
+	/** A working cell somewhere that holds nothing yet. Dark: there is one without power. */
+	ATCBuildable* FreeCell(int32& All, bool& bDark) const;
 
 	struct FIsmKey
 	{
@@ -296,7 +320,7 @@ private:
 	uint32 SpotHash = 0;
 	TMap<int32, TWeakObjectPtr<UStaticMeshComponent>> Unused;
 	bool bShell = false, bInterior = false;
-	float RebuildWait = 0.f, LodTimer = 0.f, LightTimer = 0.f, HourAcc = 0.f, StatTimer = 0.f, LiftWait = 0.f, ArriveTimer = 14.f, AutoTimer = 1.f, SayTimer = 0.f, DefenseAcc = 0.f;
+	float RebuildWait = 0.f, LodTimer = 0.f, LightTimer = 0.f, HourAcc = 0.f, StatTimer = 0.f, LiftWait = 0.f, ArriveTimer = 14.f, DripTimer = 2.f, DripTold = -99.f, AutoTimer = 1.f, SayTimer = 0.f, DefenseAcc = 0.f;
 	int32 NextPerson = 1;
 	friend class UTCSaveGame;
 };

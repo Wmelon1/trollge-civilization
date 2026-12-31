@@ -147,16 +147,20 @@ void ATCTrollgeManager::Remove(int32 I)
 
 bool ATCTrollgeManager::Capture(int32 I)
 {
-	if (!Trolls.IsValidIndex(I) || Trolls[I].Hp <= 0.f || Trolls[I].Phase == ETCPhase::Tangled || Trolls[I].State == ETCTrollState::Mutating)
-	{
-		return false;
-	}
-	if (Trolls[I].Phase == ETCPhase::Hostile && Trolls[I].Freeze < .5f && Trolls[I].Hp > Trolls[I].MaxHp * .35f)
-	{
-		return false;
-	}
+	FString Why;
+	if (!CanCatch(I, Why)) return false;
 	Trolls[I].Hp = -1.f;
 	DeadList.AddUnique(I);
+	return true;
+}
+
+bool ATCTrollgeManager::CanCatch(int32 I, FString& Say) const
+{
+	if (!Trolls.IsValidIndex(I) || Trolls[I].Hp <= 0.f) { Say = TEXT("gone"); return false; }
+	const FTCTroll& T = Trolls[I];
+	if (T.State == ETCTrollState::Reforming || T.State == ETCTrollState::Mutating) { Say = TEXT("not while it changes"); return false; }
+	if (T.Phase == ETCPhase::Tangled) { Say = TEXT("far too big for a net"); return false; }
+	if (T.Phase == ETCPhase::Hostile && T.Freeze < .5f && T.Hp > T.MaxHp * .35f) { Say = TEXT("too violent: weaken or freeze it first"); return false; }
 	return true;
 }
 
@@ -1396,6 +1400,7 @@ void ATCTrollgeManager::TickGroups(float Dt)
 			if (G.Kind == ETCGroupKind::Raid && G.Stage != ETCGroupStage::Gather && G.Office == 0)
 			{
 				GS->Alert(ETCAlert::Good, TEXT("The raid has been broken. The office stands."));
+				if (UTCDuty* Du = UTCDuty::Get(this)) Du->DeedForAll(ETCDeed::Raid);
 			}
 			Groups.RemoveAt(g);
 			continue;
@@ -1482,6 +1487,7 @@ void ATCTrollgeManager::TickGroups(float Dt)
 				// either everyone who came is dead, or there is nobody left to hunt and the pack moves on
 				const bool bAny = Trolls.ContainsByPredicate([&](const FTCTroll& T) { return T.Group == G.Id && FVector2D::DistSquared(FVector2D(T.P.X, T.P.Y), G.Goal) < FMath::Square(16000.0); });
 				if (G.Office == 0) GS->Alert(ETCAlert::Good, bAny ? TEXT("The Trollge have lost the trail. They are leaving.") : TEXT("The raid has been broken. The office stands."));
+				if (UTCDuty* Du = UTCDuty::Get(this); Du && G.Office == 0) Du->DeedForAll(ETCDeed::Raid);
 				const float A = FMath::FRand() * 2 * PI;
 				G.Kind = ETCGroupKind::Migration;
 				G.Stage = ETCGroupStage::March;

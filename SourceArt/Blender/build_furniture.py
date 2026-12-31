@@ -104,6 +104,149 @@ def ConferenceTable(M):
         M.cyl(.035, .10, (x + .22, y * .8, .82), ('PlasticWhite', 'PlasticRed', 'PlasticBlue', 'PlasticWhite')[i], n=16)
 
 
+# who sits where at the long table, from the board to the head: the staff first, the rest is for Directors (see UTCDuty::CallBriefing)
+LONG_SEATS, LONG_PITCH, LONG_A = 10, .74, 3.80
+LONG_CARDS = ('MANAGER', 'MILITARY', 'RESEARCH', 'COUNSELOR', 'ENGINEER')
+
+
+def long_half(x):
+    """Half the width of the long table x metres from its middle."""
+    return .88 - .15 * (x / LONG_A) ** 2
+
+
+def boat(d, n=26, k=9):
+    """Outline of the long table, d metres inside its edge."""
+    A = LONG_A - d
+    r = max(.05, .27 - d * .8)
+    xc = A - r
+    yc = long_half(xc) - d - r
+    p = []
+    for cx, cy, a0 in ((xc, -yc, -90), (xc, yc, 0), (-xc, yc, 90), (-xc, -yc, 180)):
+        p += [(cx + r * math.cos(math.radians(a0 + 90 * i / k)), cy + r * math.sin(math.radians(a0 + 90 * i / k))) for i in range(k + 1)]
+        s = {0: 1, 180: -1}.get(a0)
+        if s:
+            p += [(x, s * (long_half(x) - d)) for x in [s * (xc - 2 * xc * i / n) for i in range(1, n)]]
+    return p
+
+
+@job('ucx')
+def ConferenceTableLong(M):
+    """For the whole management and every Director: ten chairs on each side and one at the head (-X). The board stands at +X."""
+    r = random.Random(41)
+    T = .770
+    M.prism(boat(0), .040, (0, 0, T - .020), 'WoodDark', axis='z', bevel=.011, seg=3)
+    M.prism(boat(.016), .010, (0, 0, T - .044), 'Brass', axis='z', bevel=.002)
+    M.prism(boat(.045), .036, (0, 0, T - .066), 'WoodDark', axis='z', bevel=.008)
+    M.prism(boat(.110), .004, (0, 0, T - .0003), 'Brass', axis='z', bevel=0)
+    M.prism(boat(.119), .005, (0, 0, T + .0007), 'WoodDark', axis='z', bevel=.0008, seg=1)
+    Z = T + .0032
+    # a channel along the middle: light, sockets, microphones
+    L, w = 2.95, .092
+    slot = [(L + w * math.cos(math.radians(a)), w * math.sin(math.radians(a))) for a in range(-90, 91, 15)] + [(-L - w * math.cos(math.radians(a)), w * math.sin(math.radians(a))) for a in range(90, -91, -15)]
+    M.prism(slot, .005, (0, 0, Z - .0005), 'Brass', axis='z', bevel=0)
+    M.prism([(x * .9977, y * .93) for x, y in slot], .006, (0, 0, Z + .0002), 'Plastic', axis='z', bevel=0)
+    for s in (-1, 1):
+        M.box((L * 1.94, .004, .004), (0, s * .066, Z + .0030), 'EmitWarm', bevel=0)
+    for x in (-2.35, -1.35, 1.35, 2.35):
+        M.box((.270, .090, .008), (x, 0, Z + .006), 'Metal', bevel=.003)
+        for i in range(3):
+            M.cyl(.024, .004, (x - .085 + i * .070, 0, Z + .0112), 'Plastic', n=26, bevel=.001)
+            for t in (-1, 1):
+                M.cyl(.0032, .003, (x - .085 + i * .070, t * .0095, Z + .0122), 'Chrome', n=10, bevel=0)
+        M.cyl(.0045, .004, (x + .112, 0, Z + .0112), 'EmitGreen', n=12, bevel=0)
+    # the telephone everybody shouts at
+    for sx in (-1.85, 0, 1.85):
+        with M.at((sx, 0, Z + .003)):
+            M.lathe([(0, 0), (.092, 0), (.096, .010), (.078, .030), (.050, .042), (0, .044)], (0, 0, 0), 'Plastic', n=48)
+            M.torus(.0795, .0026, (0, 0, .0305), 'EmitGreen', n=48, k=8)
+            for a in (0, 120, 240):
+                with M.at((0, 0, 0), (0, 0, a)):
+                    M.box((.110, .052, .024), (.105, 0, .013), 'Plastic', bevel=.008, seg=3, taper=(.8, .7))
+                    M.cyl(.004, .003, (.142, 0, .026), 'EmitRed', n=10, bevel=0)
+            for i in range(9):
+                M.cyl(.0052, .004, (-.020 + (i % 3) * .020, -.020 + (i // 3) * .020, .0445), 'PlasticGrey', n=12, bevel=.001)
+    # what stands on it: a place for everybody
+    for s in (-1, 1):
+        for k in range(LONG_SEATS):
+            x = (4.5 - k) * LONG_PITCH
+            staff = k < len(LONG_CARDS)
+            turn = math.degrees(math.atan(.30 * x / LONG_A ** 2)) * s
+            with M.at((x, s * (long_half(x) - .125), Z), (0, 0, (0 if s < 0 else 180) + turn)):
+                # local: whoever sits here is at -Y
+                M.box((.400, .280, .004), (0, .105, .0016), 'LeatherBlack', bevel=.0015)
+                for q in range(r.randint(1, 3)):
+                    M.box((.210, .297 * .86, .0016), (-.045 + r.uniform(-.01, .01), .105 + r.uniform(-.008, .008), .0045 + q * .0016), 'Paper', rot=(0, 0, r.uniform(-6, 6)), bevel=0)
+                M.cyl(.0042, .135, (.115 + r.uniform(-.01, .01), .10, .0080), r.choice(('PlasticBlue', 'PaintBlack', 'Chrome', 'PlasticRed')), rot=(90, 0, r.uniform(-14, 14)), n=12)
+                if r.random() < .72:                                       # coffee
+                    cx, cy, c = .235 + r.uniform(-.012, .012), .16 + r.uniform(-.04, .04), r.choice(('PlasticWhite', 'PlasticWhite', 'PaintTeal', 'PlasticRed', 'PaintNavy'))
+                    M.lathe([(0, 0), (.034, 0), (.038, .010), (.039, .092), (.0355, .092), (.0345, .012), (0, .010)], (cx, cy, 0), c, n=30)
+                    M.cyl(.0350, .002, (cx, cy, .078), 'Bark', n=26, bevel=0)
+                    a = r.uniform(-60, 200)
+                    with M.at((cx, cy, .048), (0, 0, a)):
+                        M.tube([(.036, 0, .026), (.062, 0, .020), (.064, 0, -.014), (.037, 0, -.026)], .0050, c, n=10, smooth_path=5)
+                else:                                                      # or a folder
+                    M.box((.225, .315, .012), (.255, .185, .0065), r.choice(('PlasticBlue', 'Cardboard', 'PlasticGreen')), rot=(0, 0, r.uniform(-12, 12)), bevel=.0025)
+                # the card with who sits here, to be read from both sides
+                with M.at((0, .315, .002)):
+                    M.prism([(-.031, 0), (.031, 0), (.0015, .070), (-.0015, .070)], .225, (0, 0, 0), 'Paper', rot=(0, 0, 90), bevel=.0006, seg=1)
+                    for f in (0, 180):
+                        with M.at((0, 0, 0), (0, 0, f)):
+                            M.text(LONG_CARDS[k] if staff else 'DIRECTOR', .034, (0, -.0172, .0350), 'PaintNavy' if staff else 'PaintRed', rot=(66.7, 0, 0), depth=.0007)
+                            M.box((.190, .0010, .0022), (0, -.0262, .0120), 'PaintNavy' if staff else 'PaintRed', rot=(-23.3, 0, 0), bevel=0)
+    # goosenecks, one for two people
+    for s in (-1, 1):
+        for k in range(0, LONG_SEATS, 2):
+            x = (4.0 - k) * LONG_PITCH + s * .10
+            M.cyl(.026, .014, (x, s * .046, Z + .010), 'PaintBlack', n=28, bevel=.004)
+            M.tube([(x, s * .046, Z + .015), (x, s * .050, Z + .090), (x, s * .085, Z + .165), (x, s * .150, Z + .192)], .0040, 'MetalDark', n=10, smooth_path=6)
+            M.tube([(x, s * .146, Z + .1905), (x, s * .186, Z + .201)], .0095, 'Rubber', n=14)
+            M.torus(.0088, .0018, (x, s * .143, Z + .1895), 'EmitRed', rot=(75 * s, 0, 0), n=20, k=6)
+    # water, and what the briefing is really about
+    for x, y in ((-2.22, .275), (-.74, -.275), (.74, .275), (2.22, -.275)):
+        M.lathe([(0, 0), (.150, 0), (.156, .010), (.150, .010), (.146, .004), (0, .004)], (x, y, Z), 'Metal', n=48)
+        M.lathe([(0, .004), (.046, .004), (.052, .016), (.050, .090), (.030, .160), (.026, .200), (.032, .224), (.029, .224), (.0235, .200), (.0275, .160), (.0475, .090), (.0490, .018), (0, .010)], (x, y, Z + .004), 'GlassBlue', n=40)
+        for i in range(3):
+            a = math.radians(80 + i * 100)
+            M.lathe([(0, .002), (.027, .002), (.031, .098), (.0288, .098), (.0252, .008), (0, .007)], (x + .100 * math.cos(a), y + .100 * math.sin(a), Z + .004), 'Glass', n=28)
+    for x, y in ((-1.48, -.330), (1.48, .330)):
+        M.lathe([(0, 0), (.070, 0), (.130, .012), (.133, .015), (.070, .005), (0, .005)], (x, y, Z), 'PlasticWhite', n=48)
+        for i in range(7):
+            a = math.radians(i * 60 + 11)
+            q = (0, 0) if i == 6 else (.074 * math.cos(a), .074 * math.sin(a))
+            c = ('PlasticRed', 'FoodGreen', 'Bark')[i % 3]
+            with M.at((x + q[0], y + q[1], Z + (.044 if i == 6 else .020)), (r.uniform(-6, 6), r.uniform(-6, 6), 0)):
+                M.torus(.0230, .0118, (0, 0, 0), 'Wood', n=30, k=12)
+                M.torus(.0230, .0112, (0, 0, .0026), c, n=30, k=12)
+    # the head: a red folder and a gavel
+    M.box((.300, .420, .004), (-LONG_A + .290, 0, Z + .0016), 'LeatherBlack', bevel=.0015)
+    M.box((.300, .230, .012), (-LONG_A + .280, -.050, Z + .0100), 'PlasticRed', rot=(0, 0, 3), bevel=.003)
+    with M.at((-LONG_A + .280, -.050, Z + .0162), (0, 0, 3)):
+        M.text('TODAY', .050, (0, 0, .0004), 'Gold', rot=(0, 0, -90), depth=.0006)
+    with M.at((-LONG_A + .235, .275, Z)):
+        M.lathe([(0, 0), (.058, 0), (.058, .016), (.050, .024), (0, .024)], (0, 0, 0), 'WoodDark', n=40, bevel=.003)
+        with M.at((.004, 0, .055), (0, 90, 82)):
+            M.lathe([(0, -.050), (.022, -.050), (.026, -.044), (.026, -.030), (.021, -.024), (.021, .024), (.026, .030), (.026, .044), (.022, .050), (0, .050)], (0, 0, 0), 'WoodDark', n=36)
+            for z in (-.020, .020):
+                M.torus(.0215, .0016, (0, 0, z), 'Gold', n=36, k=8)
+        with M.at((.004, 0, .055), (0, 0, 82)):
+            M.tube([(0, .015, 0), (0, .100, -.012), (0, .225, -.036)], [.0070, .0078, .0110], 'WoodDark', n=14, smooth_path=4)
+    # what carries it
+    M.box((6.30, .120, .090), (0, 0, T - .130), 'MetalDark', bevel=.008)
+    for x in (-3.02, -1.02, 1.02, 3.02):
+        M.box((.420, .980, .018), (x, 0, T - .094), 'MetalDark', bevel=.004)
+        M.box((.110, .700, .610), (x, 0, .345), 'WoodDark', bevel=.010)
+        for t in (-1, 1):
+            M.box((.126, .030, .614), (x, t * .345, .345), 'MetalDark', bevel=.006)
+            M.box((.006, .560, .470), (x + t * .056, 0, .345), 'WoodDark', bevel=.003)
+        M.box((.480, 1.040, .040), (x, 0, .020), 'MetalDark', bevel=.012)
+        for a in (-1, 1):
+            for b in (-1, 1):
+                M.cyl(.026, .012, (x + a * .200, b * .470, .003), 'Rubber', n=20)
+        M.col((.46, 1.00, .70), (x, 0, .35))
+    M.col((7.40, 1.50, .07), (0, 0, T - .035))
+    M.col((5.20, 1.72, .07), (0, 0, T - .035))
+
+
 @job('box')
 def Whiteboard(M):
     M.box((.03, 2.2, 1.2), (0, 0, 1.55), 'Metal', bevel=.008)

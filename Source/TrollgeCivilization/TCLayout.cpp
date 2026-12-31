@@ -32,7 +32,7 @@ namespace TCPlan
 			case E::Workshop: case E::Garage: case E::Storage: case E::Bunker: return TEXT("Concrete");
 			case E::ServerRoom: case E::Containment: case E::PowerPlant: case E::WaterPlant: case E::SuperweaponLab: case E::Armory: return TEXT("MetalPlate");
 			case E::Hydroponics: return TEXT("ConcreteDark");
-			case E::Recreation: case E::Counseling: case E::Dormitory: return TEXT("WoodFloor");
+			case E::Recreation: case E::Counseling: case E::Dormitory: case E::Director: return TEXT("WoodFloor");
 			case E::Command: case E::Meeting: return TEXT("CarpetB");
 			default: return nullptr;                                  // carpet
 			}
@@ -50,7 +50,7 @@ namespace TCPlan
 			case E::Lab: case E::Infirmary: case E::ServerRoom: return FLinearColor(.86f, .95f, 1.f);
 			case E::Hydroponics: return FLinearColor(.80f, .42f, 1.f);
 			case E::Containment: case E::SuperweaponLab: case E::SoldierLab: return FLinearColor(.62f, .90f, 1.f);
-			case E::Recreation: case E::Counseling: case E::Lobby: case E::Cafeteria: return FLinearColor(1.f, .86f, .68f);
+			case E::Recreation: case E::Counseling: case E::Lobby: case E::Cafeteria: case E::Director: return FLinearColor(1.f, .86f, .68f);
 			case E::Bunker: case E::PowerPlant: case E::Workshop: case E::Garage: return FLinearColor(1.f, .84f, .62f);
 			case E::Command: return FLinearColor(.80f, .88f, 1.f);
 			default: return FLinearColor(1.f, .94f, .86f);
@@ -566,20 +566,41 @@ namespace TCPlan
 			{
 				const bool bX = Rm.W >= Rm.H;
 				const float Yaw = bX ? 0.f : 90.f;
-				if (Free(CX(), CY(), 178, 72, Yaw, 40))
+				auto Head = [&](double At) { const FVector2D O = Rot(-At, 0, Yaw); Put(TEXT("Duty/SM_Duty_Chair"), CX() + O.X, CY() + O.Y, Yaw, 0, 2); };
+				if (Free(CX(), CY(), 380 + 78, 88 + 60, Yaw))
 				{
-					Block(CX(), CY(), 178, 130, Yaw);
-					Keep(CX(), CY(), 178 + 100, 130 + 100, Yaw);
+					// the best of the management and every Director at one table: ten chairs on each side, one at the head (-X), the board at the other end
+					Block(CX(), CY(), 380 + 78, 160, Yaw);
+					Keep(CX(), CY(), 380 + 165, 160 + 75, Yaw);
+					Put(TEXT("Furniture/SM_Fur_ConferenceTableLong"), CX(), CY(), Yaw);
+					for (int32 s = -1; s <= 1; s += 2)
+					{
+						for (int32 k = 0; k < 10; ++k)
+						{
+							const double X = (4.5 - k) * 74.0, Y = s * (88.0 - 15.0 * FMath::Square(X / 380.0) + 35.0);
+							const float Face = float(FMath::RadiansToDegrees(FMath::Atan2(-double(s), -30.0 * X / (380.0 * 380.0))));
+							const FVector2D O = Rot(X, Y, Yaw);
+							Put(TEXT("Furniture/SM_Fur_OfficeChair"), CX() + O.X, CY() + O.Y, Yaw + Face, 0, 2);
+							if (k % 3 == 1) Spot(ETCSpot::Desk, CX(), CY(), Yaw, X, Y, Face, k == 4 ? TEXT("SitIdle") : TEXT("SitTalk"), 0, 0, s * 55);
+						}
+					}
+					Head(380 + 40);
+				}
+				else if (Free(CX(), CY(), 178, 72, Yaw, 40))
+				{
+					Block(CX(), CY(), 178 + 78, 130, Yaw);
+					Keep(CX(), CY(), 178 + 150, 130 + 100, Yaw);
 					Put(TEXT("Furniture/SM_Fur_ConferenceTable"), CX(), CY(), Yaw);
 					for (int32 s = -1; s <= 1; s += 2)
 					{
-						for (int32 k = -1; k <= 1; ++k)
+						for (int32 k = 0; k < 4; ++k)
 						{
-							const FVector2D O = Rot(k * 105, s * 104, Yaw);
+							const FVector2D O = Rot(k * 80 - 120, s * 104, Yaw);
 							Put(TEXT("Furniture/SM_Fur_OfficeChair"), CX() + O.X, CY() + O.Y, Yaw - s * 90.f, 0, 2);
-							Spot(ETCSpot::Desk, CX(), CY(), Yaw, k * 105, s * 104, -s * 90.f, k ? TEXT("SitTalk") : TEXT("SitIdle"), 0, 0, s * 55);
+							if (k) Spot(ETCSpot::Desk, CX(), CY(), Yaw, k * 80 - 120, s * 104, -s * 90.f, k == 2 ? TEXT("SitIdle") : TEXT("SitTalk"), 0, 0, s * 55);
 						}
 					}
+					Head(178 + 42);
 				}
 				WallScreens();
 				Hang(TEXT("Furniture/SM_Fur_Whiteboard"), 220);
@@ -911,6 +932,38 @@ namespace TCPlan
 				Q.Floor = Rm.Floor;
 				Q.Room = Rm.Id;
 			}
+			/** A Director's own office: the desk looks at the door, visitors stand in front of it, the shelf waits for trophies. Nobody of the staff works or rests in here. */
+			void Director()
+			{
+				const FWall* Way = Walls.FindByPredicate([](const FWall& W) { return W.Kind == 3; });
+				const FVector2D In = Way ? Way->N : FVector2D(1, 0);
+				const float Yaw = FMath::RadiansToDegrees(FMath::Atan2(-In.Y, -In.X));
+				const bool bX = FMath::Abs(In.X) > .5;
+				const double Deep = (bX ? X1 - X0 : Y1 - Y0) * .5, Ox = CX() + In.X * (Deep - 245.0), Oy = CY() + In.Y * (Deep - 245.0);
+				// from the door to the desk nothing is in the way
+				if (Way) Keep((Way->P.X + Ox) * .5, (Way->P.Y + Oy) * .5, bX ? FMath::Abs(Way->P.X - Ox) * .5 : 70, bX ? 70 : FMath::Abs(Way->P.Y - Oy) * .5);
+				const FVector2D Rg = Rot(120, 0, Yaw);
+				Put(TEXT("Furniture/SM_Fur_Rug"), Ox + Rg.X, Oy + Rg.Y, Yaw, 0, 2);
+				Block(Ox - In.X * -40, Oy - In.Y * -40, 47 + 85, 98, Yaw);
+				Put(TEXT("Duty/SM_Duty_Desk"), Ox, Oy, Yaw);
+				const FVector2D Ch = Rot(-92, 0, Yaw);
+				Put(TEXT("Duty/SM_Duty_Chair"), Ox + Ch.X, Oy + Ch.Y, Yaw, 0, 2);
+				for (int32 s = -1; s <= 1; s += 2)
+				{
+					const FVector2D V = Rot(150, s * 84, Yaw);
+					if (Free(Ox + V.X, Oy + V.Y, 24, 24, 0)) { Block(Ox + V.X, Oy + V.Y, 24, 24); Put(TEXT("Furniture/SM_Fur_Chair"), Ox + V.X, Oy + V.Y, Yaw + 180 - s * 14, 0, 2); }
+				}
+				double X, Y;
+				float Yw;
+				if (!Wall(TEXT("Duty/SM_Duty_Shelf"), 44, 214, false, 100, &X, &Y, &Yw)) Wall(TEXT("Duty/SM_Duty_Shelf"), 44, 214, true, 60, &X, &Y, &Yw);
+				Wall(TEXT("Furniture/SM_Fur_Armchair"), 84, 88, true, 40);
+				Wall(TEXT("Furniture/SM_Fur_Bookshelf"), 34, 122, false, 40);
+				Plant();
+				Plant();
+				Wall(TEXT("Furniture/SM_Fur_TrashBin"), 36, 36, true, 0);
+				Hang(TEXT("Furniture/SM_Fur_Clock"), 40);
+				Posters(1);
+			}
 			void Furnish()
 			{
 				using E = ETCRoom;
@@ -939,6 +992,7 @@ namespace TCPlan
 				case E::Bunker: Bunker(); break;
 				case E::SuperweaponLab: Super(); break;
 				case E::Counseling: Counsel(); break;
+				case E::Director: Director(); break;
 				case E::Garage: Garage(); break;
 				case E::Lobby: Lobby(); break;
 				case E::Corridor: Hallway(); break;
@@ -947,7 +1001,7 @@ namespace TCPlan
 				}
 				Loose();
 				// a few standing places so people can meet anywhere
-				if (Rm.Type != E::Stairs && Rm.Type != E::Corridor)
+				if (Rm.Type != E::Stairs && Rm.Type != E::Corridor && Rm.Type != E::Director)
 				{
 					for (int32 i = 0, n = 0; i < 24 && n < 1 + Rm.Area() / 6; ++i)
 					{
@@ -1665,15 +1719,15 @@ namespace TCPlan
 						FRandomStream Rs(Seed + Rooms[r].Id * 31);
 						const int32 Mid = Cd->Num() / 2;
 						Doors.Add((*Cd)[Mid]);
-						if (Cd->Num() >= 5) Doors.Add((*Cd)[Rs.RandRange(0, 1) ? 0 : Cd->Num() - 1]);
+						if (Cd->Num() >= 5 && Rooms[r].Type != E::Director) Doors.Add((*Cd)[Rs.RandRange(0, 1) ? 0 : Cd->Num() - 1]);
 					}
 					else
 					{
-						// anywhere along the corridor; big rooms get a second one as far away as possible
+						// anywhere along the corridor; big rooms get a second one as far away as possible, unless nobody is meant to walk through
 						FRandomStream Rs(Seed + Rooms[r].Id * 31 + Layout * 17 + Rooms[r].Look * 101);
 						const int32 First = (*Cd)[Rs.RandRange(0, Cd->Num() - 1)];
 						Doors.Add(First);
-						if (Cd->Num() >= 5)
+						if (Cd->Num() >= 5 && Rooms[r].Type != E::Director)
 						{
 							int32 Far = First;
 							for (int32 i : *Cd) if (FVector::DistSquared(Inner[i].P, Inner[First].P) > FVector::DistSquared(Inner[Far].P, Inner[First].P)) Far = i;

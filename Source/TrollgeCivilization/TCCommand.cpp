@@ -495,6 +495,7 @@ void UTCCommand::OnLoot(int32 Id)
 void UTCCommand::OnKill(ETCPhase P, const FVector& At, AActor* Killer, bool bFinal)
 {
 	ATCGameState* GS = GetWorld()->GetGameState<ATCGameState>();
+	if (P == ETCPhase::Tangled) if (const ATCCharacter* C = Cast<ATCCharacter>(Killer)) if (UTCDuty* D = UTCDuty::Get(this)) D->Deed(C, ETCDeed::Tangled);
 	for (FTCMission& M : GS->Missions)
 	{
 		if (M.State == 1 && M.bPlayerLed && (M.Kind == TEXT("Hunt") || M.Kind == TEXT("Reclaim")) && FVector::DistSquared2D(M.Loc, At) < FMath::Square(16000.f))
@@ -537,6 +538,14 @@ void UTCCommand::FinishMission(FTCMission& M, bool bWon)
 	if (bWon)
 	{
 		HQ->Gain(M.Reward);
+		// whoever was out there remembers it
+		if (UTCDuty* D = UTCDuty::Get(this); D && M.bPlayerLed) for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			const ATCCharacter* C = It->Get() ? Cast<ATCCharacter>(It->Get()->GetPawn()) : nullptr;
+			if (!C || FVector::DistSquared2D(C->GetActorLocation(), M.Loc) > FMath::Square(40000.0)) continue;
+			D->Deed(C, ETCDeed::Mission);
+			if (M.Kind == TEXT("Reclaim")) D->Deed(C, ETCDeed::Reclaim);
+		}
 		HQ->Stock[ETCRes::Samples] += 0.f;
 		ATCOffice* O = GS->Offices.IsValidIndex(M.Office) ? GS->Offices[M.Office].Get() : nullptr;
 		if (M.Kind == TEXT("Deliver") && O) O->Relation = FMath::Min(100.f, O->Relation + 18.f);
@@ -677,7 +686,9 @@ float UTCCommand::Price(ETCRes R, bool bBuy, const ATCOffice* From)
 {
 	static const float P[] = {1.f, 1.6f, 1.2f, 7.f, 2.4f, .7f, 1.f, 120.f};
 	const float Rel = From ? From->Relation / 100.f : .5f;
-	return P[int32(R)] * (bBuy ? FMath::Lerp(1.7f, 1.05f, Rel) : FMath::Lerp(.45f, .85f, Rel));
+	const ATCGameState* G = From ? ATCGameState::Get(From) : nullptr;
+	const float Nice = G ? .14f * G->Today.Haggle : 0.f;                   // goodwill from the radio shift
+	return P[int32(R)] * (bBuy ? FMath::Lerp(1.7f, 1.05f, Rel) * (1.f - Nice) : FMath::Lerp(.45f, .85f, Rel) * (1.f + Nice));
 }
 
 FString UTCCommand::Radio(int32 OfficeId, ETCRadio What, ETCRes Res, float Amount, ATCCharacter* Who)

@@ -5,6 +5,7 @@
 #include "TrollgeCivilization.h"
 #include "TCBuildable.h"
 #include "TCCatalog.h"
+#include "TCDuty.h"
 #include "TCFx.h"
 #include "TCGameState.h"
 #include "TCLab.h"
@@ -253,6 +254,7 @@ void ATCOffice::Rebuild()
 	TCPlan::Build(Rooms, TSet<uint32>(Broken), TCPlan::FurnishSeed(Index), Type, IsHQ(), New, Layout);
 	TCPlan::Clear(New, Taken);
 	Plan = MoveTemp(New);
+	++BuildSerial;
 	RebuildSpots();
 	bSpecDirty = true;
 
@@ -621,6 +623,23 @@ void ATCOffice::TuneSpots()
 	if (TuneAt >= Spots.Num()) UE_LOG(LogTC, Display, TEXT("%s: %d places checked, %d access points moved, %d closed"), *OfficeName, Spots.Num(), TuneMoved, TuneLost);
 }
 
+bool ATCOffice::Reachable(const FVector& World, FVector& Out) const
+{
+	UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	const ANavigationData* D = Nav ? Nav->GetDefaultNavDataInstance() : nullptr;
+	if (!D || !bInterior) return false;
+	FNavLocation Hub, N;
+	bool bHub = false;
+	for (const FVector& E : Plan.Entrances) if (!bHub) bHub = Nav->ProjectPointToNavigation(ToWorld(E), Hub, FVector(90, 90, 120), D);
+	if (!bHub) bHub = Nav->ProjectPointToNavigation(ToWorld(FVector(600, 200, 0)), Hub, FVector(150, 150, 120), D);
+	if (!bHub || !Nav->ProjectPointToNavigation(World, N, FVector(60, 60, 110), D)) return false;
+	FPathFindingQuery Q(this, *D, Hub.Location, N.Location);
+	Q.SetAllowPartialPaths(false);
+	if (!Nav->TestPathSync(Q)) return false;
+	Out = N.Location;
+	return true;
+}
+
 bool ATCOffice::Claim(int32 Spot, ATCNpc* Who)
 {
 	if (!SpotUser.IsValidIndex(Spot) || (SpotUser[Spot].IsValid() && SpotUser[Spot].Get() != Who)) return false;
@@ -915,16 +934,58 @@ void ATCOffice::SetAlarm(bool b)
 	bAlarm = b;
 }
 
-bool ATCOffice::Capture(ETCPhase P)
+ATCBuildable* ATCOffice::FreeCell(int32& All, bool& bDark) const
 {
-	if (Specimens.Num() < Plan.Cells.Num() + int32(ObjectSum(uint8(ETCFunc::Cell))))
+	ATCBuildable* Free = nullptr;
+	for (const TWeakObjectPtr<ATCBuildable>& W : Objects)
 	{
-		Specimens.Add(uint8(P));
-		bSpecDirty = true;
-		ForceNetUpdate();
-		return true;
+		ATCBuildable* B = W.Get();
+		if (!B || !B->Def || B->Def->Func != ETCFunc::Cell || B->Hp <= 0.f) continue;
+		++All;
+		if (B->State) continue;
+		if (!B->Works()) bDark = true;
+		else if (!Free) Free = B;
 	}
-	return false;
+	return Free;
+}
+
+bool ATCOffice::Capture(ETCPhase P, FString& Say)
+{
+	const int32 In = Specimens.Num() - SpecOut;
+	if (In < Plan.Cells.Num())
+	{
+		Specimens.Insert(uint8(P), In);
+		Say = TEXT("a tube of the containment room");
+	}
+	else
+	{
+		int32 All = Plan.Cells.Num();
+		bool bDark = false;
+		ATCBuildable* Free = FreeCell(All, bDark);
+		if (!Free)
+		{
+			Say = All == 0 ? TEXT("There is no place for it: put up a Containment Cell (spawn menu, Science & Comms) or order a Containment room in the basement.") : bDark ? TEXT("The containment cell has no power.") : TEXT("Every containment cell is taken.");
+			return false;
+		}
+		Specimens.Add(uint8(P));
+		++SpecOut;
+		Free->SetState(uint8(P) + 1);
+		Say = FString::Printf(TEXT("the containment cell %s"), IsInside(Free->GetActorLocation() + FVector(0, 0, 30)) ? TEXT("inside") : Free->GetActorLocation().Z - GetActorLocation().Z > Plan.RoofZ - 60.f ? TEXT("on the roof") : TEXT("in the yard"));
+	}
+	bSpecDirty = true;
+	ForceNetUpdate();
+	return true;
+}
+
+void ATCOffice::LoseSpecimen(uint8 Phase)
+{
+	if (SpecOut <= 0 || Specimens.Num() == 0) return;
+	const int32 From = FMath::Max(0, Specimens.Num() - SpecOut);
+	int32 I = Specimens.Num() - 1;
+	while (I > From && Specimens[I] != Phase) --I;
+	Specimens.RemoveAt(I);
+	--SpecOut;
+	bSpecDirty = true;
 }
 
 // ------------------------------------------------------------------ people
@@ -1162,12 +1223,15 @@ void ATCOffice::Economy(float H)
 		}
 	}
 	Use += CellsAll * .06f;
+	const UTCDuty* Duty = IsHQ() ? UTCDuty::Get(this) : nullptr;
+	const float Handy = 1.f + .6f * TCDuty::Focus(this, ETCTheme::Upkeep);
+	if (Duty) Make *= 1.f + Duty->Boost;
 
 	// ---- people at work (person-hours since the last step)
 	auto W = [&](ETCRole R) { return Work[int32(R)] / FMath::Max(.01f, H); };
-	const float Research = (W(ETCRole::Researcher) * 3.2f + W(ETCRole::Supersoldier) * 0.f) * (LabMul + Sat + .10f * Specimens.Num()) * FMath::Max(.15f, Ratio) * FMath::Lerp(.6f, 1.15f, Stats.Sanity / 100.f);
-	D[ETCRes::Money] += W(ETCRole::Manager) * 9.f + W(ETCRole::Civilian) * 2.4f - Pop * .22f;
-	D[ETCRes::Materials] += W(ETCRole::Engineer) * 2.2f * (bRobots ? 1.4f : 1.f);
+	const float Research = (W(ETCRole::Researcher) * 3.2f + W(ETCRole::Supersoldier) * 0.f) * (LabMul + Sat + .10f * Specimens.Num()) * FMath::Max(.15f, Ratio) * FMath::Lerp(.6f, 1.15f, Stats.Sanity / 100.f) * (1.f + .35f * TCDuty::Focus(this, ETCTheme::Research));
+	D[ETCRes::Money] += (W(ETCRole::Manager) * 9.f + W(ETCRole::Civilian) * 2.4f) * (1.f + .45f * TCDuty::Focus(this, ETCTheme::Money)) - Pop * .22f;
+	D[ETCRes::Materials] += W(ETCRole::Engineer) * 2.2f * (bRobots ? 1.4f : 1.f) * Handy;
 	D[ETCRes::Ammo] += W(ETCRole::Engineer) * 4.5f * (bRobots ? 1.4f : 1.f);
 	D[ETCRes::Medicine] += W(ETCRole::Doctor) * .45f;
 	D[ETCRes::Samples] += Specimens.Num() * .06f;                        // living specimens keep giving
@@ -1175,7 +1239,7 @@ void ATCOffice::Economy(float H)
 	{
 		const float Was = Stats.Condition;
 		const float Wear = (.32f + CellsAll * .0011f + Broken.Num() * .10f) * (GS->Weather == ETCWeather::Storm || GS->Weather == ETCWeather::InkRain ? 1.7f : 1.f);
-		const float Care = FMath::Min(W(ETCRole::Engineer) * .75f, Stats.Condition < 99.f ? 6.f : Wear);
+		const float Care = FMath::Min(W(ETCRole::Engineer) * .75f * Handy, Stats.Condition < 99.f ? 6.f : Wear);
 		const bool bParts = Stock[ETCRes::Materials] > 1.f;
 		D[ETCRes::Materials] -= bParts ? Care * .55f : 0.f;
 		Stats.Condition = FMath::Clamp(Stats.Condition + (Care * (bParts ? 1.f : .25f) - Wear) * H, 0.f, 100.f);
@@ -1206,7 +1270,8 @@ void ATCOffice::Economy(float H)
 	Stock[ETCRes::Power] = FMath::Clamp(Stock[ETCRes::Power] + Net, 0.f, PCap);
 	const float Before = Stats.PowerRatio;
 	Stats.PowerRatio = Net >= 0 || Stock[ETCRes::Power] > .01f ? 1.f : FMath::Clamp(Make / FMath::Max(1.f, Use), .05f, 1.f);
-	if (IsHQ() && Before > .97f && Stats.PowerRatio < .97f) GS->Alert(ETCAlert::Warning, FString::Printf(TEXT("Power shortage: %.0f of %.0f kW. Build generators, solar arrays or batteries."), Make, Use));
+	if (Duty && Duty->bDark) Stats.PowerRatio = FMath::Min(Stats.PowerRatio, .28f);      // a fuse box burns out
+	else if (IsHQ() && Before > .97f && Stats.PowerRatio < .97f) GS->Alert(ETCAlert::Warning, FString::Printf(TEXT("Power shortage: %.0f of %.0f kW. Build generators, solar arrays or batteries."), Make, Use));
 	const FTCStock Was = Stock;
 	Gain(D, H);
 	Stock[ETCRes::Water] = FMath::Min(Stock[ETCRes::Water], Cap + WaterCap);
@@ -1223,7 +1288,7 @@ void ATCOffice::Economy(float H)
 
 	// ---- mood that comes from the surroundings
 	const float Cozy = FMath::Clamp(Comfort / FMath::Max(6.f, Pop) * 1.6f, 0.f, 1.6f);
-	for (FTCPerson& P : People) P.Sanity = FMath::Clamp(P.Sanity + (Cozy - .55f - (Stats.PowerRatio < .5f ? 1.2f : 0.f) - (Stats.Condition < 45.f ? 1.1f : 0.f)) * H, 0.f, 100.f);
+	for (FTCPerson& P : People) P.Sanity = FMath::Clamp(P.Sanity + (Cozy - .55f + 1.8f * TCDuty::Focus(this, ETCTheme::Morale) - (Stats.PowerRatio < .5f ? 1.2f : 0.f) - (Stats.Condition < 45.f ? 1.1f : 0.f)) * H, 0.f, 100.f);
 }
 
 void ATCOffice::RefreshStats()
@@ -1245,12 +1310,26 @@ void ATCOffice::RefreshStats()
 	int32 Beds = 0;
 	for (const FTCSpotDef& S : Spots) Beds += S.Type == ETCSpot::Bed;
 	Stats.Beds = Beds;
+	// living Trollge: whatever has no tube (any more) moves into a cell that stands around
+	int32 All = Plan.Cells.Num();
+	bool bDark = false;
+	ATCBuildable* Free = FreeCell(All, bDark);
+	Stats.Cells = uint8(FMath::Min(255, All));
+	if (const int32 In = Specimens.Num() - SpecOut; bInterior && !bDirty && In > Plan.Cells.Num() && Free)
+	{
+		const uint8 Ph = Specimens[In - 1];
+		Specimens.RemoveAt(In - 1);
+		Specimens.Add(Ph);
+		++SpecOut;
+		Free->SetState(Ph + 1);
+		bSpecDirty = true;
+	}
 }
 
 void ATCOffice::Construction(float H)
 {
 	const ATCGameState* GS = ATCGameState::Get(this);
-	float Pool = BuildWork + H * .35f;
+	float Pool = (BuildWork + H * .35f) * (IsHQ() ? 1.f + .6f * TCDuty::Focus(this, ETCTheme::Upkeep) : 1.f);
 	BuildWork = 0.f;
 	bool bDone = false;
 	for (FTCRoom& R : Rooms)
@@ -1270,11 +1349,39 @@ void ATCOffice::Construction(float H)
 	if (bDone) bDirty = true;
 }
 
+void ATCOffice::Drip(float H)
+{
+	DripTimer -= H;
+	const bool bUs = IsHQ();
+	const int32 Pop = bUs ? People.Num() : Stats.Pop;
+	const uint8 Was = Stats.Drip;
+	Stats.Drip = Pop >= 260 ? 4 : bUs ? (!Auto.bRecruit ? 3 : Stats.Beds <= Pop ? 1 : Stock[ETCRes::Food] <= Pop * 1.5f ? 2 : 0) : Pop <= 30 ? 3 : Stock[ETCRes::Food] <= Pop * 1.5f ? 2 : 0;
+	if (DripTimer > 0.f) return;
+	DripTimer = FMath::Max(.05f, DripTimer + 2.f);
+	ATCGameState* GS = ATCGameState::Get(this);
+	if (Stats.Drip)
+	{
+		// said once a day, when it could be helped
+		if (bUs && (Stats.Drip == 1 || Stats.Drip == 2) && Was == Stats.Drip && GS->Hours - DripTold > 24.f)
+		{
+			DripTold = GS->Hours;
+			GS->Alert(ETCAlert::Warning, Stats.Drip == 1 ? TEXT("Survivors are turned away at the gate: there is no free bed. Build a Dormitory.") : TEXT("Survivors are turned away at the gate: there is not enough food for them."));
+		}
+		return;
+	}
+	if (!bUs && !bActive) { ++Stats.Pop; return; }
+	const float A = TC::Rnd(20.f, 160.f) * PI / 180.f;
+	const FVector2D P = FVector2D(GetActorLocation()) + FVector2D(FMath::Cos(A), FMath::Sin(A)) * 7000.0;
+	const FVector At = UTCTerrain::Get(this)->Ground(P.X, P.Y);
+	if (FTCPerson* Q = Person(AddPerson(ETCRole::Civilian, true, &At))) { Q->Food = 40; Q->Water = 40; Q->Sanity = 45; }
+}
+
 /** The civilian managers and military directors run the place when nobody tells them what to do. */
 void ATCOffice::Autopilot(float H)
 {
 	ATCGameState* GS = ATCGameState::Get(this);
 	ArriveTimer -= H * (1.f + .25f * CountRole(ETCRole::RadioOperator) + .5f * FMath::Min(1.f, ObjectSum(uint8(ETCFunc::RadioTower))));
+	Drip(H);
 	if (Auto.bRecruit && ArriveTimer <= 0.f)
 	{
 		ArriveTimer = TC::Rnd(9.f, 20.f);
@@ -1314,8 +1421,10 @@ void ATCOffice::Autopilot(float H)
 		if (Need(ETCRole::Soldier, FMath::Max(3, Pop / 7))) Wish.Add(ETCRole::Soldier);
 		if (Need(ETCRole::Manager, FMath::Max(1, Pop / 14))) Wish.Add(ETCRole::Manager);
 		if (Need(ETCRole::RadioOperator, 1)) Wish.Add(ETCRole::RadioOperator);
-		if (Need(ETCRole::Counselor, FMath::Max(1, Pop / 40))) Wish.Add(ETCRole::Counselor);
-		if (Need(ETCRole::MilitaryDirector, 1)) Wish.Add(ETCRole::MilitaryDirector);
+		// two of each sit at the morning briefing of the headquarters
+		const int32 Pair = IsHQ() && Pop >= 40 ? 2 : 1;
+		if (Need(ETCRole::Counselor, FMath::Max(Pair, Pop / 40))) Wish.Add(ETCRole::Counselor);
+		if (Need(ETCRole::MilitaryDirector, Pair)) Wish.Add(ETCRole::MilitaryDirector);
 		int32 Free = 0;
 		for (const FTCPerson& P : People) Free += P.Role == ETCRole::Civilian;
 		const int32 Keep = FMath::Max(2, Pop / 8);
@@ -1496,6 +1605,7 @@ void ATCOffice::RemoteLife(float H)
 		}
 	}
 	Stats.Pop = FMath::Max(0, FMath::RoundToInt32(Pop));
+	if (!bAlarm) Drip(H);
 	Stats.Protection = Guards * 24.f;
 	Stats.Sanity = Type == ETCOfficeType::Struggling ? 42.f : 68.f;
 	Stats.Condition = Type == ETCOfficeType::Struggling ? 38.f : Type == ETCOfficeType::Military ? 82.f : 74.f;

@@ -91,7 +91,7 @@ void ATCProjectile::Tick(float Dt)
 	const bool bWorld = GetWorld()->LineTraceSingleByChannel(H, A, B, TC::Shot, Q);
 	if (bWorld) B = H.ImpactPoint;
 	FTCTrollHit T;
-	const bool bTroll = TM && TM->RayCast(A, B, Kind == Net ? 60.f : 16.f, T) && Age > .02f;
+	const bool bTroll = TM && TM->RayCast(A, B, Kind == Net ? 85.f : 16.f, T) && Age > .02f;
 	if (Kind == Frag)
 	{
 		// bounces instead of bursting on contact
@@ -127,22 +127,21 @@ void ATCProjectile::Tick(float Dt)
 	if (!HasAuthority()) return;
 	if (bTroll && Kind == Net)
 	{
-		const FTCTroll* X = TM->At(T.Index);
 		ATCGameState* GS = ATCGameState::Get(this);
-		const ETCPhase P = X ? X->Phase : ETCPhase::Tangled;
 		ATCCharacter* C = Cast<ATCCharacter>(By.Get());
-		if (X && !ATCTrollgeManager::IsHostile(P))
+		ATCOffice* O = GS->HQ();
+		const ETCPhase P = TM->At(T.Index)->Phase;
+		FString Say;
+		if (!TM->CanCatch(T.Index, Say)) { if (C) C->ClientNote(FString::Printf(TEXT("%s: %s."), TC::PhaseName(P), *Say), 1); }
+		else if (!O || !O->Capture(P, Say)) { if (C) C->ClientNote(Say, 1); }
+		else
 		{
-			ATCOffice* O = GS->HQ();
-			if (O && O->Capture(P))
-			{
-				TM->Capture(T.Index);
-				O->Stock[ETCRes::Samples] += P == ETCPhase::Reformed ? 4 : 2;
-				GS->Alert(ETCAlert::Research, FString::Printf(TEXT("%s Trollge contained. It is being moved to a cell."), TC::PhaseName(P)), GetActorLocation());
-			}
-			else if (C) C->ClientNote(TEXT("No free containment cell. Build one first."), 1);
+			TM->Capture(T.Index);
+			const int32 Got = P == ETCPhase::Docile ? 2 : 4;
+			if (UTCDuty* Du = UTCDuty::Get(this); Du && C) Du->Deed(C, ETCDeed::Capture);
+			O->Stock[ETCRes::Samples] += Got;
+			GS->Alert(ETCAlert::Research, FString::Printf(TEXT("Caught alive: a %s Trollge. It is in %s now. +%d samples"), *FString(TC::PhaseName(P)).ToLower(), *Say, Got), GetActorLocation());
 		}
-		else if (C) C->ClientNote(TEXT("Too violent to contain. Only docile and reformed ones."), 1);
 		Boom(T.Point, FVector::UpVector);
 		return;
 	}

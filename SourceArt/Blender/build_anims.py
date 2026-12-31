@@ -715,6 +715,37 @@ def Dance(t):
     return p
 
 
+@clip(5)
+def Carry(t):
+    """Both arms under somebody who cannot walk. Only the upper body is used, the legs keep walking."""
+    p = stand(t, 151, .3)
+    b = sin(TAU * 2 * t)
+    p.spine = (-7 + .6 * b, 0, 0)
+    p.neck = (12 + noise(t, 152) * 2, -6 + 5 * noise(t, 153), 0)
+    p.hand['l'] = (V(23, 45, 107 + .5 * b), V(-.55, .82, .1), V(0, -.1, 1))
+    p.hand['r'] = (V(-25, 44, 109 + .5 * b), V(.5, .85, .12), V(0, -.1, 1))
+    p.elbow = {'l': V(.6, -.5, -.6), 'r': V(-.6, -.5, -.6)}
+    p.curl = {'l': .45, 'r': .45}
+    return p
+
+
+@clip(6)
+def Carried(t):
+    """Lying in somebody's arms: head and one arm hang down, the knees are held up. The hips are at the height of the origin."""
+    p = Sleep(t)
+    b = sin(TAU * 2 * t)
+    p.hip = V(0, -8, -95.9)
+    p.hipR = rz(180) @ rx(90)
+    p.spine = (15 + .8 * b, 0, 0)
+    p.neck = (-24 + b, 20, 6)
+    p.foot = {'l': (V(-9, -62, -27 + b), rz(180) @ rx(18), 0), 'r': (V(9, -58, -31 + b), rz(180) @ rx(14), 0)}
+    p.knee = {'l': V(-.12, -.2, 1), 'r': V(.12, -.2, 1)}
+    p.hand = {'l': (V(-4, 9, 17 + b), V(1, -.35, -.2), DOWN), 'r': (V(37, 30, -30 + 1.5 * b), V(.15, .1, -1), V(-1, 0, 0))}
+    p.elbow = {'l': V(-1, 0, .1), 'r': V(1, 0, -.2)}
+    p.curl = {'l': .4, 'r': .35}
+    return p
+
+
 if __name__ == '__main__':
     want = sys.argv[1:]
     for n, (fn, sec) in C.items():

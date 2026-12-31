@@ -141,6 +141,11 @@ void ATCNpc::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimePr
 	DOREPLIFETIME(ATCNpc, NetMove);
 	DOREPLIFETIME(ATCNpc, AirMode);
 	DOREPLIFETIME(ATCNpc, ShieldPct);
+	DOREPLIFETIME(ATCNpc, bFallen);
+	DOREPLIFETIME(ATCNpc, bBound);
+	DOREPLIFETIME(ATCNpc, BleedPct);
+	DOREPLIFETIME(ATCNpc, CarriedBy);
+	DOREPLIFETIME(ATCNpc, bAsks);
 }
 
 void ATCNpc::BeginPlay()
@@ -309,6 +314,7 @@ void ATCNpc::Chatter(float Dt, const FTCPerson& P)
 	TalkWait -= Dt;
 	if (TalkWait > 0.f || Task == ETCTask::Sleep || TalkTo.IsValid()) return;
 	TalkWait = TC::Rnd(25.f, 80.f);
+	if (bChair || bAsks || bFallen) return;                                // there is something more important to say
 	bool bHeard = false;
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
@@ -355,6 +361,7 @@ void ATCNpc::OrderFollow(APawn* Who)
 void ATCNpc::OrderHold(const FVector& At, bool bGuard)
 {
 	QuitLab();
+	bRegard = false;
 	if (FTCPerson* P = Data()) { P->Order = bGuard ? ETCTask::Guard : ETCTask::Hold; P->OrderAt = At; }
 	LeaveSpot();
 	Replan();
@@ -388,6 +395,210 @@ void ATCNpc::OrderAct(FName Clip, float Seconds)
 }
 
 void ATCNpc::OrderGo(const FVector& At, const FString& Why) { OrderHold(At, false); }
+
+void ATCNpc::OrderAttend(const FVector& At, const FVector& To, FName Clip, float Seconds, const FTCSeat* On)
+{
+	OrderHold(At, false);
+	ActClip = Clip;
+	ActLeft = Seconds;
+	Regard = To;
+	bRegard = true;
+	bChair = On != nullptr;
+	if (On) { ChairAt = On->P; ChairYaw = On->Yaw; }
+}
+
+void ATCNpc::MakeRoom(int32 Room)
+{
+	const FTCPerson* P = Data();
+	if (!P || bDead || bFallen || Spot == INDEX_NONE || !Home || !Home->Spots.IsValidIndex(Spot) || Home->Spots[Spot].Room != Room || P->Order != ETCTask::Idle) return;
+	LeaveSpot();
+	Replan();
+}
+
+// ------------------------------------------------------------------ somebody with a problem
+void ATCNpc::Visit(ATCCharacter* To)
+{
+	Asking = To;
+	bAsks = true;
+	LeaveSpot();
+	Replan();
+	ForceNetUpdate();
+}
+
+void ATCNpc::EndVisit()
+{
+	if (!bAsks) return;
+	Asking.Reset();
+	bAsks = false;
+	StopMove();
+	Replan();
+	ForceNetUpdate();
+}
+
+void ATCNpc::Shy(const FVector& From, bool bFire)
+{
+	const FTCPerson* P = Data();
+	if (!P || bDead || bFallen || Vehicle || P->Lab || P->Squad || bAsks || TalkTo.IsValid() || IsBusyFighting() || P->Order != ETCTask::Idle || (Task == ETCTask::Wander && !Arrived())) return;
+	if (Spot != INDEX_NONE && Home) Home->SkipSpot(Spot);
+	LeaveSpot();
+	Task = ETCTask::Wander;
+	bPlanned = true;
+	StayLeft = .25f;
+	const FVector D = (GetActorLocation() - From).GetSafeNormal2D();
+	MoveTo(Home ? Home->HallPoint(Home->FloorAt(GetActorLocation().Z)) : GetActorLocation() + D * 600.0, 80.f, bFire ? 330.f : 190.f);
+	if (FMath::FRand() < .5f) Say(bFire ? (FMath::RandBool() ? TEXT("FIRE!") : TEXT("Somebody get the extinguisher!")) : (FMath::RandBool() ? TEXT("My shoes!") : TEXT("Can somebody turn that off?")), 3.f);
+}
+
+// ------------------------------------------------------------------ too badly hurt to stand
+void ATCNpc::FallDown()
+{
+	FTCPerson* P = Data();
+	if (!P || bDead || bFallen) return;
+	QuitLab();
+	EndVisit();
+	EndTalk();
+	LeaveSpot();
+	StopMove();
+	P->Health = 1.f;
+	HealthPct = 1;
+	bAiming = false;
+	Vel = FVector::ZeroVector;
+	Task = ETCTask::Heal;
+	Activity = TEXT("Death_1");
+	FellFor = 0.f;
+	Bleed = 150.f;
+	BleedPct = 100;
+	MoanWait = 3.f;
+	bBound = false;
+	bFallen = true;
+	OnRep_Fallen();
+	ForceNetUpdate();
+	if (ATCGameState* GS = ATCGameState::Get(this)) GS->Alert(ETCAlert::Danger, FString::Printf(TEXT("%s, %s, is badly hurt and cannot get up. Carry them to a bed in the infirmary."), *PersonName, TC::RoleName(P->Role)), GetActorLocation());
+}
+
+void ATCNpc::OnRep_Fallen()
+{
+	// people step over somebody who lies there; the look finds them without a capsule
+	Capsule->SetCollisionEnabled(bFallen ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryOnly);
+	if (bFallen && GetGameTimeSinceCreation() < 1.f) FellFor = 9.f;
+}
+
+void ATCNpc::OnRep_Carried()
+{
+	if (CarriedBy) AddTickPrerequisiteActor(CarriedBy);
+	else { ShowP = NetMove.P; ShowYaw = FRotator::DecompressAxisFromByte(NetMove.Yaw); PrevShow = ShowP; }
+}
+
+void ATCNpc::Ride()
+{
+	if (!CarriedBy) return;
+	const FRotator R(0, CarriedBy->GetActorRotation().Yaw, 0);
+	const FVector P = CarriedBy->GetActorLocation() + R.Vector() * 45.0 + FVector(0, 0, 118.0 - CarriedBy->GetSimpleCollisionHalfHeight());
+	SetActorLocationAndRotation(P, FRotator(0, R.Yaw + 90.f, 0));
+	ShowP = PrevShow = P;
+	ShowYaw = R.Yaw + 90.f;
+	SmoothVel = Vel = FVector::ZeroVector;
+}
+
+void ATCNpc::TickFallen(float Dt)
+{
+	FTCPerson* P = Data();
+	if (!P) return;
+	FellFor += Dt;
+	P->Health = 1.f;
+	if (CarriedBy && (CarriedBy->bDown || CarriedBy->Carry != this)) PutDown(CarriedBy->GetActorLocation(), CarriedBy->GetActorRotation().Yaw);
+	Activity = CarriedBy ? FName(TEXT("Carried")) : FellFor < 1.05f ? FName(TEXT("Death_1")) : FName(TEXT("Wounded"));
+	if (!bBound)
+	{
+		// in somebody's arms it hurts less to wait
+		Bleed -= Dt * (CarriedBy ? .5f : 1.f);
+		BleedPct = uint8(FMath::Clamp(FMath::CeilToInt32(Bleed / 1.5f), 0, 100));
+		if (Bleed <= 0.f)
+		{
+			FTCHit H;
+			DeathCause = TEXT("bled to death waiting for help");
+			Die(H);
+			return;
+		}
+	}
+	MoanWait -= Dt;
+	if (MoanWait <= 0.f)
+	{
+		MoanWait = TC::Rnd(9.f, 18.f);
+		static const TCHAR* const L[] = {TEXT("Director... over here..."), TEXT("I can't feel my legs."), TEXT("Is it over? Did we hold?"), TEXT("Help me... please."), TEXT("Tell them I was brave.")};
+		static const TCHAR* const On[] = {TEXT("Thank you... thank you..."), TEXT("You are stronger than you look, Director."), TEXT("Don't drop me."), TEXT("Is it far?")};
+		Say(CarriedBy ? On[FMath::RandRange(0, 3)] : L[FMath::RandRange(0, 4)], 3.5f);
+	}
+}
+
+void ATCNpc::PickUp(ATCCharacter* By)
+{
+	if (!bFallen || CarriedBy || bDead || !By) return;
+	CarriedBy = By;
+	OnRep_Carried();
+	Activity = TEXT("Carried");
+	ForceNetUpdate();
+}
+
+void ATCNpc::PutDown(const FVector& At, float Yaw)
+{
+	if (CarriedBy) { RemoveTickPrerequisiteActor(CarriedBy); if (CarriedBy->Carry == this) CarriedBy->LetGo(); }
+	CarriedBy = nullptr;
+	const FVector D = FRotator(0, Yaw, 0).Vector();
+	FVector P = At + D * 55.0;
+	FHitResult H;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(NpcPutDown), false, this);
+	if (GetWorld()->LineTraceSingleByChannel(H, At, P, ECC_GameTraceChannel2, Q)) P = At;
+	P.Z = FloorAt(P, At.Z);
+	SetActorLocationAndRotation(P, FRotator(0, Yaw + 90.f, 0));
+	NetMove.P = P;
+	NetMove.Yaw = FRotator::CompressAxisToByte(Yaw + 90.f);
+	OnRep_Carried();
+	Activity = TEXT("Wounded");
+	ForceNetUpdate();
+}
+
+bool ATCNpc::LieDown(int32 S)
+{
+	FTCPerson* P = Data();
+	if (!P || bDead || !Home || !Home->Spots.IsValidIndex(S) || !Home->Claim(S, this)) return false;
+	if (CarriedBy) { RemoveTickPrerequisiteActor(CarriedBy); if (CarriedBy->Carry == this) CarriedBy->LetGo(); }
+	CarriedBy = nullptr;
+	bFallen = bBound = false;
+	OnRep_Fallen();
+	const FTCSpotDef& D = Home->Spots[S];
+	P->Health = FMath::Max(P->Health, 14.f);
+	P->Order = ETCTask::Idle;
+	HealthPct = uint8(P->Health);
+	Spot = S;
+	SpotSerial = Home->PlanSerial;
+	SpotTask = Task = ETCTask::Heal;
+	bAtSpot = bPlanned = true;
+	StayLeft = 16.f;
+	Travel = 0.f;
+	Activity = D.Anim;
+	SetActorLocationAndRotation(Home->ToWorld(D.P), FRotator(0, D.Yaw, 0));
+	NetMove.P = GetActorLocation();
+	NetMove.Yaw = FRotator::CompressAxisToByte(D.Yaw);
+	OnRep_Carried();
+	ForceNetUpdate();
+	return true;
+}
+
+void ATCNpc::GetUp(float H)
+{
+	FTCPerson* P = Data();
+	if (!P || !bFallen || bDead) return;
+	if (CarriedBy) PutDown(CarriedBy->GetActorLocation(), CarriedBy->GetActorRotation().Yaw);
+	bFallen = bBound = false;
+	OnRep_Fallen();
+	P->Health = H;
+	HealthPct = uint8(H);
+	Activity = NAME_None;
+	Task = ETCTask::Idle;
+	Replan();
+	ForceNetUpdate();
+}
 
 void ATCNpc::OrderWork(ETCRoom Room)
 {
@@ -430,13 +641,13 @@ bool ATCNpc::OrderNeed(ETCTask T)
 void ATCNpc::BeginTalk(ATCCharacter* With)
 {
 	TalkTo = With;
-	if (!bAtSpot) StopMove();
+	if (!bAtSpot && !bOnChair) StopMove();
 }
 
 void ATCNpc::EndTalk()
 {
 	TalkTo.Reset();
-	if (!bAtSpot) Activity = NAME_None;
+	if (!bAtSpot && !bOnChair) Activity = NAME_None;
 }
 
 void ATCNpc::Board(ATCVehicle* V, int32 InSeat)
@@ -484,7 +695,9 @@ void ATCNpc::TCDamage(const FTCHit& Hit)
 	FTCPerson* P = Data();
 	if (!HasAuthority() || bDead || !P) return;
 	const ATCGameState* GS = ATCGameState::Get(this);
+	if (bFallen) { if (Hit.bExplosive && Hit.Damage > 45.f) Die(Hit); return; }
 	float D = Hit.Damage / HealthScale(this, P->Role, P->Mods);
+	if (Home && Home->IsHQ() && TC::IsCombatRole(P->Role)) D *= 1.f - .2f * TCDuty::Focus(this, ETCTheme::Defense);
 	if (SquadId && GS->HasTech(TEXT("sup_phalanx"))) D *= .65f;
 	if (Vehicle) D *= .35f;
 	if (Sup) { D = Sup->Soak(D, Hit); RegenWait = 8.f; if (D <= 0.f) return; }
@@ -504,6 +717,7 @@ void ATCNpc::TCDamage(const FTCHit& Hit)
 			Say(TEXT("I'm hit! Medic!"), 4.f);
 			return;
 		}
+		if (const UTCDuty* Du = UTCDuty::Get(this); Du && !Sup && !AirMode && Du->MayFall(this)) { FallDown(); return; }
 		Die(Hit);
 		return;
 	}
@@ -520,6 +734,8 @@ void ATCNpc::Die(const FTCHit& Hit)
 {
 	const ATCGameState* GS = ATCGameState::Get(this);
 	bDead = true;
+	EndVisit();
+	if (CarriedBy) { PutDown(CarriedBy->GetActorLocation(), CarriedBy->GetActorRotation().Yaw); }
 	if (AirMode) { AirMode = 0; SetActorLocation(FVector(GetActorLocation().X, GetActorLocation().Y, UTCTerrain::Get(this)->Height(GetActorLocation().X, GetActorLocation().Y))); }
 	Task = ETCTask::Dead;
 	LeaveSpot();
@@ -538,12 +754,18 @@ void ATCNpc::OnRep_Dead()
 	if (!bDead) return;
 	Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	if (Sup) Sup->Fade();
+	FallStep = 0;
+	if (bFallen)
+	{
+		// lay there already
+		GetWorldTimerManager().SetTimer(FallTimer, this, &ATCNpc::Fall, .05f, false);
+		return;
+	}
 	if (UTCAnim* A = Anim())
 	{
 		A->In.bLeftHand = A->In.bAir = false;
 		A->SetActivity(*FString::Printf(TEXT("Death_%d"), Look.Seed % 6), false, 1.f, .12f);
 	}
-	FallStep = 0;
 	GetWorldTimerManager().SetTimer(FallTimer, this, &ATCNpc::Fall, .40f, false);
 }
 
@@ -659,7 +881,7 @@ void ATCNpc::StepMove(float Dt)
 		for (const auto& A : Home->Actors)
 		{
 			const ATCNpc* O = A.Value.Get();
-			if (!O || O == this || O->bAtSpot || O->bDead) continue;
+			if (!O || O == this || O->bAtSpot || O->bOnChair || O->bDead) continue;
 			const FVector Q = P - O->GetActorLocation();
 			const double S = Q.SizeSquared2D();
 			if (S < 4900 && S > 1 && FMath::Abs(Q.Z) < 120)
@@ -742,6 +964,8 @@ void ATCNpc::LeaveSpot()
 			Home->Release(Spot, this);
 		}
 	}
+	if (bOnChair && !bDead) SetActorLocation(ChairFrom);
+	bChair = bOnChair = false;
 	Spot = INDEX_NONE;
 	bAtSpot = false;
 	if (!bDead) Activity = NAME_None;
@@ -804,7 +1028,7 @@ void ATCNpc::DoSpot(float Dt, FTCPerson& P)
 	{
 	case ETCTask::Work:
 	{
-		const float Eff = (.55f + P.Skill * .9f) * FMath::GetMappedRangeValueClamped(FVector2f(10, 60), FVector2f(.35f, 1.f), P.Sanity) * FMath::GetMappedRangeValueClamped(FVector2f(0, 30), FVector2f(.4f, 1.f), P.Energy);
+		const float Eff = (P.Drive > 0.f ? 1.2f : 1.f) * (.55f + P.Skill * .9f) * FMath::GetMappedRangeValueClamped(FVector2f(10, 60), FVector2f(.35f, 1.f), P.Sanity) * FMath::GetMappedRangeValueClamped(FVector2f(0, 30), FVector2f(.4f, 1.f), P.Energy);
 		if (P.Role == ETCRole::Engineer && S.Type == ETCSpot::Bench)
 		{
 			const FTCRoom* R = Home->Rooms.FindByPredicate([&](const FTCRoom& Q) { return Q.Id == S.Room; });
@@ -872,13 +1096,14 @@ void ATCNpc::PlanRoutine()
 		Say(TEXT("I can't get into that lab. Maybe that's for the best."), 4.f);
 	}
 	const bool bTireless = Sup && Sup->S.Has(ETCMod::Metabolism);
+	const bool bOff = GS->Hours < P->OffUntil;                           // a day off, granted by a Director
 	if (P->Health < 48 && GoToSpot(ETCTask::Heal, [](const FTCSpotDef& S) { return S.Type == ETCSpot::Patient; }, 12.f)) return;
 	const bool bCanEat = Home->Stock[ETCRes::Food] > 0 || Home->Stock[ETCRes::Water] > 0;
 	const bool bMeal = (H > 6.4f && H < 8.6f) || (H > 11.8f && H < 13.6f) || (H > 18.f && H < 20.5f);
 	if (bCanEat && (P->Food < 34 || P->Water < 34 || (bMeal && P->Food < 78)) && GoToSpot(ETCTask::Eat, [](const FTCSpotDef& S) { return S.Type == ETCSpot::Eat; }, .7f)) return;
-	if (!bTireless && (ShouldSleep(P->Id, R, H) || P->Energy < 9) && GoToSpot(ETCTask::Sleep, [&](const FTCSpotDef& S) { return S.Type == ETCSpot::Bed && (TC::IsCombatRole(R) ? true : S.RoomType != ETCRoom::Barracks); }, 7.5f)) return;
+	if (!bTireless && (ShouldSleep(P->Id, R, H) || P->Energy < 9 || (bOff && P->Energy < 60)) && GoToSpot(ETCTask::Sleep, [&](const FTCSpotDef& S) { return S.Type == ETCSpot::Bed && (TC::IsCombatRole(R) ? true : S.RoomType != ETCRoom::Barracks); }, 7.5f)) return;
 	if (P->Sanity < 34 && GoToSpot(ETCTask::Relax, [](const FTCSpotDef& S) { return S.Type == ETCSpot::Client || S.Type == ETCSpot::Relax; }, 2.f)) return;
-	if (bTireless || ShouldWork(P->Id, R, H) || P->OrderRoom != ETCRoom::None)
+	if (!bOff && (bTireless || ShouldWork(P->Id, R, H) || P->OrderRoom != ETCRoom::None))
 	{
 		const ETCRoom Only = P->OrderRoom;
 		auto Job = [&](TFunctionRef<bool(const FTCSpotDef&)> F, float Stay) { return GoToSpot(ETCTask::Work, [&](const FTCSpotDef& S) { return (Only == ETCRoom::None || S.RoomType == Only) && F(S); }, Stay); };
@@ -1013,7 +1238,7 @@ bool ATCNpc::Combat(float Dt, FTCPerson& P)
 		}
 		if (Dmg > 0.f)
 		{
-			Dmg *= (bVet ? 1.2f : 1.f) * (GS->HasTech(TEXT("wpn_ap")) ? 1.25f : 1.f) * (P.Role == ETCRole::Supersoldier ? (GS->HasTech(TEXT("sup_titan")) ? 3.2f : 2.f) : 1.f);
+			Dmg *= (bVet ? 1.2f : 1.f) * (GS->HasTech(TEXT("wpn_ap")) ? 1.25f : 1.f) * (P.Role == ETCRole::Supersoldier ? (GS->HasTech(TEXT("sup_titan")) ? 3.2f : 2.f) : 1.f) * (Home && Home->IsHQ() ? 1.f + .25f * TCDuty::Focus(this, ETCTheme::Defense) : 1.f);
 			const int32 KillsWas = GS->Kills;
 			TM->Damage(I, Dmg, Eye, this, bHead ? TCDmg_Head : 0);
 			if (GS->Kills > KillsWas)
@@ -1070,7 +1295,7 @@ void ATCNpc::Think(float Dt)
 		if (FVector::DistSquared(TalkTo->GetActorLocation(), At) > FMath::Square(600.f)) EndTalk();
 		else
 		{
-			if (!bAtSpot) Activity = SanityPct < 35 ? TEXT("CrossArms") : TEXT("Talk");
+			if (!bAtSpot && !bOnChair) Activity = SanityPct < 35 ? TEXT("CrossArms") : TEXT("Talk");
 			return;
 		}
 	}
@@ -1148,6 +1373,30 @@ void ATCNpc::Think(float Dt)
 		}
 		else { WantSpeed = 330.f; return; }
 	}
+	// ---- a problem only a Director can solve
+	if (bAsks)
+	{
+		ATCCharacter* To = Asking.Get();
+		if (!To || P->Squad || P->Order != ETCTask::Idle) EndVisit();
+		else
+		{
+			if (Spot != INDEX_NONE) LeaveSpot();
+			Task = ETCTask::Talk;
+			// in front of the desk, or a few steps away
+			const FVector Floor = To->GetActorLocation() - FVector(0, 0, 88);
+			const FVector G = To->Sit.b ? Floor + FRotator(0, To->Sit.Yaw, 0).Vector() * 225.0 : Floor;
+			const float D = FVector::Dist2D(G, At), Dz = FMath::Abs(G.Z - At.Z), Near = To->Sit.b ? 95.f : 200.f;
+			if (D > Near + 25.f || Dz > 170.f) { Activity = NAME_None; MoveTo(G, Near * .8f, D > 1100.f || Dz > 170.f ? 330.f : 200.f); }
+			else
+			{
+				StopMove();
+				Regard = To->GetActorLocation();
+				bRegard = true;
+				Activity = SanityPct < 40 ? TEXT("CrossArms") : TEXT("Clipboard");
+			}
+			return;
+		}
+	}
 	// ---- personal orders
 	if (P->Order == ETCTask::Follow)
 	{
@@ -1167,6 +1416,24 @@ void ATCNpc::Think(float Dt)
 	if (P->Order == ETCTask::Hold || P->Order == ETCTask::Guard)
 	{
 		Task = P->Order;
+		if (bChair)
+		{
+			// a chair at the table is kept for them, unless a Director was faster
+			const double Off = FVector::Dist2D(P->OrderAt, At);
+			const bool bLevel = FMath::Abs(P->OrderAt.Z - At.Z) < 150.0;
+			if (bOnChair) { ActLeft -= .4f; if (ActLeft <= 0.f && !P->Squad) OrderFree(); return; }
+			if (TCSeats::Taken(GetWorld(), ChairAt, false)) bChair = false;
+			else if (bLevel && (Off < 60.0 || (Off < 220.0 && Arrived())))
+			{
+				StopMove();
+				ChairFrom = At;
+				bOnChair = true;
+				SetActorLocationAndRotation(FVector(ChairAt.X, ChairAt.Y, At.Z), FRotator(0, ChairYaw, 0));
+				Activity = ActClip;
+				return;
+			}
+			else { MoveTo(P->OrderAt, 35.f, Off > 500.0 ? 330.f : 170.f); return; }
+		}
 		if (FVector::Dist2D(P->OrderAt, At) > 110.f) MoveTo(P->OrderAt, 60.f, FVector::Dist2D(P->OrderAt, At) > 900 ? 330.f : 180.f);
 		else
 		{
@@ -1242,8 +1509,51 @@ void ATCNpc::Think(float Dt)
 		return;
 	}
 	// ---- repairs come before the routine
+	if (P->Role == ETCRole::Doctor && P->Health > 35 && Home->IsHQ() && !Home->bAlarm)
+	{
+		// whoever still lies there after the fight, once nobody else is on the way
+		ATCNpc* Best = nullptr;
+		double BD = FMath::Square(15000.0);
+		for (const TWeakObjectPtr<ATCNpc>& Q : GS->Npcs)
+		{
+			if (!Q.IsValid() || !Q->bFallen || Q->bDead || Q->CarriedBy || Q->Home != Home || Q->FellFor < 25.f) continue;
+			const double D = FVector::DistSquared(Q->GetActorLocation(), At);
+			if (D < BD) { BD = D; Best = Q.Get(); }
+		}
+		if (Best)
+		{
+			if (Task != ETCTask::Repair) { LeaveSpot(); Task = ETCTask::Repair; HelpT = 0.f; }
+			if (BD < FMath::Square(150.0))
+			{
+				StopMove();
+				Regard = Best->GetActorLocation();
+				bRegard = true;
+				Activity = TEXT("Treat");
+				HelpT += .4f;
+				if (HelpT > 6.f) { HelpT = 0.f; Best->GetUp(22.f); Best->Say(TEXT("I can walk. I think I can walk."), 3.5f); Replan(); }
+			}
+			else { Activity = NAME_None; MoveTo(Best->GetActorLocation(), 90.f, 380.f); }
+			return;
+		}
+		if (Task == ETCTask::Repair) { Activity = NAME_None; Replan(); }
+	}
 	if (P->Role == ETCRole::Engineer && P->Health > 35)
 	{
+		const UTCDuty* Duty = Home->IsHQ() ? UTCDuty::Get(this) : nullptr;
+		if (ATCTroubleSpot* X = Duty ? Duty->JobFor(this) : nullptr)
+		{
+			if (Task != ETCTask::Repair) { LeaveSpot(); Task = ETCTask::Repair; }
+			if (FVector::Dist2D(X->Stand, At) < 120.f && FMath::Abs(X->Stand.Z - At.Z) < 170.f)
+			{
+				StopMove();
+				Regard = X->Heart();
+				bRegard = true;
+				Activity = TEXT("Repair");
+				X->Work(.4f / 55.f, nullptr);
+			}
+			else { Activity = NAME_None; MoveTo(X->Stand, 55.f, 400.f); }
+			return;
+		}
 		FVector RAt;
 		uint32 Edge;
 		if (Home->FindRepair(RAt, Edge) && (PersonId % 2 == 0 || Home->Broken.Num() > 3))
@@ -1344,6 +1654,7 @@ void ATCNpc::Tick(float Dt)
 			}
 			if (DeadFor > 60.f) Destroy();
 		}
+		else if (bFallen) TickFallen(Dt);
 		else if (FTCPerson* P = Data())
 		{
 			Needs(Dt, *P);
@@ -1390,6 +1701,7 @@ void ATCNpc::Tick(float Dt)
 			}
 			else
 			{
+				if (bOnChair && (bFight || P->Order != ETCTask::Hold)) LeaveSpot();
 				if (ThinkIn <= 0.f && !bSupMoved)
 				{
 					ThinkIn = TC::Rnd(.3f, .5f);
@@ -1416,11 +1728,13 @@ void ATCNpc::Tick(float Dt)
 				else
 				{
 					if (bAtSpot) { if (Home && Home->Spots.IsValidIndex(Spot) && SpotSerial == Home->PlanSerial) DoSpot(Dt, *P); Vel = FVector::ZeroVector; }
+					else if (bOnChair) Vel = FVector::ZeroVector;
 					else StepMove(Dt);
-					if (!bAtSpot && Arrived())
+					if (!bAtSpot && !bOnChair && Arrived())
 					{
 						if (TalkTo.IsValid()) Face((TalkTo->GetActorLocation() - GetActorLocation()).Rotation().Yaw, Dt);
 						else if (SquadId && bHasPost && !bAiming) Face(Post.X, Dt, 200.f);
+						else if (bRegard && !bAiming && (bAsks || P->Order == ETCTask::Hold || Task == ETCTask::Repair)) Face((Regard - GetActorLocation()).Rotation().Yaw, Dt, 260.f);
 					}
 				}
 			}
@@ -1447,6 +1761,7 @@ void ATCNpc::Tick(float Dt)
 		PrevShow = ShowP;
 		if (bLimp) { SmoothVel = FVector::ZeroVector; PoseLimp(Dt); }
 	}
+	if (bFallen && CarriedBy) Ride();
 	if (GetNetMode() == NM_DedicatedServer) return;
 
 	// ---- picture
@@ -1470,7 +1785,7 @@ void ATCNpc::Tick(float Dt)
 			const APlayerController* PC = GetWorld()->GetFirstPlayerController();
 			const APawn* Me = PC ? PC->GetPawn() : nullptr;
 			float LY = 0.f, LP = 0.f;
-			if (Me && !bAiming && Activity != TEXT("Sleep") && Activity != TEXT("Wounded"))
+			if (Me && !bAiming && !bFallen && Activity != TEXT("Sleep") && Activity != TEXT("Wounded"))
 			{
 				const FVector D = Me->GetActorLocation() + FVector(0, 0, 60) - (GetActorLocation() + FVector(0, 0, 160));
 				const float Y = FRotator::NormalizeAxis(D.Rotation().Yaw - GetActorRotation().Yaw);
@@ -1637,7 +1952,7 @@ float ATCNpc::FloorAt(const FVector& N, float Z) const
 
 void ATCNpc::RopePull(const FVector& Delta, const FVector& Dir, float Dt)
 {
-	if (bDead || Vehicle || Dt <= 0.f) return;
+	if (bDead || bFallen || Vehicle || Dt <= 0.f) return;
 	RopeTight = .3f;
 	LimpPull = Dir;
 	if (bLimp) { LimpP += Delta; PoseLimp(0.f); return; }
@@ -1652,6 +1967,7 @@ void ATCNpc::RopePull(const FVector& Delta, const FVector& Dir, float Dt)
 		LimpP += Delta;
 		return;
 	}
+	if (Delta.SizeSquared2D() > 9.0 && bOnChair) LeaveSpot();
 	if (Delta.SizeSquared2D() > 9.0 && Spot != INDEX_NONE) { if (Look.Mods || Task == ETCTask::Lab) QuitLab(); LeaveSpot(); }
 	FHitResult H;
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(NpcRope), false, this);

@@ -3,6 +3,7 @@
 #include "TCCatalog.h"
 #include "TCCharacter.h"
 #include "TCCommand.h"
+#include "TCDuty.h"
 #include "TCNpc.h"
 #include "TCOffice.h"
 #include "TCPlayerController.h"
@@ -230,6 +231,13 @@ void STCHud::Vitals(FPen& P, const ATCCharacter* C) const
 void STCHud::Weapon(FPen& P, const ATCCharacter* C) const
 {
 	const FTCWeaponDef* W = C->Weapon();
+	if (C->Carry)
+	{
+		P.Text(FString::Printf(TEXT("Carrying %s"), *C->Carry->PersonName), P.Z.X - 34, P.Z.Y - 102, 14, White, 1.f, true);
+		P.Text(C->Carry->bBound ? FString(TEXT("the bleeding has stopped")) : FString(TEXT("to a bed in the infirmary, quickly")), P.Z.X - 34, P.Z.Y - 78, 11, C->Carry->bBound ? Dim : Warn, 1.f);
+		if (!C->Carry->bBound) P.Meter(P.Z.X - 184, P.Z.Y - 56, 150, 4, C->Carry->BleedPct / 100.f, Bad);
+		return;
+	}
 	if (!W) return;
 	const double R = P.Z.X - 34, Y = P.Z.Y - 98;
 	const FTCSlot* S = C->Slot();
@@ -251,6 +259,7 @@ void STCHud::Weapon(FPen& P, const ATCCharacter* C) const
 		else if (W->Kind == ETCWeaponKind::Rope) H = FString::Printf(TEXT("%s   [%s] change"), ATCRope::Styles()[C->RopeStyle % ATCRope::Styles().Num()].Name, *K.KeyName(TEXT("Melee")));
 		else if (W->Kind == ETCWeaponKind::Scanner) H = TEXT("Hold fire on a Trollge to study it");
 		else if (W->Kind == ETCWeaponKind::Medkit) H = TEXT("Left: treat others   Right: treat yourself");
+		else if (W->Id == TEXT("Wrench")) H = FString::Printf(TEXT("[%s] hold: repair pipes and fuses"), *K.KeyName(TEXT("Use")));
 		if (!H.IsEmpty()) P.Text(H, R, Y + 20, 10, Dim, 1.f);
 	}
 	// the bag, briefly after switching
@@ -286,9 +295,9 @@ void STCHud::Cross(FPen& P, const ATCCharacter* C) const
 			P.Rect(O.X - 1, O.Y - 1, 2, 2, Bad);
 		}
 	}
-	else if (W && !C->Sit.b && !C->bScoped && !C->bDown)
+	else if (W && !C->Sit.b && !C->bScoped && !C->bDown && !C->Carry && C->Busy == ETCHold::None)
 	{
-		const bool bSight = Mode == 0 && C->bAim && W->Kind != ETCWeaponKind::Medkit && !TCIsTool(W->Kind) && W->Kind != ETCWeaponKind::Throw && W->Kind != ETCWeaponKind::Melee && W->Kind != ETCWeaponKind::Designator;
+		const bool bSight = Mode == 0 && C->bAim && W->Kind != ETCWeaponKind::Medkit && W->Kind != ETCWeaponKind::Foam && !TCIsTool(W->Kind) && W->Kind != ETCWeaponKind::Throw && W->Kind != ETCWeaponKind::Melee && W->Kind != ETCWeaponKind::Designator;
 		if (!bSight && Mode != 2)
 		{
 			const FLinearColor Cc(1, 1, 1, .8f), Sh(0, 0, 0, .5f);
@@ -306,6 +315,28 @@ void STCHud::Cross(FPen& P, const ATCCharacter* C) const
 			}
 		}
 		if (W->Kind == ETCWeaponKind::Scanner && C->ScanT > 0) { P.Arc(O, 26, -HALF_PI, -HALF_PI + 6.2832 * C->ScanT, Accent, 3); P.Text(TEXT("SCANNING"), O.X, O.Y + 36, 10, Accent, .5f, true); }
+		if (W->Kind == ETCWeaponKind::Capture && Mode != 2)
+		{
+			const ATCTrollgeManager* TM = ATCTrollgeManager::Get(C);
+			const ATCOffice* Of = Owner->Home();
+			const int32 I = C->NetFoe && TM ? TM->IndexOf(C->NetFoe) : INDEX_NONE;
+			FVector2D S;
+			if (I != INDEX_NONE && Owner->ProjectWorldLocationToScreen(TM->AimPoint(I), S, false))
+			{
+				// corners around the one the net goes for
+				S /= P.G.GetAccumulatedLayoutTransform().GetScale();
+				const double D = FVector::Dist(TM->AimPoint(I), Owner->PlayerCameraManager->GetCameraLocation());
+				const double H = FMath::Clamp(105.0 / FMath::Max(100.0, D) * P.Z.X * .5 / FMath::Tan(FMath::DegreesToRadians(Owner->PlayerCameraManager->GetFOVAngle() * .5)), 12.0, 420.0), Wd = H * .55, Ln = FMath::Max(6.0, H * .22);
+				const FLinearColor Col = C->bNetOk ? Accent : Warn;
+				for (int32 k = 0; k < 4; ++k)
+				{
+					const double X = k & 1 ? 1 : -1, Y = k & 2 ? 1 : -1;
+					P.Lines({S + FVector2D(X * Wd, Y * (H - Ln)), S + FVector2D(X * Wd, Y * H), S + FVector2D(X * (Wd - Ln), Y * H)}, Col, 2.2f);
+				}
+				P.Text(C->NetSay, S.X, S.Y + H + 8, 12, Col, .5f, true);
+			}
+			if (Of) P.Text(Of->Stats.Cells ? FString::Printf(TEXT("%d of %d cells taken"), Of->Specimens.Num(), Of->Stats.Cells) : FString(TEXT("No containment cell: put one up, or order a Containment room")), P.Z.X - 34, P.Z.Y - 126, 11, Of->Stats.Cells > Of->Specimens.Num() ? Dim : Warn, 1.f);
+		}
 		if (W->Kind == ETCWeaponKind::Designator)
 		{
 			static const TCHAR* N[] = {TEXT("Move to"), TEXT("Attack-move"), TEXT("Charge"), TEXT("Defend here"), TEXT("Follow me"), TEXT("Hold"), TEXT("Artillery barrage"), TEXT("Orbital lance"), TEXT("Tactical missile"), TEXT("Singularity")};
@@ -343,6 +374,13 @@ void STCHud::Cross(FPen& P, const ATCCharacter* C) const
 		FLinearColor Col = Bad;
 		Col.A = 1.f - Ht / 1.1f;
 		P.Arc(O, 120, Yaw - .32, Yaw + .32, Col, 7.f);
+	}
+	if (C->Busy != ETCHold::None)
+	{
+		const float V = C->BusyPct / 100.f;
+		P.Arc(O, 30, 0, 6.2832, FLinearColor(0, 0, 0, .55f), 7.f);
+		if (V > .01f) P.Arc(O, 30, -HALF_PI, -HALF_PI + 6.2832 * V, Accent, 5.f);
+		P.Text(FString::Printf(TEXT("%d %%"), C->BusyPct), O.X, O.Y - 9, 12, White, .5f, true);
 	}
 	if (!C->Focus.Text.IsEmpty()) P.Text(C->Focus.Text, O.X, O.Y + (C->Vehicle ? 330 : 96), 14, White, .5f, true);
 }
@@ -385,6 +423,12 @@ void STCHud::Compass(FPen& P, const ATCCharacter* C) const
 		if (!H.bOurs || H.Step < ETCHaulStep::Out || H.Step == ETCHaulStep::Done || (C->Vehicle && C->Vehicle->Haul == H.Id)) continue;
 		if (H.bAttacked || FVector::DistSquared2D(H.At, Me) < FMath::Square(90000.0)) Mark(H.At, H.bAttacked ? Bad : FLinearColor(.95f, .72f, .25f), TEXT("Supply transport"), 1500);
 	}
+	TArray<ATCTroubleSpot*> Tr;
+	UTCDuty::Troubles(C, Tr);
+	for (const ATCTroubleSpot* X : Tr) Mark(X->Heart(), Bad, TCDuty::TroubleName(X->Kind), 300);
+	for (TActorIterator<ATCNpc> It(C->GetWorld()); It; ++It) if (It->bFallen && !It->bDead && !It->CarriedBy) Mark(It->GetActorLocation(), It->bBound ? Warn : Bad, TEXT("Badly hurt"), 300);
+	if (const APlayerState* Ps = C->GetPlayerState()) if (const FTCDirector* Me1 = TCDuty::Find(GS, Ps->GetPlayerName()); Me1 && Me1->Room && !Me1->bMoved && GS->HQ()) if (const FTCRoom* Rm = GS->HQ()->Rooms.FindByPredicate([Me1](const FTCRoom& Q) { return Q.Id == Me1->Room; }))
+		Mark(GS->HQ()->ToWorld(TCPlan::CellCenter(Rm->Floor, Rm->X + Rm->W / 2, Rm->Y + Rm->H / 2)), Accent, Rm->Floor < 0 ? *FString::Printf(TEXT("Your office, basement %d"), -Rm->Floor) : Rm->Floor ? TEXT("Your office, upper floor") : TEXT("Your office, ground floor"), 100);
 	for (const FFeed& F : Feed) if (F.M.Type == ETCAlert::Danger && Now - F.T < 14 && !F.M.Loc.IsZero()) Mark(F.M.Loc, Bad, TEXT("Threat"), 1500);
 }
 
@@ -414,6 +458,26 @@ void STCHud::Status(FPen& P) const
 	Y += 22;
 	const bool bPow = S.PowerRatio > .97f;
 	P.Text(FString::Printf(TEXT("%d people   %s   building %d%%"), S.Pop, bPow ? *FString::Printf(TEXT("power %.0f/%.0f kW"), S.PowerUse, S.PowerMake) : TEXT("POWER SHORTAGE"), int32(S.Condition)), X, Y, 10, bPow && S.Condition > 45 ? Dim : Warn);
+	if (GS->Today.Stage)
+	{
+		Y += 19;
+		P.Text(GS->Today.Stage == 1 ? FString::Printf(TEXT("briefing: %d of %d are at the table"), GS->Today.Here, GS->Today.Called) : FString(TEXT("briefing")), X, Y, 11, Accent, 0, true);
+	}
+	else if (GS->Today.Theme != ETCTheme::None && GS->Hours < GS->Today.Until)
+	{
+		Y += 19;
+		P.Text(FString::Printf(TEXT("today: %s   %s"), *FString(TCDuty::ThemeName(GS->Today.Theme)).ToLower(), *TCDuty::ThemeGain(GS->Today.Theme, GS->Today.Power)), X, Y, 10, Accent);
+	}
+	TArray<ATCTroubleSpot*> Tr;
+	UTCDuty::Troubles(PC, Tr);
+	for (const ATCTroubleSpot* X1 : Tr)
+	{
+		Y += 22;
+		const FString S1 = FString::Printf(TEXT("%s: %s"), *FString(TCDuty::TroubleName(X1->Kind)).ToUpper(), *X1->Where());
+		const FVector2D M1 = P.Measure(S1, 11, true);
+		P.Round(X - 6, Y - 3, M1.X + 12, M1.Y + 6, FLinearColor(.42f, .03f, .01f, .62f + .2f * FMath::Sin(Now * 5)), 4);
+		P.Text(S1, X, Y, 11, White, 0, true);
+	}
 	if (H->bAlarm)
 	{
 		const float A = .55f + .45f * FMath::Sin(Now * 6);
@@ -476,6 +540,38 @@ void STCHud::World(FPen& P, const ATCCharacter* C) const
 	{
 		const ATCNpc* N = *It;
 		if (N->bDead) continue;
+		if (N->bFallen)
+		{
+			// somebody waits for help: seen through every wall
+			FVector2D S0;
+			const FVector At = N->GetActorLocation() + FVector(0, 0, 62);
+			const double Far = FVector::Dist(At, Cam);
+			if (N->CarriedBy || Far > 14000.0 || !Project(At, S0)) continue;
+			const FLinearColor Rd = N->bBound ? Warn : FMath::Lerp(Bad, FLinearColor(1.f, .55f, .5f), .5f + .5f * FMath::Sin(float(Now) * 6.f));
+			P.Round(S0.X - 13, S0.Y - 13, 26, 26, FLinearColor(1, 1, 1, .92f), 6);
+			P.Round(S0.X - 9, S0.Y - 3, 18, 6, Rd, 1.5f);
+			P.Round(S0.X - 3, S0.Y - 9, 6, 18, Rd, 1.5f);
+			P.Text(Far > 900.0 ? FString::Printf(TEXT("%s   %.0f m"), *N->PersonName, Far / 100) : N->PersonName, S0.X, S0.Y + 17, 11, White, .5f, true);
+			if (!N->bBound) P.Meter(S0.X - 30, S0.Y + 35, 60, 4, N->BleedPct / 100.f, Bad);
+			if (!N->Bubble.IsEmpty() && Far < 1700.0)
+			{
+				const FVector2D Mb = P.Measure(N->Bubble, 12);
+				P.Round(S0.X - Mb.X / 2 - 12, S0.Y - 50, Mb.X + 24, 28, FLinearColor(.012f, .017f, .021f, .82f), 9);
+				P.Text(N->Bubble, S0.X, S0.Y - 45, 12, White, .5f, false, false);
+			}
+			continue;
+		}
+		if (N->bAsks && PC->TalkNpc != N)
+		{
+			FVector2D S0;
+			const FVector At = N->GetActorLocation() + FVector(0, 0, 226);
+			if (FVector::DistSquared(At, Cam) < FMath::Square(4500.0) && Project(At, S0))
+			{
+				const double Up = 3.0 * FMath::Sin(Now * 4.0);
+				P.Round(S0.X - 11, S0.Y - 26 + Up, 22, 26, FLinearColor(.98f, .72f, .16f, .95f), 6);
+				P.Text(TEXT("!"), S0.X, S0.Y - 25 + Up, 15, FLinearColor(.03f, .02f, .0f), .5f, true, false);
+			}
+		}
 		const FVector H = N->GetActorLocation() + FVector(0, 0, 198);
 		const double D = FVector::DistSquared(H, Cam);
 		if (D > FMath::Square(2600.0)) continue;
@@ -511,6 +607,17 @@ void STCHud::World(FPen& P, const ATCCharacter* C) const
 		if (*It == C || !It->GetPlayerState()) continue;
 		FVector2D S;
 		if (Project(It->GetActorLocation() + FVector(0, 0, 118), S)) P.Text(It->GetPlayerState()->GetPlayerName() + (It->bDown ? TEXT("  (DOWN)") : TEXT("")), S.X, S.Y - 12, 12, It->bDown ? Bad : Accent, .5f, true);
+	}
+	// what burns, leaks or throws sparks
+	TArray<ATCTroubleSpot*> Tr;
+	UTCDuty::Troubles(PC, Tr);
+	for (const ATCTroubleSpot* X : Tr)
+	{
+		FVector2D S;
+		const double D = FVector::Dist(X->Heart(), Cam);
+		if (!Project(X->Heart() + FVector(0, 0, 70), S)) continue;
+		P.Text(FString::Printf(TEXT("%s   %.0f m"), TCDuty::TroubleName(X->Kind), D / 100), S.X, S.Y - 14, 11, Bad, .5f, true);
+		P.Meter(S.X - 32, S.Y + 5, 64, 4, X->Left / 100.f, Warn);
 	}
 	// missions in the world
 	for (const FTCMission& M : GS->Missions)

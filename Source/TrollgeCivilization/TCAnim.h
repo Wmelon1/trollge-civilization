@@ -83,8 +83,8 @@ private:
 		float Time = 0.f, Rate = 1.f, W = 0.f, Blend = .2f;
 		bool bLoop = true, bUpper = false, bOut = false;
 	};
-	FPlay Act, OldAct, Shot;
-	uint32 ActSerial = 0, ShotSerial = 0;
+	FPlay Act, OldAct, Shot, Up2, OldUp;
+	uint32 ActSerial = 0, ShotSerial = 0, UpSerial = 0;
 	float Phase = 0.f, MoveW = 0.f, JogW = 0.f, AirW = 0.f, IdleTime = 0.f, CrouchW = 0.f, KickNow = 0.f, HandW = 0.f, PitchNow = 0.f, YawNow = 0.f, HeadPitch = 0.f, Breath = 0.f, LowW = 0.f;
 	float DirW[4] = {1, 0, 0, 0};
 	float StanceW[3] = {1, 0, 0};
@@ -111,15 +111,17 @@ public:
 	void SetActivity(FName Clip, bool bLoop = true, float Rate = 1.f, float Blend = .35f);
 	FName Activity() const { return ActName; }
 	void PlayShot(FName Clip, bool bUpper = true, float Rate = 1.f, float Blend = .12f);
+	/** Arms and chest hold this pose while the legs keep walking; NAME_None lets go. */
+	void SetUpper(FName Clip) { if (UpName != Clip) { UpName = Clip; ++UpSerial; } }
 	void Kick(float Amount) { In.Kick = Amount; bKicked = true; }
 
 protected:
 	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override { return new FTCAnimProxy(this); }
 	friend struct FTCAnimProxy;
-	FName ActName, ShotName;
+	FName ActName, ShotName, UpName;
 	bool bActLoop = true, bShotUpper = true, bKicked = false;
 	float ActRate = 1.f, ActBlend = .35f, ShotRate = 1.f, ShotBlend = .12f;
-	uint32 ActSerial = 0, ShotSerial = 0;
+	uint32 ActSerial = 0, ShotSerial = 0, UpSerial = 0;
 };
 
 /** First person arms: both hands are placed directly, elbows follow. */

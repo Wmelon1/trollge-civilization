@@ -53,12 +53,14 @@ namespace TCCat
 		{ auto& D = W(TEXT("Cryo"), TEXT("Cryo Sprayer"), TEXT("Freezes Trollge solid without triggering reformation."), K::Cryo, 3, 900, 220, 3.2f, 4.f, 18); D.Recoil = .1f; D.Sound = TEXT("Cryo"); D.Tech = TEXT("wpn_cryo"); D.Tracer = FLinearColor(.5f, .9f, 1.f); D.Muzzle = .7f; D.AmmoCost = 4; }
 		{ auto& D = W(TEXT("Plasma"), TEXT("Obliterator"), TEXT("Superweapon in rifle form. Leaves nothing to reform."), K::Projectile, 260, 210, 20, 3.4f, .4f, 700); D.Splash = 3.f; D.Speed = 140; D.Recoil = 1.4f; D.Sound = TEXT("Plasma"); D.Tech = TEXT("wpn_plasma"); D.Tracer = FLinearColor(.6f, .2f, 1.f); D.Muzzle = .8f; D.AmmoCost = 10; }
 		{ auto& D = W(TEXT("Frag"), TEXT("Frag Grenades"), TEXT("Cook, throw, take cover."), K::Throw, 190, 70, 1, .9f, 0, 45); D.Splash = 6.5f; D.Speed = 21; D.bAuto = false; D.Sound = TEXT("Throw"); D.bPistolPose = true; D.AmmoCost = 2; D.Muzzle = .1f; }
-		{ auto& D = W(TEXT("Containment"), TEXT("Containment Net Gun"), TEXT("Captures docile and reformed Trollge alive for the lab."), K::Capture, 0, 50, 1, 2.4f, .2f, 60); D.bAuto = false; D.Speed = 55; D.Sound = TEXT("Net"); D.Tech = TEXT("bio_containment"); D.Tracer = FLinearColor(.3f, 1.f, .8f); D.Muzzle = .6f; D.AmmoCost = 2; }
+		{ auto& D = W(TEXT("Containment"), TEXT("Containment Net Gun"), TEXT("Catches docile and reformed Trollge alive, hostile ones only when they are frozen or nearly dead. The net finds what is close to the crosshair. Needs a free containment cell."), K::Capture, 0, 60, 3, 2.f, .1f, 60); D.bAuto = false; D.Speed = 75; D.Sound = TEXT("Net"); D.Tech = TEXT("bio_containment"); D.Tracer = FLinearColor(.3f, 1.f, .8f); D.Muzzle = .6f; D.AmmoCost = 2; }
 		{ auto& D = W(TEXT("Scanner"), TEXT("Field Scanner"), TEXT("Observe a Trollge to earn research data. The rarer the phase, the better."), K::Scanner, 0, 120, 0, 0, 0, 70); D.bPistolPose = true; D.Sound = TEXT("Scan"); D.Tracer = FLinearColor(.2f, 1.f, .9f); D.Muzzle = .15f; }
 		{ auto& D = W(TEXT("Medkit"), TEXT("Trauma Kit"), TEXT("Left click treats someone else, right click treats yourself. Uses medicine."), K::Medkit, 45, 60, 0, 0, 0, 3.f); D.bPistolPose = true; D.bAuto = false; D.Sound = TEXT("Heal"); }
 		{ auto& D = W(TEXT("Designator"), TEXT("Command Designator"), TEXT("Point to order your squad. Alt-fire calls in researched superweapons."), K::Designator, 0, 120, 0, 0, 0, 2500); D.bPistolPose = true; D.bAuto = false; D.ZoomFov = 28; D.Sound = TEXT("Beep"); D.Tracer = FLinearColor(1.f, .2f, .1f); D.Muzzle = .2f; }
 		{ auto& D = W(TEXT("Manipulator"), TEXT("Manipulation Gun"), TEXT("Spawn, grab, rotate and place anything. On the grid or completely free."), K::Manipulator, 0, 240, 0, 0, 0, 60); D.Sound = TEXT("Beep"); D.Tracer = FLinearColor(.15f, .75f, 1.f); D.Muzzle = .55f; }
 		{ auto& D = W(TEXT("RopeGun"), TEXT("Rope Gun"), TEXT("Shoot one end, then the other: ground, walls, objects, vehicles, people, Trollge. The rope holds them together."), K::Rope, 0, 190, 0, 0, 0, 90); D.bAuto = false; D.Sound = TEXT("RopeShot"); D.Tracer = FLinearColor(1.f, .7f, .3f); D.Muzzle = .42f; }
+		{ auto& D = W(TEXT("Extinguisher"), TEXT("Fire Extinguisher"), TEXT("Aim at the heart of the fire and hold the trigger."), K::Foam, 0, 600, 100, 0, 1.f, 6); D.Sound = TEXT("Cryo"); D.Tracer = FLinearColor(.9f, .95f, 1.f); D.Muzzle = .66f; D.Recoil = .08f; D.bBorrowed = true; }
+		{ auto& D = W(TEXT("Wrench"), TEXT("Pipe Wrench"), TEXT("Burst pipes and burnt fuses. Hold the use key in front of them."), K::Melee, 40, 95, 0, 0, 0, 2.4f); D.Sound = TEXT("Swing"); D.bBorrowed = true; }
 		return A;
 	}
 	const FTCWeaponDef* Weapon(FName Id) { return FindIn(Weapons(), Id); }
@@ -203,9 +205,13 @@ namespace TCCat
 		Dec(TEXT("Fur_Armchair"), TEXT("Armchair"), TEXT("For the person who earned it today."), Fu, TEXT("Furniture/SM_Fur_Armchair"), 6, 25, 110, F::Comfort, 0.7f, 0.f);
 		Dec(TEXT("Fur_Couchbed"), TEXT("Sofa Bed"), TEXT("One more person can live here."), Fu, TEXT("Furniture/SM_Fur_Couchbed"), 8, 35, 110, F::Bed, 1.f, 0.f);
 		Dec(TEXT("Fur_HospitalBed"), TEXT("Hospital Bed"), TEXT("Sleep under observation."), Fu, TEXT("Furniture/SM_Fur_HospitalBed"), 12, 60, 140, F::Bed, 1.f, 0.f);
+		Dec(TEXT("Duty_Desk"), TEXT("Director's Desk"), TEXT("Sit down behind it and do the paperwork."), Fu, TEXT("Duty/SM_Duty_Desk"), 24, 240, 240, F::Comfort, 0.6f, 0.f);
+		Dec(TEXT("Duty_Chair"), TEXT("Director's Chair"), TEXT("Turns slowly, for effect."), Fu, TEXT("Duty/SM_Duty_Chair"), 8, 90, 110, F::Comfort, 0.6f, 0.f);
+		Dec(TEXT("Duty_Shelf"), TEXT("Trophy Shelf"), TEXT("In your own office it holds what you are remembered for."), Fu, TEXT("Duty/SM_Duty_Shelf"), 20, 120, 220, F::Comfort, 0.5f, 0.f);
 		Dec(TEXT("Fur_CoffeeTable"), TEXT("Coffee Table"), TEXT("Rings included."), Fu, TEXT("Furniture/SM_Fur_CoffeeTable"), 3, 10, 80, F::Comfort, 0.2f, 0.f);
 		Dec(TEXT("Fur_CafeteriaTable"), TEXT("Cafeteria Table"), TEXT("Eight seats, one conversation."), Fu, TEXT("Furniture/SM_Fur_CafeteriaTable"), 8, 20, 160, F::Comfort, 0.5f, 0.f);
 		Dec(TEXT("Fur_ConferenceTable"), TEXT("Conference Table"), TEXT("This could have been an email."), Fu, TEXT("Furniture/SM_Fur_ConferenceTable"), 14, 60, 240, F::Comfort, 0.4f, 0.f);
+		Dec(TEXT("Fur_ConferenceTableLong"), TEXT("Long Conference Table"), TEXT("This could have been a very long email. Seats twenty-one."), Fu, TEXT("Furniture/SM_Fur_ConferenceTableLong"), 34, 180, 420, F::Comfort, 0.8f, 0.f);
 		Dec(TEXT("Fur_Cubicle"), TEXT("Cubicle"), TEXT("Desk, partition, computer: a workplace."), Fu, TEXT("Furniture/SM_Fur_Cubicle"), 16, 120, 160, F::Computer, 0.7f, -0.8f);
 		Dec(TEXT("Fur_ReceptionDesk"), TEXT("Reception Desk"), TEXT("Please take a number."), Fu, TEXT("Furniture/SM_Fur_ReceptionDesk"), 14, 60, 260, F::None, 0.f, 0.f);
 		Dec(TEXT("Fur_Counter"), TEXT("Kitchen Counter"), TEXT("Food goes further when somebody cooks."), Fu, TEXT("Furniture/SM_Fur_Counter"), 14, 80, 180, F::Kitchen, 0.5f, -1.f);
@@ -334,7 +340,7 @@ namespace TCCat
 			{TEXT("bio_observation"), TEXT("Field Observation"), TEXT("Scanner data is worth 50% more and shows a Trollge's phase and health."), B::Biology, 60, {}},
 			{TEXT("bio_anatomy"), TEXT("Ink Anatomy"), TEXT("Headshots deal 60% more damage for everyone."), B::Biology, 130, {TEXT("bio_observation")}, 2},
 			{TEXT("bio_migration"), TEXT("Migration Patterns"), TEXT("Herds and their headings appear on the map."), B::Biology, 160, {TEXT("bio_observation")}, 2},
-			{TEXT("bio_containment"), TEXT("Containment Protocols"), TEXT("Unlocks the net gun and containment cells. Live specimens boost research."), B::Biology, 220, {TEXT("bio_anatomy")}, 4},
+			{TEXT("bio_containment"), TEXT("Containment Protocols"), TEXT("Unlocks the Containment Net Gun (at any weapon rack) and containment cells. Live specimens boost research and give samples."), B::Biology, 220, {TEXT("bio_anatomy")}, 4},
 			{TEXT("bio_suppress"), TEXT("Reformation Suppressant"), TEXT("35% of killed hostiles stay dead instead of reforming."), B::Biology, 340, {TEXT("bio_containment")}, 8},
 			{TEXT("bio_pheromone"), TEXT("Calming Frequency"), TEXT("Unlocks the calming beacon that keeps docile Trollge docile."), B::Biology, 300, {TEXT("bio_migration")}, 6},
 			{TEXT("bio_hive"), TEXT("Hive Decryption"), TEXT("Raids are predicted hours ahead with their size and target."), B::Biology, 460, {TEXT("bio_pheromone")}, 10},
@@ -442,6 +448,7 @@ namespace TCCat
 			{R::Garage, 3, 3, 14, 60, TEXT("Vehicles are repaired and cheaper to build. Ground floor only."), NAME_None, true, false},
 			{R::Restroom, 1, 1, 8, 20, TEXT("Civilization, defined."), NAME_None, true, false},
 			{R::Radio, 1, 1, 10, 60, TEXT("Radio operators work here."), NAME_None, true, false},
+			{R::Director, 2, 2, 12, 40, TEXT("An office of your own: a desk, your trophies, your name on the door. People come here with their problems."), NAME_None, true, false},
 			{R::Command, 3, 2, 14, 120, TEXT("The war table: missions, squads, superweapons."), NAME_None, true, false},
 			{R::Lobby, 1, 1, 6, 20, TEXT("Entrance hall."), NAME_None, false, false},
 			{R::Stairs, 2, 1, 0, 0, TEXT("Main stairwell and elevator."), NAME_None, false, false},

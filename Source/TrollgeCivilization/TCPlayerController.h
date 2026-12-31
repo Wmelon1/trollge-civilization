@@ -15,7 +15,7 @@ UENUM()
 enum class ETCTab : uint8 { Overview, People, Research, Office, Map, Squads, Missions, Radio, Transports, Vehicles, Log, Count };
 
 UENUM()
-enum class ETCPanel : uint8 { None, Tablet, Spawn, Dialogue, Loadout, Lift, Pause, Chat, Help };
+enum class ETCPanel : uint8 { None, Tablet, Spawn, Dialogue, Loadout, Lift, Pause, Chat, Help, Briefing, Shift };
 
 /** Local input, the user interface, and the requests a Director sends to the server. */
 UCLASS()
@@ -53,6 +53,19 @@ public:
 	ATCOffice* Home() const;
 	FString LastReply;
 	float LastReplyTime = -100.f;
+
+	// ---- work on a chair (see TCDuty)
+	void OpenShift(ETCShift K);
+	ETCShift ShiftKind = ETCShift::None;
+	/** What the last piece of work brought. */
+	FString ShiftSay;
+	float ShiftSayTime = -100.f;
+	int32 ShiftDone = 0;
+	UFUNCTION(Server, Reliable) void ServerShiftOn(ETCShift K);
+	/** One piece of work is done. */
+	UFUNCTION(Server, Reliable) void ServerShift(ETCShift K, uint8 Streak);
+	UFUNCTION(Client, Reliable) void ClientShift(const FString& Text);
+	UFUNCTION(Server, Reliable) void ServerBriefing(ETCTheme T);
 
 	// ---- requests
 	UFUNCTION(Server, Reliable) void ServerTalk(ATCNpc* N, const FString& Text);

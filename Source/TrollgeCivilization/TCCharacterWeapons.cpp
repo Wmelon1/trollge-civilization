@@ -3,6 +3,7 @@
 #include "TCBuildable.h"
 #include "TCCatalog.h"
 #include "TCCommand.h"
+#include "TCDuty.h"
 #include "TCFx.h"
 #include "TCGameState.h"
 #include "TCNpc.h"
@@ -67,7 +68,7 @@ void ATCCharacter::ServerLoadout_Implementation(const TArray<FName>& Ids)
 	for (FName Id : Ids)
 	{
 		const FTCWeaponDef* W = TCCat::Weapon(Id);
-		if (!W || !GS->HasTech(W->Tech) || N.Num() >= 9 || N.ContainsByPredicate([Id](const FTCSlot& S) { return S.Id == Id; })) continue;
+		if (!W || W->bBorrowed || !GS->HasTech(W->Tech) || N.Num() >= 9 || N.ContainsByPredicate([Id](const FTCSlot& S) { return S.Id == Id; })) continue;
 		if (const FTCSlot* Old = Bag.FindByPredicate([Id](const FTCSlot& S) { return S.Id == Id; })) N.Add(*Old);
 		else { FTCSlot S; S.Id = Id; N.Add(S); }
 	}
@@ -112,7 +113,7 @@ void ATCCharacter::ShowWeapon()
 
 void ATCCharacter::Select(int32 I)
 {
-	if (!Bag.IsValidIndex(I) || I == Held || bDown || Vehicle || Sit.b) return;
+	if (!Bag.IsValidIndex(I) || I == Held || bDown || Vehicle || Sit.b || Carry) return;
 	Held = uint8(I);
 	ReloadLeft = 0.f;
 	SwapLeft = .32f;
@@ -125,7 +126,7 @@ void ATCCharacter::Select(int32 I)
 	if (!HasAuthority()) ServerSelect(uint8(I));
 }
 
-void ATCCharacter::ServerSelect_Implementation(uint8 I) { if (Bag.IsValidIndex(I)) { Held = I; ShowWeapon(); } }
+void ATCCharacter::ServerSelect_Implementation(uint8 I) { if (Bag.IsValidIndex(I)) { if (I != Held) ReloadLeft = 0.f; Held = I; ShowWeapon(); } }
 
 void ATCCharacter::Cycle(int32 Dir)
 {
@@ -150,9 +151,25 @@ void ATCCharacter::Reload()
 void ATCCharacter::ServerReload_Implementation()
 {
 	const FTCWeaponDef* W = Weapon();
-	if (!W || ReloadLeft > 0.f) return;
-	ReloadLeft = ReloadMax = W->Reload;
+	if (!W || W->Mag <= 0 || ReloadLeft > 0.f) return;
+	// a little faster than on the player's own screen: the first shots after it must not arrive at an empty magazine
+	ReloadLeft = ReloadMax = W->Reload * .8f;
 	MulticastGesture(0);
+}
+
+/** Rounds from the reserve into the weapon. The player's own computer does it in TickWeapon, the server for everybody who plays on another one. */
+void ATCCharacter::TickReload(float Dt)
+{
+	if (ReloadLeft <= 0.f) return;
+	ReloadLeft -= Dt;
+	if (ReloadLeft > 0.f) return;
+	const FTCWeaponDef* W = Weapon();
+	FTCSlot* S = Slot();
+	if (!W || !S) return;
+	const int32 N = FMath::Min<int32>(W->Mag - S->Mag, S->Spare);
+	if (N <= 0) return;
+	S->Mag += N;
+	S->Spare -= N;
 }
 
 void ATCCharacter::MulticastGesture_Implementation(uint8 Kind) { if (!IsLocallyControlled()) BodyGesture(Kind); }
@@ -206,7 +223,7 @@ void ATCCharacter::SetAlt(bool b)
 		if (W->Kind == ETCWeaponKind::Medkit && FireWait <= 0.f) { FireWait = 1.f; ServerMedkit(this); }
 	}
 	bAlt = b;
-	bAim = b && (!W || !TCIsTool(W->Kind));
+	bAim = b && (!W || (!TCIsTool(W->Kind) && W->Kind != ETCWeaponKind::Foam));
 }
 
 float ATCCharacter::SpreadNow() const
@@ -232,7 +249,7 @@ FVector ATCCharacter::MuzzleTP() const { return GunTP->DoesSocketExist(TEXT("Muz
 
 void ATCCharacter::Melee()
 {
-	if (MeleeLeft > 0.f || Vehicle || Sit.b || bDown || FireWait > 0.f) return;
+	if (MeleeLeft > 0.f || Vehicle || Sit.b || Carry || bDown || FireWait > 0.f) return;
 	MeleeLeft = .52f;
 	FireWait = .6f;
 	++ShotCount;
@@ -290,17 +307,9 @@ void ATCCharacter::TickWeapon(float Dt)
 	const FTCWeaponDef* W = Weapon();
 	FTCSlot* S = Slot();
 	if (!W || !S || Vehicle) return;
-	if (ReloadLeft > 0.f)
-	{
-		ReloadLeft -= Dt;
-		if (ReloadLeft <= 0.f)
-		{
-			const int32 N = FMath::Min<int32>(W->Mag - S->Mag, S->Spare);
-			S->Mag += N;
-			S->Spare -= N;
-		}
-		return;
-	}
+	if (ReloadLeft > 0.f) { TickReload(Dt); return; }
+	// the net gun takes the next cartridge by itself
+	if (W->Kind == ETCWeaponKind::Capture && S->Mag <= 0 && S->Spare > 0 && FireWait <= .7f) { Reload(); return; }
 	const bool bUi = PC() && PC()->UiOpen();
 	if (W->Kind == ETCWeaponKind::Scanner)
 	{
@@ -365,6 +374,7 @@ void ATCCharacter::TickWeapon(float Dt)
 	if (S->Mag <= 0)
 	{
 		if (bFresh) if (UTCFx* Fx = UTCFx::Get(this)) Fx->Play2D(TEXT("Dry"), .5f);
+		if (bFresh && W->Kind == ETCWeaponKind::Foam) ClientNote_Implementation(TEXT("Empty. Full ones hang beside the elevators."), 1);
 		bFresh = false;
 		FireWait = .25f;
 		Reload();
@@ -403,7 +413,15 @@ void ATCCharacter::FireShots(const FTCWeaponDef& W)
 		return;
 	}
 	TArray<FTCShotHit> Hits;
-	if (W.Kind == ETCWeaponKind::Flame || W.Kind == ETCWeaponKind::Cryo)
+	if (W.Kind == ETCWeaponKind::Foam)
+	{
+		FTCShotHit H;
+		FHitResult B;
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(FoamSpray), false, this);
+		H.End = GetWorld()->LineTraceSingleByChannel(B, A, A + F * W.Range * 100, TC::Shot, Q) ? FVector(B.ImpactPoint) : A + F * W.Range * 100;
+		Hits.Add(H);
+	}
+	else if (W.Kind == ETCWeaponKind::Flame || W.Kind == ETCWeaponKind::Cryo)
 	{
 		FTCShotHit H;
 		H.End = A + F * W.Range * 100;
@@ -461,7 +479,7 @@ void ATCCharacter::FireShots(const FTCWeaponDef& W)
 	{
 		for (const FTCShotHit& H : Hits)
 		{
-			if (W.Kind == ETCWeaponKind::Flame || W.Kind == ETCWeaponKind::Cryo) break;
+			if (W.Kind == ETCWeaponKind::Flame || W.Kind == ETCWeaponKind::Cryo || W.Kind == ETCWeaponKind::Foam) break;
 			if (H.Ids.Num()) Fx->Ink(H.End, F, W.Damage > 60 ? 1.8f : .8f);
 			else if (FVector::DistSquared(H.End, A) < FMath::Square(W.Range * 99.f)) Fx->Impact(H.End, H.N, Cast<ATCVehicle>(H.Actor) ? ETCImpact::Metal : Cast<ATCOffice>(H.Actor) ? ETCImpact::Concrete : Cast<ATCBuildable>(H.Actor) ? ETCImpact::Metal : ETCImpact::Dirt, 1.f);
 		}
@@ -482,6 +500,14 @@ void ATCCharacter::ShotFx(const FTCWeaponDef& W, const FVector& M, const TArray<
 		break;
 	case ETCWeaponKind::Cryo:
 		for (int32 i = 0; i < 2; ++i) Fx->Frost(M, (D + FMath::VRand() * .07f) * TC::Rnd(1300.f, 1800.f) + GetVelocity());
+		break;
+	case ETCWeaponKind::Foam:
+		for (int32 i = 0; i < 4; ++i)
+		{
+			FTCParticle P;
+			P.Shape = 2; P.bAdd = false; P.P = M + D * TC::Rnd(0, 30); P.V = (D + FMath::VRand() * .10f) * TC::Rnd(620.f, 980.f) + GetVelocity(); P.Drag = 2.1f; P.Life = P.Max = TC::Rnd(.55f, 1.f); P.S0 = 7.f; P.S1 = TC::Rnd(70.f, 125.f); P.C = FLinearColor(.84f, .88f, .92f); P.Alpha = .30f;
+			Fx->Add(P);
+		}
 		break;
 	case ETCWeaponKind::Beam:
 		if (W.Id == TEXT("Tesla")) for (const FVector_NetQuantize& E : Ends) Fx->Arc(M, E, W.Tracer * 3.f, 3.f);
@@ -528,12 +554,13 @@ void ATCCharacter::ServerShots_Implementation(FName Id, FVector_NetQuantize From
 		if (!S || S->Mag <= 0) return;
 		S->Mag = int16(FMath::Max(0, S->Mag - (W->Rpm > 1500 ? 2 : 1)));
 	}
-	ApplyShots(*W, From, Hits);
+	if (W->Kind == ETCWeaponKind::Foam) { if (UTCDuty* Du = UTCDuty::Get(this); Du && Hits.Num()) Du->Spray(this, From, (FVector(Hits[0].End) - FVector(From)).GetSafeNormal()); }
+	else ApplyShots(*W, From, Hits);
 	TArray<FVector_NetQuantize> Ends;
 	for (const FTCShotHit& H : Hits) Ends.Add(H.End);
 	if (Ends.Num() == 0) Ends.Add(FVector(From) + GetControlRotation().Vector() * 150);
 	MulticastShots(Id, Ends);
-	if (W->Kind != ETCWeaponKind::Melee && FMath::FRand() < .35f) if (ATCTrollgeManager* TM = ATCTrollgeManager::Get(this)) TM->AlertArea(From, W->Sound == TEXT("Sniper") ? 9000.f : 5000.f, this);
+	if (W->Kind != ETCWeaponKind::Melee && W->Kind != ETCWeaponKind::Foam && FMath::FRand() < .35f) if (ATCTrollgeManager* TM = ATCTrollgeManager::Get(this)) TM->AlertArea(From, W->Sound == TEXT("Sniper") ? 9000.f : 5000.f, this);
 }
 
 void ATCCharacter::ApplyShots(const FTCWeaponDef& W, const FVector& From, const TArray<FTCShotHit>& Hits)
@@ -589,10 +616,52 @@ void ATCCharacter::ServerLaunch_Implementation(FName Id, FVector_NetQuantize Fro
 	const ATCProjectile::EKind K = Id == TEXT("GrenadeLauncher") ? ATCProjectile::Grenade : Id == TEXT("RocketLauncher") ? ATCProjectile::Rocket : Id == TEXT("Plasma") ? ATCProjectile::Plasma : Id == TEXT("Containment") ? ATCProjectile::Net : ATCProjectile::Frag;
 	FVector V = FVector(Dir) * W->Speed * 100.f * FMath::Clamp(Charge, .4f, 1.3f);
 	if (K == ATCProjectile::Frag) V += FVector(0, 0, 210) + GetVelocity() * .6f;
+	if (K == ATCProjectile::Net)
+	{
+		// thrown in the arc that ends where its prey will be by then
+		ATCTrollgeManager* TM = ATCTrollgeManager::Get(this);
+		const int32 I = NetTarget(From, Dir);
+		if (I != INDEX_NONE)
+		{
+			const FVector Q = TM->AimPoint(I), Run(TM->Trolls[I].Vel);
+			FVector To = Q;
+			double T = 0.0;
+			for (int32 k = 0; k < 3; ++k) { T = FMath::Max(.02, FVector::Dist(To, From) / (W->Speed * 100.0)); To = Q + FVector(Run.X, Run.Y, 0) * T; }
+			V = (To - FVector(From)) / T + FVector(0, 0, .5 * 420.0 * T);
+		}
+	}
 	ATCProjectile::Launch(GetWorld(), K, From, V, W->Damage, W->Splash * 100, this);
 	if (K == ATCProjectile::Frag && S->Mag <= 0 && S->Spare > 0) { --S->Spare; ++S->Mag; }
 	TArray<FVector_NetQuantize> E = {FVector(From) + FVector(Dir) * 200};
 	MulticastShots(Id, E);
+}
+
+/** The one closest to the crosshair, in reach or a little beyond, with nothing solid in between. */
+int32 ATCCharacter::NetTarget(const FVector& A, const FVector& D) const
+{
+	const ATCTrollgeManager* TM = ATCTrollgeManager::Get(this);
+	const FTCWeaponDef* W = TCCat::Weapon(TEXT("Containment"));
+	if (!TM || !W) return INDEX_NONE;
+	const double Far = W->Range * 135.0;
+	TArray<int32> L;
+	TM->InRadius(A, float(Far), L);
+	TArray<TPair<double, int32>> Near;
+	for (int32 I : L)
+	{
+		if (TM->Trolls[I].Hp <= 0.f) continue;
+		const FVector Q = TM->AimPoint(I) - A;
+		const double X = Q | D, Wide = 105.0 + X * .05;                 // its body, and about three degrees
+		const double Off = X > 50.0 ? (Q - D * X).Size() : 1e9;
+		if (Off < Wide) Near.Add({Off / Wide + X / Far * .4, I});
+	}
+	Near.Sort([](const TPair<double, int32>& X, const TPair<double, int32>& Y) { return X.Key < Y.Key; });
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(NetAim), false, this);
+	for (int32 k = 0; k < FMath::Min(4, Near.Num()); ++k)
+	{
+		FHitResult H;
+		if (!GetWorld()->LineTraceSingleByChannel(H, A, TM->AimPoint(Near[k].Value), TC::Shot, Q)) return Near[k].Value;
+	}
+	return INDEX_NONE;
 }
 
 void ATCCharacter::ServerScan_Implementation(uint32 Id)

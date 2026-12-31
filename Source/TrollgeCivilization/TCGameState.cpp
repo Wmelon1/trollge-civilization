@@ -53,6 +53,8 @@ void ATCGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ATCGameState, RoadRisk);
 	DOREPLIFETIME(ATCGameState, HaulsDone);
 	DOREPLIFETIME(ATCGameState, HaulsLost);
+	DOREPLIFETIME(ATCGameState, Today);
+	DOREPLIFETIME(ATCGameState, Directors);
 	DOREPLIFETIME(ATCGameState, SuperCooldown);
 	DOREPLIFETIME(ATCGameState, Threat);
 }

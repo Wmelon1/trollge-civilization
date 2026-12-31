@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameStateBase.h"
 #include "TCTypes.h"
+#include "TCDuty.h"
 #include "TCGameState.generated.h"
 
 class ATCTrollgeManager;
@@ -256,6 +257,10 @@ public:
 	/** Transports that arrived and that were lost, between all offices. */
 	UPROPERTY(Replicated) int32 HaulsDone = 0;
 	UPROPERTY(Replicated) int32 HaulsLost = 0;
+
+	// ---- Directors at work (TCDuty)
+	UPROPERTY(Replicated) FTCToday Today;
+	UPROPERTY(Replicated) TArray<FTCDirector> Directors;
 
 	/** Hours until each superweapon (index 1..4) is ready again. */
 	UPROPERTY(Replicated) float SuperCooldown[5];

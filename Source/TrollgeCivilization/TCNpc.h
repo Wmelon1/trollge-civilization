@@ -54,7 +54,7 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	// ---- target
-	virtual bool TCIsAlive() const override { return !bDead; }
+	virtual bool TCIsAlive() const override { return !bDead && !bFallen; }
 	virtual bool TCIsHuman() const override { return true; }
 	virtual float TCThreat() const override;
 	virtual void TCDamage(const FTCHit& Hit) override;
@@ -108,6 +108,42 @@ public:
 	void Board(ATCVehicle* V, int32 InSeat);
 	void Unboard(const FVector& At);
 	void Heal(float Amount);
+
+	// ---- too badly hurt to stand (see TCDuty)
+	/** Lies there and bleeds until somebody helps; then it takes a bed in the infirmary. */
+	UPROPERTY(ReplicatedUsing = OnRep_Fallen) bool bFallen = false;
+	/** Bandaged on the spot: time stands still for this person. */
+	UPROPERTY(Replicated) bool bBound = false;
+	/** What is left of the time to save them, percent. */
+	UPROPERTY(Replicated) uint8 BleedPct = 100;
+	UPROPERTY(ReplicatedUsing = OnRep_Carried) TObjectPtr<ATCCharacter> CarriedBy;
+	/** Server. */
+	void FallDown();
+	void PickUp(ATCCharacter* By);
+	void PutDown(const FVector& At, float Yaw);
+	/** Into a bed; false when somebody lies in it already. */
+	bool LieDown(int32 InSpot);
+	/** Back on their feet, still weak. */
+	void GetUp(float Health);
+	/** In a bed of the infirmary, or on the floor, waiting for a bandage. */
+	bool NeedsBandage() const { return !bDead && (bFallen ? !bBound : Task == ETCTask::Heal && Activity == TEXT("Wounded") && HealthPct < 92); }
+	/** Away from a fire or a flood. */
+	void Shy(const FVector& From, bool bFire);
+
+	// ---- people with something to say
+	/** Has a problem and looks for a Director. */
+	UPROPERTY(Replicated) bool bAsks = false;
+	void Visit(ATCCharacter* To);
+	void EndVisit();
+	bool IsTalking() const { return TalkTo.IsValid(); }
+	/** Comes to a meeting: stands there, looks at something, for so many seconds. */
+	/** Be there and listen; on this chair if there is one. */
+	void OrderAttend(const FVector& At, const FVector& Look, FName Clip, float Seconds, const struct FTCSeat* On = nullptr);
+	bool OnChair() const { return bOnChair; }
+	/** What the hands do while listening. */
+	void Gesture(FName Clip) { if (bOnChair && !bDead) Activity = ActClip = Clip; }
+	/** Whoever sits or stands in this room on no particular order goes somewhere else. */
+	void MakeRoom(int32 Room);
 
 	// ---- tied up
 	/** Where a rope holds this person: round the chest. */
@@ -169,6 +205,19 @@ private:
 	UFUNCTION() void OnRep_Move();
 	UFUNCTION() void OnRep_Limp();
 	void GoLimp(bool b);
+	UFUNCTION() void OnRep_Fallen();
+	UFUNCTION() void OnRep_Carried();
+	void TickFallen(float Dt);
+	/** In somebody's arms: every machine works out where that is. */
+	void Ride();
+	float FellFor = 0.f, Bleed = 0.f, MoanWait = 6.f, HelpT = 0.f;
+	TWeakObjectPtr<ATCCharacter> Asking;
+	FVector Regard = FVector::ZeroVector;
+	bool bRegard = false;
+	/** A chair at the meeting table: on the way to it, sitting on it. */
+	bool bChair = false, bOnChair = false;
+	FVector ChairAt = FVector::ZeroVector, ChairFrom = FVector::ZeroVector;
+	float ChairYaw = 0.f;
 	void TickLimp(float Dt);
 	void PoseLimp(float Dt);
 	float FloorAt(const FVector& N, float Z) const;

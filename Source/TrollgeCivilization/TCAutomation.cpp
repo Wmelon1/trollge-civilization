@@ -1,5 +1,10 @@
 #include "TCAutomation.h"
 #include "TrollgeCivilization.h"
+#include "TCCharacter.h"
+#include "TCDuty.h"
+#include "TCGameState.h"
+#include "TCNpc.h"
+#include "EngineUtils.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/World.h"
@@ -29,6 +34,22 @@ void UTCAutomation::OnWorldBeginPlay(UWorld& InWorld)
 	UE_LOG(LogTC, Display, TEXT("TCTEST script %s: %d steps, map %s"), *F, Steps.Num(), *InWorld.GetMapName());
 }
 
+/** Something a script waits for. */
+bool UTCAutomation::Holds(const FString& What) const
+{
+	const ATCGameState* GS = GetWorld()->GetGameState<ATCGameState>();
+	if (!GS) return false;
+	if (What.StartsWith(TEXT("players"))) return GS->PlayerArray.Num() >= FCString::Atoi(*What.Mid(7));
+	if (What == TEXT("brief")) return GS->Today.Stage == 2;
+	TArray<ATCTroubleSpot*> L;
+	UTCDuty::Troubles(this, L);
+	if (What == TEXT("trouble")) return L.Num() > 0;
+	if (What == TEXT("fixed")) return L.Num() == 0;
+	bool bFallen = false, bCarried = false, bAsks = false;
+	for (TActorIterator<ATCNpc> It(GetWorld()); It; ++It) { bFallen |= It->bFallen && !It->bDead; bCarried |= It->CarriedBy != nullptr; bAsks |= It->bAsks; }
+	return What == TEXT("fallen") ? bFallen && !bCarried : What == TEXT("carry") ? bCarried : What == TEXT("helped") ? !bFallen : What == TEXT("asks") && bAsks;
+}
+
 void UTCAutomation::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
@@ -41,6 +62,13 @@ void UTCAutomation::Tick(float DeltaTime)
 	if (Cam && PC->GetViewTarget() != Cam && Cam->ActorHasTag(TEXT("on")))
 	{
 		PC->SetViewTarget(Cam);
+	}
+	if (!Until.IsEmpty())
+	{
+		UntilLeft -= DeltaTime;
+		if (UntilLeft > 0.f && !Holds(Until)) return;
+		UE_LOG(LogTC, Display, TEXT("TCTEST until %s: %s"), *Until, UntilLeft > 0.f ? TEXT("yes") : TEXT("waited in vain"));
+		Until.Reset();
 	}
 	Wait -= DeltaTime;
 	while (Wait <= 0.f && Steps.IsValidIndex(Index))
@@ -70,6 +98,12 @@ void UTCAutomation::Tick(float DeltaTime)
 		if (Op == TEXT("wait"))
 		{
 			Wait = FCString::Atof(*Rest);
+		}
+		else if (Op == TEXT("until") && A.Num() > 0)
+		{
+			Until = A[0];
+			UntilLeft = A.Num() > 1 ? FCString::Atof(*A[1]) : 30.f;
+			return;
 		}
 		else if (Op == TEXT("cam") && A.Num() >= 5)
 		{

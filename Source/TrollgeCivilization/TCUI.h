@@ -102,6 +102,8 @@ private:
 	TSharedRef<SWidget> Pause();
 	TSharedRef<SWidget> Chat();
 	TSharedRef<SWidget> Help();
+	TSharedRef<SWidget> Briefing();
+	TSharedRef<SWidget> ShiftScreen();
 	void SyncPeople();
 	TWeakObjectPtr<ATCPlayerController> Owner;
 	TSharedPtr<SBox> Holder;
@@ -118,6 +120,8 @@ private:
 	int32 MapOffice = INDEX_NONE;
 	bool bSettings = false;
 	TArray<FName> Wanted;
+	/** Somebody clicked a tenth weapon. */
+	bool bBagFull = false;
 	int32 PlanFloor = 0;
 	ETCRoom PlanType = ETCRoom::Dormitory;
 	FString FindText;

@@ -95,7 +95,7 @@ void ATCBuildable::EndPlay(const EEndPlayReason::Type Reason)
 	if (HasAuthority() && Office)
 	{
 		Office->UnregisterObject(this);
-		if (Key && State && Def && Def->Func == ETCFunc::Cell && Office->SpecOut && Reason == EEndPlayReason::Destroyed && Office->Specimens.Num()) { Office->Specimens.Pop(); --Office->SpecOut; }
+		if (State && Def && Def->Func == ETCFunc::Cell && Reason == EEndPlayReason::Destroyed) Office->LoseSpecimen(State - 1);
 	}
 	if (Office) Office->Moved.Remove(this);
 	Super::EndPlay(Reason);
@@ -323,6 +323,7 @@ FString ATCBuildable::Prompt() const
 	case ETCFunc::Superweapon: return TEXT("Superweapon status");
 	case ETCFunc::Comfort: return Id == TEXT("Statue") ? TEXT("Remember them") : TEXT("Relax");
 	case ETCFunc::Campfire: return TEXT("Warm up");
+	case ETCFunc::Cell: return !bPowered ? FString(TEXT("Containment cell: no power")) : State ? FString::Printf(TEXT("Watch the %s Trollge"), *FString(TC::PhaseName(ETCPhase(State - 1))).ToLower()) : FString(TEXT("Containment cell: empty"));
 	case ETCFunc::Speaker: return bOn ? TEXT("Stop the music") : TEXT("Play music");
 	case ETCFunc::Kitchen: return TEXT("Eat something");
 	case ETCFunc::RainCollector: case ETCFunc::Purifier: case ETCFunc::Tank: return TEXT("Drink");
@@ -361,6 +362,7 @@ FString ATCBuildable::Use(ATCCharacter* Who)
 		if (O) O->Stock[ETCRes::Water] -= 1;
 		Who->Water = FMath::Min(100.f, Who->Water + 45);
 		return TEXT("You drink.");
+	case ETCFunc::Cell: return !bPowered ? TEXT("It needs 8 kW. Build generators, solar arrays or batteries.") : State ? TEXT("It is watching you too.") : TEXT("Empty. Catch one with the net gun from the weapon rack.");
 	default:
 		if (!Prompt().IsEmpty()) { bOn = !bOn; ForceNetUpdate(); return bOn ? TEXT("Switched on.") : TEXT("Switched off."); }
 		return FString();

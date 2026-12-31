@@ -12,7 +12,7 @@ static TConstArrayView<FVector> SeatsOf(const FString& Mesh)
 {
 	static const FVector One[] = {{0, 0, 0}}, Arm[] = {{8, 0, 0}}, Couch[] = {{12, -43, 0}, {12, 43, 0}}, Bench[] = {{2, -40, 0}, {2, 40, 0}};
 	static const FVector Long[] = {{-72, -80, 0}, {-72, 0, 0}, {-72, 80, 0}, {72, -80, 180}, {72, 0, 180}, {72, 80, 180}}, Picnic[] = {{-73, -45, 0}, {-73, 45, 0}, {73, -45, 180}, {73, 45, 180}};
-	if (Mesh.EndsWith(TEXT("SM_Fur_Chair")) || Mesh.EndsWith(TEXT("SM_Fur_OfficeChair"))) return One;
+	if (Mesh.EndsWith(TEXT("SM_Fur_Chair")) || Mesh.EndsWith(TEXT("SM_Fur_OfficeChair")) || Mesh.EndsWith(TEXT("SM_Duty_Chair"))) return One;
 	if (Mesh.EndsWith(TEXT("SM_Fur_Armchair"))) return Arm;
 	if (Mesh.EndsWith(TEXT("SM_Obj_Couch"))) return Couch;
 	if (Mesh.EndsWith(TEXT("SM_Obj_Bench"))) return Bench;

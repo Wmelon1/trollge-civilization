@@ -62,6 +62,7 @@ Sirens, red light, civilians run to the bunker, guards and soldiers go to the do
 - **Let the staff decide, or do it yourself.** On the tablet you choose what they may do alone: give people jobs, build rooms, take in survivors, defend, choose research.
 - **Build on the roof and in the yard.** The manipulation gun (**8**) places about 190 different objects: turrets, power, greenhouses, radio towers, furniture, trees, office walls and basic parts in 30 finishes, on a grid or completely free. It also moves every piece of furniture inside the offices: desks, beds, fridges, posters. Walls, doors and stairs stay where they are.
 - **Take a seat.** Look at any chair, armchair, couch or bench and press **E**. Any step gets you up again.
+- **Work with your people.** Take a shift at a desk, in the lab or at the radio, hold the morning briefing, put out fires, carry the wounded to a bed, and decide what people bring to your door. You have an office of your own, too. See [A Director's day](#a-directors-day).
 - **Tie things together.** The rope gun (**9**) shoots a grapple at one thing and then at another: ground, walls, objects, vehicles, people, Trollge. A real rope holds them together. See below.
 - **Grow the building.** Tablet > Office: drag to order rooms, right-click to clear one, make the building wider, and dig as many basement levels as you like. Above ground there are two floors. A room that would shut off another one, or the front door, is refused.
 - **Research** 60 projects in seven branches, up to the Soldier Lab, attack helicopters, the hovership and four superweapons.
@@ -85,7 +86,7 @@ There is no scripted ending. You start with 80 people and a few dozen Trollge, a
 
 - Food and water must not shrink. Order rooms on *Tablet > Office*, make more farmers, and research *Hydroponics* and *Deep Purification*.
 - Watch the power. *Renewables* unlocks wind turbines. Below ground you can add a Power Plant.
-- Survivors only come while there are free beds and enough food: build Dormitories.
+- Survivors only stay while there are free beds and enough food: build Dormitories.
 - Keep Engineers and materials. The building wears down, and raids break walls.
 - Place the first turrets, on the roof for the distance and on the ground for whatever reaches the walls, and make sure the basement has a **Bunker** for everybody.
 - Use the **Field Scanner** on every new Trollge. Rarer phases give much more research, and sometimes an ink sample.
@@ -125,6 +126,28 @@ There is no scripted ending. You start with 80 people and a few dozen Trollge, a
 
 Thirteen roles: Civilian, Researcher, Doctor, Military Director, Civilian Manager, Guard, Soldier, Supersoldier, Engineer, Farmer, Cook, Radio Operator and Counselor. Everyone has a name, a skill, food, water, energy, sanity and health. Change roles on *Tablet > People*, or simply tell somebody. If sanity drops, build a Recreation Room or Counseling.
 
+### A Director's day
+
+| | |
+|---|---|
+| ![The morning briefing](Docs/Screenshots/27_briefing.jpg) | ![Trophies in your own office](Docs/Screenshots/28_trophies.jpg) |
+
+The staff manage without you, but you do these things faster and better.
+
+| | What you do | What it brings |
+|---|---|---|
+| **Take a shift** | Sit down at a desk, at a place in the lab or at the radio console and press **E** once more. Check invoices, find the one sample that differs, or tune in until the static clears. | Money, research, or friends on the radio: better prices, and survivors who come sooner. Every right answer in a row pays 8 % more than the last. |
+| **Morning briefing** | From 5 to 12 at the long table in the Meeting Room, or ask a manager for it. Choose what today is about: money, research, defense, morale or upkeep. The best two managers, military directors, researchers, counselors and engineers take their places: whoever has the most sanity and energy left. Eleven more chairs are for Directors. | A bonus until 20:00, at full strength when all ten are at the table. |
+| **Emergencies** | Something catches fire, a pipe bursts or a fuse box burns out. An extinguisher and a wrench hang beside every elevator. Spray at the heart of the fire, or hold **E** in front of a leak or a fuse box. | With the right tool you need about five seconds, by hand twenty, and the engineers more than a minute. Until then the building, the water or the lights suffer. |
+| **The wounded** | Some of those who would have died lie on the floor instead and have two and a half minutes. Hold **E** to stop the bleeding, press **E** to pick them up, carry them to a bed in the infirmary, and hold **E** again for a bandage. | They live. Doctors only come out for them when the alarm is over. |
+| **People at your door** | Somebody comes to you with a problem: a fight, a day off, a stranger at the gate, a wedding. They have a **!** over their heads. Talk to them and decide. | Some decisions show hours later what they were worth. |
+| **Walking the floor** | Be there: talk to people, sit down with them at lunch. | Whoever met a Director within the last day works better. Whoever has not seen one for two days loses heart. |
+| **Your own office** | Every Director gets one, with a name plate at the door. Move the furniture as you like. Trophies for raids, missions, rescues, catches and work appear on the shelf. | Work at your own desk pays 25 % more, and more people come to you with their problems. |
+
+### Newcomers
+
+One survivor finds the headquarters every two hours, and so does one for every other office with more than 30 people. Groups that follow the signal of your radio come on top of that. They stay only while there is enough food and, at your place, a free bed: *Tablet > Overview* says why somebody was turned away.
+
 ### Resources
 
 Money, food, water, medicine, materials, ammo, power and ink samples. Samples come from kills near the office, scans, captured specimens, missions and trade.
@@ -135,7 +158,7 @@ Money, food, water, medicine, materials, ammo, power and ink samples. Samples co
 |---|---|
 | Living | Dormitory, Cafeteria, Restroom, Recreation, Counseling, Infirmary |
 | Supplies | Storage, Workshop, Hydroponics*, Water Plant*, Power Plant*, Garage |
-| Progress and money | Lab, Server Room (faster research), Open Office, Meeting Room, Radio |
+| Progress and money | Lab, Server Room (faster research), Open Office, Meeting Room (morning briefing), Radio, Director's Office |
 | Defence | Barracks, Armory, Bunker, Command, Containment*, Superweapon Lab*, Soldier Lab* |
 
 \* needs research
@@ -181,6 +204,9 @@ You carry up to nine at once and choose them at a weapon rack.
 - **From the start:** crowbar, pistol, submachine gun, assault rifle, shotgun, grenades
 - **By research:** marksman rifle, machine gun, minigun, grenade launcher, rocket launcher, flamethrower, Tesla projector, cryo sprayer, Gauss rail rifle, Obliterator
 - **Tools:** Field Scanner, Trauma Kit, Command Designator (squad orders and superweapons), Manipulation Gun, Rope Gun, Containment Net Gun (by research)
+- **To borrow:** a fire extinguisher and a pipe wrench beside every elevator. They do not count towards the nine.
+
+With the net gun, the crosshair tells you whether a Trollge can be caught, whether it is close enough, and whether a containment cell is free. The caught one appears in that cell.
 
 ### Vehicles
 
@@ -300,7 +326,7 @@ Good to know:
 | 1-9, mouse wheel | Weapons (seats when in a vehicle) |
 | F5 | View: own eyes, from behind, from the front |
 | Space twice | Sandbox worlds: fly |
-| E | Use, talk, enter |
+| E | Use, talk, enter. Hold: repair, bandage |
 | Tab, M | Director's tablet, map |
 | Q | Spawn menu |
 | G, T, C, X, B | Building: grid on/off, tilt, copy, take apart, loose or frozen |

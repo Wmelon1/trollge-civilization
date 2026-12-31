@@ -92,6 +92,8 @@ enum class ETCRoom : uint8
 	Counseling,
 	Garage,
 	SoldierLab,
+	/** A Director's own office. */
+	Director,
 	Count UMETA(Hidden)
 };
 

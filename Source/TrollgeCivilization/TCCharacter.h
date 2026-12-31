@@ -7,6 +7,7 @@
 #include "TCVehicle.h"
 #include "TCLayout.h"
 #include "TCRope.h"
+#include "TCDuty.h"
 #include "TCCharacter.generated.h"
 
 class UCameraComponent;
@@ -57,8 +58,13 @@ struct FTCSitting
 /** What the crosshair rests on. */
 struct FTCFocus
 {
-	/** 1 a free chair, 2 get up from this one. */
+	/** 1 a free chair, 2 get up from this one, 3 work at it. */
 	uint8 Chair = 0;
+	/** 1 extinguisher, 2 wrench, 4 the briefing table, 5 a free bed, 6 put somebody down, 7 pick somebody up, 8 an office nobody has (see ServerDuty). */
+	uint8 Duty = 0;
+	FVector DutyAt = FVector::ZeroVector;
+	/** What holding the key does (Actor), besides the short press. */
+	ETCHold Hold = ETCHold::None;
 	FVector ChairAt = FVector::ZeroVector;
 	TWeakObjectPtr<AActor> Actor;
 	/** Copy, because the office may rebuild its plan at any moment. */
@@ -68,7 +74,7 @@ struct FTCFocus
 	TWeakObjectPtr<class ATCSoldierLab> Lab;
 	int32 Button = INDEX_NONE;
 	FString Text;
-	bool operator==(const FTCFocus& O) const { return Actor == O.Actor && Use.Type == O.Use.Type && Chair == O.Chair && Text == O.Text; }
+	bool operator==(const FTCFocus& O) const { return Actor == O.Actor && Use.Type == O.Use.Type && Chair == O.Chair && Duty == O.Duty && Text == O.Text; }
 };
 
 /** The build tool: what is selected and how it is being placed. Local to the owning player. */
@@ -226,8 +232,30 @@ public:
 	UFUNCTION(Server, Reliable) void ServerStand();
 	/** Server. bMove: back to where he stood before, otherwise somebody else decides where he goes. */
 	void StandUp(bool bMove = true);
+	/** The work that can be done on this chair. */
+	ETCShift SitWork = ETCShift::None;
 	/** Where he stood before he sat down (server). */
 	FVector StoodAt = FVector::ZeroVector;
+
+	// ---- work (see TCDuty)
+	/** What this Director is doing on the chair. */
+	UPROPERTY(Replicated) ETCShift Shift = ETCShift::None;
+	/** Somebody who cannot walk, in this Director's arms. */
+	UPROPERTY(ReplicatedUsing = OnRep_Carry) TObjectPtr<ATCNpc> Carry;
+	/** Server: the arms are empty again. */
+	void LetGo() { if (!Carry) return; Carry = nullptr; OnRep_Carry(); ForceNetUpdate(); }
+	/** While the use key is held: what, on whom, and how far it is (percent). */
+	UPROPERTY(Replicated) ETCHold Busy = ETCHold::None;
+	UPROPERTY(Replicated) TObjectPtr<AActor> BusyOn;
+	UPROPERTY(Replicated) uint8 BusyPct = 0;
+	bool bUseDown = false;
+	/** The use key went down: a short press uses the thing, holding it works on it. */
+	void UsePress();
+	UFUNCTION(Server, Reliable) void ServerHold(ETCHold Kind, AActor* On);
+	UFUNCTION(Server, Reliable) void ServerDuty(uint8 What, AActor* On, FVector_NetQuantize At);
+	/** Server: a tool from the wall into the hands, and back. */
+	void TakeUp(FName Id);
+	void DropTool(FName Id);
 
 	// ---- vehicles
 	UPROPERTY(ReplicatedUsing = OnRep_Vehicle) TObjectPtr<ATCVehicle> Vehicle;
@@ -282,6 +310,11 @@ public:
 	FString Note;
 	uint8 NoteTone = 0;
 	float NoteTime = -20.f;
+	/** Net gun: the Trollge a shot would go for (index), and what is to be said about it. */
+	int32 NetTarget(const FVector& From, const FVector& Dir) const;
+	uint32 NetFoe = 0;
+	bool bNetOk = false;
+	FString NetSay;
 	/** Field scanner: watched Trollge and progress 0..1. */
 	uint32 ScanId = 0;
 	float ScanT = 0.f;
@@ -299,6 +332,12 @@ private:
 	UFUNCTION() void OnRep_Lamp();
 	UFUNCTION() void OnRep_Vehicle();
 	UFUNCTION() void OnRep_Sit();
+	UFUNCTION() void OnRep_Carry();
+	void TickBusy(float Dt);
+	void TickUse(float Dt);
+	float BusyT = 0.f, UseT = 0.f;
+	bool bUsing = false;
+	TWeakObjectPtr<AActor> UseOn;
 	bool bSat = false;
 	/** 0 standing .. 1 sitting, for the eyes. */
 	float SitT = 0.f, SitCheck = 0.f;
@@ -307,6 +346,7 @@ private:
 	void Fire(float Dt);
 	void FireShots(const FTCWeaponDef& W);
 	void TickWeapon(float Dt);
+	void TickReload(float Dt);
 	void TickView(float Dt);
 	void ThirdPerson(float Dt, int32 Mode, FMinimalViewInfo& Out);
 	void ShowBody(bool bSeen, bool bTooClose);

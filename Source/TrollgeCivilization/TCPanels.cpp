@@ -12,6 +12,7 @@
 #include "TCPlayerController.h"
 #include "TCSave.h"
 #include "TCSettings.h"
+#include "TCShift.h"
 #include "TCStyle.h"
 #include "TCTerrain.h"
 #include "TCTrollge.h"
@@ -88,6 +89,8 @@ void STCRoot::Rebuild()
 	case ETCPanel::Pause: W = Pause(); break;
 	case ETCPanel::Chat: W = Chat(); break;
 	case ETCPanel::Help: W = Help(); break;
+	case ETCPanel::Briefing: W = Briefing(); break;
+	case ETCPanel::Shift: W = ShiftScreen(); break;
 	default: bSettings = false; break;
 	}
 	Holder->SetContent(W);
@@ -198,6 +201,21 @@ TSharedRef<SWidget> STCRoot::TabOverview()
 	Ai->AddSlot().AutoHeight().Padding(0, 0, 0, 7)[Tg(TEXT("Defend when the alarm sounds"), &FTCAutopilot::bDefend, TEXT("Guards and soldiers man the roof and the doors."))];
 	Ai->AddSlot().AutoHeight().Padding(0, 0, 0, 12)[Toggle(TEXT("Choose research projects"), [PC] { return ATCGameState::Get(PC)->bAutoResearch; }, [PC](bool b) { ATCGameState::Get(PC)->bAutoResearch = b; PC->ServerAutoResearch(b); })];
 	Ai->AddSlot().AutoHeight()[HBOX HFILL.Padding(0, 0, 6, 0)[Btn(TEXT("Sound the alarm"), [PC] { PC->ServerAlarm(true); }, &Danger())] HFILL[Btn(TEXT("All clear"), [PC] { PC->ServerAlarm(false); })]];
+
+	// ---- the Directors themselves
+	auto Gs = [PC] { return ATCGameState::Get(PC); };
+	Ai->AddSlot().AutoHeight().Padding(0, 20, 0, 10)[Title(TEXT("Directors"))];
+	Ai->AddSlot().AutoHeight().Padding(0, 0, 0, 6)[SNew(STextBlock).AutoWrapText(true).Font(Font(12)).ColorAndOpacity(White).Text_Lambda([Gs]
+	{
+		const FTCToday& D = Gs()->Today;
+		return FText::FromString(D.Stage ? FString::Printf(TEXT("Briefing: %d of %d are at the table."), D.Here, D.Called) : D.Theme != ETCTheme::None && Gs()->Hours < D.Until ? FString::Printf(TEXT("Today is about %s: %s until 20:00."), *FString(TCDuty::ThemeName(D.Theme)).ToLower(), *TCDuty::ThemeGain(D.Theme, D.Power)) : FString(TEXT("No plan for today. Briefings: 5 to 12, at the table in the Meeting Room, or ask a manager.")));
+	})];
+	Ai->AddSlot().AutoHeight().Padding(0, 0, 0, 6)[SNew(STextBlock).AutoWrapText(true).Font(Font(12)).ColorAndOpacity_Lambda([Gs] { return FSlateColor(Gs()->Today.Met < 40 ? Warn : White); }).Text_Lambda([Gs] { return FText::FromString(FString::Printf(TEXT("%d %% of the staff met a Director within the last day. They work better for it."), Gs()->Today.Met)); })];
+	Ai->AddSlot().AutoHeight()[SNew(STextBlock).AutoWrapText(true).Font(Font(12)).ColorAndOpacity_Lambda([O] { return FSlateColor(O() && O()->Stats.Drip ? Warn : White); }).Text_Lambda([O]
+	{
+		static const TCHAR* const L[] = {TEXT("Newcomers: one every 2 hours, and whoever follows the signal."), TEXT("Newcomers are turned away: no free bed."), TEXT("Newcomers are turned away: not enough food."), TEXT("Newcomers are not let in."), TEXT("Newcomers: the office is full.")};
+		return FText::FromString(O() ? L[FMath::Min<int32>(O()->Stats.Drip, 4)] : TEXT(""));
+	})];
 
 	TSharedRef<SVerticalBox> War = VBOX;
 	War->AddSlot().AutoHeight().Padding(0, 0, 0, 10)[Title(TEXT("Outside"))];
@@ -352,6 +370,7 @@ FLinearColor STCPlanView::RoomColor(ETCRoom T)
 	case ETCRoom::Lab: case ETCRoom::ServerRoom: return FLinearColor(.08f, .30f, .46f);
 	case ETCRoom::Containment: case ETCRoom::SuperweaponLab: return FLinearColor(.30f, .10f, .42f);
 	case ETCRoom::SoldierLab: return FLinearColor(.05f, .42f, .46f);
+	case ETCRoom::Director: return FLinearColor(.44f, .30f, .07f);
 	case ETCRoom::Infirmary: case ETCRoom::Counseling: return FLinearColor(.42f, .12f, .20f);
 	case ETCRoom::Cafeteria: case ETCRoom::Hydroponics: return FLinearColor(.12f, .34f, .12f);
 	case ETCRoom::Barracks: case ETCRoom::Armory: case ETCRoom::Bunker: return FLinearColor(.24f, .27f, .10f);
@@ -434,6 +453,12 @@ int32 STCPlanView::OnPaint(const FPaintArgs& Args, const FGeometry& G, const FSl
 		{
 			const FSlateFontInfo F = Font(R.W * K > 86 ? 10 : 8, true);
 			FString N = R.Type == ETCRoom::Stairs ? TEXT("Core") : TC::RoomName(R.Type);
+			if (R.Type == ETCRoom::Director)
+			{
+				const ATCGameState* Gs = ATCGameState::Get(Owner.Get());
+				const FTCDirector* Who = Gs ? Gs->Directors.FindByPredicate([&](const FTCDirector& X) { return X.Room == R.Id; }) : nullptr;
+				N = Who ? Who->Name : FString(TEXT("Free office"));
+			}
 			const FVector2D Tz = M->Measure(N, F);
 			if (Tz.X > R.W * K - 6) N = N.Left(FMath::Max(1, int32(N.Len() * (R.W * K - 8) / Tz.X)));
 			const FVector2D T2 = M->Measure(N, F);
@@ -1099,6 +1124,7 @@ TSharedRef<SWidget> STCRoot::Loadout()
 	TSharedRef<SWrapBox> G = SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(9, 9));
 	for (const FTCWeaponDef& D : TCCat::Weapons())
 	{
+		if (D.bBorrowed) continue;
 		const FName Id = D.Id;
 		const bool bT = GS->HasTech(D.Tech);
 		const FTCTechDef* T = TCCat::Tech(D.Tech);
@@ -1107,7 +1133,7 @@ TSharedRef<SWidget> STCRoot::Loadout()
 			SNew(SBox).WidthOverride(236)
 			[
 				SNew(SButton).ButtonStyle(&Button()).IsFocusable(false).ContentPadding(FMargin(0)).IsEnabled(bT).ToolTipText(FText::FromString(D.Desc))
-				.OnClicked_Lambda([this, Id] { Sound(); if (Wanted.Contains(Id)) Wanted.Remove(Id); else if (Wanted.Num() < 9) Wanted.Add(Id); return FReply::Handled(); })
+				.OnClicked_Lambda([this, Id] { const bool bFull = !Wanted.Contains(Id) && Wanted.Num() >= 9; Sound(bFull ? TEXT("Deny") : TEXT("Click")); bBagFull = bFull; if (Wanted.Contains(Id)) Wanted.Remove(Id); else if (!bFull) Wanted.Add(Id); return FReply::Handled(); })
 				[
 					VBOX
 					VAUTO.HAlign(HAlign_Center)[SNew(SBox).WidthOverride(200).HeightOverride(82)[SNew(SImage).Image(Icon(Id)).ColorAndOpacity(bT ? FLinearColor::White : FLinearColor(.2f, .22f, .25f, .7f))]]
@@ -1124,12 +1150,82 @@ TSharedRef<SWidget> STCRoot::Loadout()
 			SNew(SBorder).BorderImage(Box(Panel, 12.f, Line, 1.5f)).Padding(20)
 			[
 				VBOX
-				VAUTO[HBOX HFILL[Text(TEXT("Your loadout"), 22, White, true)] HAUTO.Padding(0, 0, 14, 0)[Live([this] { return FString::Printf(TEXT("%d of 9 chosen"), Wanted.Num()); }, 13, Accent, true)] HAUTO.Padding(0, 0, 8, 0)[Btn(TEXT("Take these"), [this, PC] { if (ATCCharacter* C = PC->Me()) C->ServerLoadout(Wanted); PC->Close(); }, &Primary(), 13)] HAUTO[Btn(TEXT("Cancel"), [PC] { PC->Close(); }, nullptr, 13)]]
+				VAUTO[HBOX HFILL[Text(TEXT("Your loadout"), 22, White, true)] HAUTO.Padding(0, 0, 14, 0)[LiveColor([this] { return bBagFull ? FString(TEXT("Nine is all you can carry. Click one of the numbered ones to leave it here.")) : FString::Printf(TEXT("%d of 9 chosen"), Wanted.Num()); }, [this] { return bBagFull ? Warn : Accent; }, 13, true)] HAUTO.Padding(0, 0, 8, 0)[Btn(TEXT("Take these"), [this, PC] { if (ATCCharacter* C = PC->Me()) C->ServerLoadout(Wanted); PC->Close(); }, &Primary(), 13)] HAUTO[Btn(TEXT("Cancel"), [PC] { PC->Close(); }, nullptr, 13)]]
 				VAUTO.Padding(0, 5, 0, 12)[Text(TEXT("Click in the order you want them on the number keys. Ammunition comes from the stockpile."), 12, Dim)]
 				VFILL[SNew(SScrollBox) + SScrollBox::Slot()[G]]
 			]
 		]
 	];
+}
+
+// ================================================================== the morning briefing, and work on a chair
+TSharedRef<SWidget> STCRoot::Briefing()
+{
+	ATCPlayerController* PC = Owner.Get();
+	static const TCHAR* const Say[] = {TEXT(""), TEXT("Managers and staff hunt every open invoice."), TEXT("The labs get whatever they ask for."), TEXT("Double watch at the doors, clean rifles, fresh plates."), TEXT("A good day, for once. Everybody feels it."), TEXT("Engineers build, repair and produce more.")};
+	static const FLinearColor Col[] = {FLinearColor::White, {.98f, .80f, .25f}, {.35f, .65f, .98f}, {.98f, .38f, .24f}, {.72f, .55f, .98f}, {.98f, .58f, .16f}};
+	TSharedRef<SHorizontalBox> H = HBOX;
+	for (int32 i = 1; i < int32(ETCTheme::Count); ++i)
+	{
+		const ETCTheme T = ETCTheme(i);
+		H->AddSlot().FillWidth(1.f).Padding(i > 1 ? 10 : 0, 0, 0, 0)
+		[
+			SNew(SButton).ButtonStyle(&Button()).IsFocusable(false).ContentPadding(FMargin(6, 8))
+			.OnClicked_Lambda([PC, T] { Sound(); PC->ServerBriefing(T); PC->Close(); return FReply::Handled(); })
+			[
+				SNew(SBox).HeightOverride(190)
+				[
+					VBOX
+					VAUTO[SNew(SBox).HeightOverride(5)[SNew(SBorder).BorderImage(Box(Col[i], 2.f))]]
+					VAUTO.Padding(0, 14, 0, 8)[Text(TCDuty::ThemeName(T), 20, White, true)]
+					VAUTO.Padding(0, 0, 0, 10)[Text(TCDuty::ThemeGain(T, 1.f), 13, Col[i], true, true)]
+					VAUTO[Text(Say[i], 12, Dim, false, true)]
+				]
+			]
+		];
+	}
+	// who would come right now
+	TSharedRef<SHorizontalBox> Crew = HBOX;
+	for (int32 i = 0; i < 5; ++i)
+	{
+		TSharedRef<SVerticalBox> V = VBOX;
+		V->AddSlot().AutoHeight().Padding(0, 0, 0, 5)[Text(FString(TC::RoleName(TCDuty::Team[i])).ToUpper(), 10, Accent, true)];
+		for (int32 k = 0; k < 2; ++k)
+		{
+			auto Who = [PC, i, k]() -> const FTCPerson* { const FTCPerson* L[10]; TCDuty::BestTeam(PC->PeopleView, L, [](const FTCPerson&) { return true; }); return L[i * 2 + k]; };
+			V->AddSlot().AutoHeight().Padding(0, 0, 0, 4)
+			[
+				VBOX
+				VAUTO[SNew(STextBlock).Font(Font(13)).ColorAndOpacity_Lambda([Who] { return FSlateColor(Who() ? White : Warn); }).Text_Lambda([Who, PC] { const FTCPerson* P = Who(); return FText::FromString(P ? P->Name : PC->PeopleView.Num() ? FString(TEXT("nobody")) : FString(TEXT("..."))); })]
+				VAUTO[SNew(STextBlock).Font(Font(11)).ColorAndOpacity(Dim).Text_Lambda([Who] { const FTCPerson* P = Who(); return FText::FromString(P ? FString::Printf(TEXT("sanity %.0f   energy %.0f"), P->Sanity, P->Energy) : FString(TEXT("no second one is free"))); })]
+			];
+		}
+		Crew->AddSlot().FillWidth(1.f).Padding(i ? 10 : 0, 0, 0, 0)[Framed(V, Card, 12)];
+	}
+	return SNew(SBorder).BorderImage(White1()).BorderBackgroundColor(FLinearColor(0, 0, 0, .5f)).HAlign(HAlign_Center).VAlign(VAlign_Center)
+	[
+		SNew(SBox).WidthOverride(1240)
+		[
+			SNew(SBorder).BorderImage(Box(Panel, 12.f, Line, 1.5f)).Padding(24)
+			[
+				VBOX
+				VAUTO[HBOX HFILL[Text(TEXT("What is today about?"), 24, White, true)] HAUTO[Btn(TEXT("Not now"), [PC] { PC->Close(); }, &Ghost(), 12)]]
+				VAUTO.Padding(0, 6, 0, 18)[Text(TEXT("The best two of every kind come to the table: whoever has the most sanity and energy left. With all ten it works at full strength, until 20:00."), 13, Dim, false, true)]
+				VAUTO[H]
+				VAUTO.Padding(0, 18, 0, 8)[Text(TEXT("At the table"), 15, White, true)]
+				VAUTO[Crew]
+			]
+		]
+	];
+}
+
+TSharedRef<SWidget> STCRoot::ShiftScreen()
+{
+	ATCPlayerController* PC = Owner.Get();
+	TSharedRef<STCShift> S = SNew(STCShift, PC, PC->ShiftKind);
+	Focus = S;
+	return SNew(SBorder).BorderImage(White1()).BorderBackgroundColor(FLinearColor(0, 0, 0, .35f)).HAlign(HAlign_Center).VAlign(VAlign_Center)
+	[SNew(SBox).WidthOverride(1120).HeightOverride(640)[S]];
 }
 
 TSharedRef<SWidget> STCRoot::Lift()
@@ -1178,7 +1274,7 @@ TSharedRef<SWidget> STCRoot::Help()
 	for (const FString& G : Order) { if (i++ % 2 == 0) { Col = VBOX; H->AddSlot().FillWidth(1.f).Padding(i > 1 ? 22 : 0, 0, 0, 0)[Col.ToSharedRef()]; } Col->AddSlot().AutoHeight().Padding(0, 0, 0, 20)[Groups[G].ToSharedRef()]; }
 	return SNew(SBorder).BorderImage(White1()).BorderBackgroundColor(FLinearColor(0, 0, 0, .5f)).HAlign(HAlign_Center).VAlign(VAlign_Center)
 	[SNew(SBox).WidthOverride(1240)[SNew(SBorder).BorderImage(Box(Panel, 12.f, Line, 1.5f)).Padding(24)[VBOX VAUTO.Padding(0, 0, 0, 18)[HBOX HFILL[Text(TEXT("Controls"), 22, White, true)] HAUTO[Btn(TEXT("Close"), [PC] { PC->Close(); }, nullptr, 12)]] VAUTO[H]
-		VAUTO[Text(TEXT("1-9 and the mouse wheel change weapons. In vehicles 1-9 change seats. Rope gun: fire at two things to tie them together, aim button winds in, reload cuts. F3 shows performance. Keys can be changed in Settings."), 12, Dim, false, true)]]]];
+		VAUTO[Text(TEXT("Hold the use key to repair, to stop a bleeding and to put a bandage on. 1-9 and the mouse wheel change weapons. In vehicles 1-9 change seats. Rope gun: fire at two things to tie them together, aim button winds in, reload cuts. F3 shows performance. Keys can be changed in Settings."), 12, Dim, false, true)]]]];
 }
 
 TSharedRef<SWidget> STCRoot::Pause()

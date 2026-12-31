@@ -161,6 +161,8 @@ public:
 	void Remove(int32 Index);
 	/** Removes it alive (containment). */
 	bool Capture(int32 Index);
+	/** Can a net hold this one? Say: why not. Also true on other computers. */
+	bool CanCatch(int32 Index, FString& Say) const;
 	void SeedPopulation(int32 Docile, int32 Hostile);
 	void StartRaid(int32 Office, int32 Size, float Bearing = -1.f);
 	void AlertArea(const FVector& P, float Radius, AActor* Cause);

@@ -3,6 +3,7 @@
 #include "TCBuildable.h"
 #include "TCCatalog.h"
 #include "TCCommand.h"
+#include "TCDuty.h"
 #include "TCFx.h"
 #include "TCGameState.h"
 #include "TCLab.h"
@@ -162,6 +163,11 @@ void ATCCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ATCCharacter, Vehicle);
 	DOREPLIFETIME(ATCCharacter, Seat);
 	DOREPLIFETIME(ATCCharacter, Sit);
+	DOREPLIFETIME(ATCCharacter, Shift);
+	DOREPLIFETIME(ATCCharacter, Carry);
+	DOREPLIFETIME(ATCCharacter, Busy);
+	DOREPLIFETIME_CONDITION(ATCCharacter, BusyOn, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(ATCCharacter, BusyPct, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(ATCCharacter, Handed, COND_OwnerOnly);
 }
 
@@ -192,6 +198,7 @@ void ATCCharacter::BeginPlay()
 void ATCCharacter::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (HasAuthority() && Vehicle) Vehicle->Leave(this);
+	if (HasAuthority() && IsValid(Carry)) Carry->PutDown(GetActorLocation(), GetActorRotation().Yaw);
 	if (HasAuthority() && IsValid(Handed) && Handed->bHeld) { Handed->bHeld = false; Handed->SetLoose(false); }        // left the game with a desk in the beam
 	Super::EndPlay(Reason);
 }
@@ -275,6 +282,8 @@ void ATCCharacter::GoDown()
 	DownLeft = bCare ? 12.f : 22.f;
 	if (Vehicle) Vehicle->Leave(this);
 	StandUp();
+	if (IsValid(Carry)) Carry->PutDown(GetActorLocation(), GetActorRotation().Yaw);
+	Busy = ETCHold::None;
 	OnRep_Down();
 	GS->Alert(ETCAlert::Danger, FString::Printf(TEXT("%s is down! %s"), GetPlayerState() ? *GetPlayerState()->GetPlayerName() : TEXT("A Director"), bCare ? TEXT("The medics are on their way.") : TEXT("There is no doctor left to help.")), GetActorLocation());
 }
@@ -435,15 +444,18 @@ void ATCCharacter::Tick(float Dt)
 			TCSeats::Near(this, Sit.P, 25.0, L);
 			if (!L.Num()) StandUp();
 		}
+		if (Carry && !IsValid(Carry)) LetGo();
+		TickBusy(Dt);
 	}
 	const ATCGameState* GS = ATCGameState::Get(this);
 	const bool bLocal = IsLocallyControlled();
+	if (HasAuthority() && !bLocal) { if (bDown || Vehicle || Sit.b) ReloadLeft = 0.f; else TickReload(Dt); }
 	UCharacterMovementComponent* M = GetCharacterMovement();
 	const float Exo = GS && GS->HasTech(TEXT("sup_exo")) ? 1.18f : 1.f;
 	const float Tired = Energy < 12 ? .85f : 1.f;
 	const FTCWeaponDef* W = Weapon();
 	const float Heavy = W && (W->Id == TEXT("Minigun") || W->Id == TEXT("RocketLauncher")) ? .84f : 1.f;
-	M->MaxWalkSpeed = (bSprint && !bAim ? 640.f : bAim ? 210.f : 370.f) * Exo * Tired * Heavy;
+	M->MaxWalkSpeed = Busy != ETCHold::None ? 40.f : (Carry ? 260.f : bSprint && !bAim ? 640.f : bAim ? 210.f : 370.f) * Exo * Tired * Heavy;
 	M->MaxFlySpeed = bSprint ? 3400.f : bAim ? 420.f : 1150.f;
 	if (bFly) TickFly();
 	M->JumpZVelocity = GS && GS->HasTech(TEXT("sup_exo")) ? 640.f : 460.f;
@@ -452,11 +464,15 @@ void ATCCharacter::Tick(float Dt)
 		if (Sit.b) TickFocus();
 		else if (!bDown)
 		{
-			TickWeapon(Dt);
+			if (!Carry && Busy == ETCHold::None) TickWeapon(Dt);
 			TickFocus();
-			TickBuild(Dt);
-			TickRope(Dt);
+			if (!Carry)
+			{
+				TickBuild(Dt);
+				TickRope(Dt);
+			}
 		}
+		TickUse(Dt);
 		TickVehicle(Dt);
 		const bool bRun = bSprint && M->Velocity.SizeSquared2D() > 90000.f && !Vehicle && !bFly;
 		Stamina = FMath::Clamp(Stamina + (bRun ? -11.f : 17.f) * Dt, 0.f, 100.f);
@@ -481,8 +497,9 @@ void ATCCharacter::Tick(float Dt)
 		A->In.Low = GetWorld()->GetTimeSeconds() < ReadyUntil ? 0.f : 1.f;
 		const FRotator Head = (GetBaseAimRotation() - GetActorRotation()).GetNormalized();
 		A->In.LookYaw = Sit.b && FMath::Abs(Head.Yaw) < 115.f ? FMath::Clamp(float(Head.Yaw), -72.f, 72.f) : 0.f;
-		A->In.Stance = W && !Vehicle && !Sit.b ? (W->bPistolPose || W->Kind == ETCWeaponKind::Melee ? ETCStance::Pistol : ETCStance::Rifle) : ETCStance::Unarmed;
-		if (!bDown) A->SetActivity(Vehicle ? (Seat == 0 ? FName(TEXT("Drive")) : Vehicle->GunsOf(Seat).Num() ? FName(TEXT("Gunner")) : FName(TEXT("SitIdle"))) : Sit.b ? FName(TEXT("SitIdle")) : NAME_None);
+		A->In.Stance = W && !Vehicle && !Sit.b && !Carry ? (W->bPistolPose || W->Kind == ETCWeaponKind::Melee ? ETCStance::Pistol : ETCStance::Rifle) : ETCStance::Unarmed;
+		if (!bDown) A->SetActivity(Vehicle ? (Seat == 0 ? FName(TEXT("Drive")) : Vehicle->GunsOf(Seat).Num() ? FName(TEXT("Gunner")) : FName(TEXT("SitIdle"))) : Sit.b ? FName(Shift == ETCShift::Radio ? TEXT("Radio") : Shift != ETCShift::None ? TEXT("SitType") : TEXT("SitIdle")) : Busy == ETCHold::Repair ? FName(TEXT("Repair")) : Busy == ETCHold::Bandage ? FName(TEXT("Treat")) : NAME_None);
+		A->SetUpper(Carry && !bDown ? FName(TEXT("Carry")) : NAME_None);
 	}
 }
 
@@ -535,17 +552,18 @@ void ATCCharacter::TickView(float Dt)
 
 	// ---- weapon placement in camera space
 	const FTCWeaponDef* W = Weapon();
-	const bool bUse = W && !Vehicle && !Sit.b && !bDown && !(PC() && PC()->Panel == ETCPanel::Tablet);
+	const bool bUse = W && !Vehicle && !Sit.b && !Carry && !bDown && !(PC() && PC()->Panel == ETCPanel::Tablet);
 	const bool bShow = bUse && ViewMode() == 0;
 	if (Arms->IsVisible() != bShow) { Arms->SetVisibility(bShow); GunFP->SetVisibility(bShow); }
 	if (!bUse) { bScoped = false; return; }
 	const bool bPistol = W->bPistolPose;
 	const bool bMelee = W->Kind == ETCWeaponKind::Melee;
-	const bool bWantAim = bAim && !bSprint && ReloadLeft <= 0.f && SwapLeft <= 0.f && !TCIsTool(W->Kind) && !bMelee && W->Kind != ETCWeaponKind::Medkit && W->Kind != ETCWeaponKind::Throw;
+	const bool bFix = Busy == ETCHold::Repair && W->Id == TEXT("Wrench");
+	const bool bWantAim = bAim && !bSprint && ReloadLeft <= 0.f && SwapLeft <= 0.f && !TCIsTool(W->Kind) && W->Kind != ETCWeaponKind::Foam && !bMelee && W->Kind != ETCWeaponKind::Medkit && W->Kind != ETCWeaponKind::Throw;
 	AimT = FMath::FInterpTo(AimT, bWantAim ? 1.f : 0.f, Dt, W->Id == TEXT("Sniper") || W->Id == TEXT("LMG") ? 9.f : 14.f);
 	SprintT = FMath::FInterpTo(SprintT, bSprint && Sp > 300 && bGround && !bTrigger && ReloadLeft <= 0 ? 1.f : 0.f, Dt, 9.f);
 	SwapT = FMath::FInterpTo(SwapT, SwapLeft > 0.f ? 1.f : 0.f, Dt, 16.f);
-	LowerT = FMath::FInterpTo(LowerT, PC() && PC()->UiOpen() ? 1.f : 0.f, Dt, 10.f);
+	LowerT = FMath::FInterpTo(LowerT, (PC() && PC()->UiOpen()) || (Busy != ETCHold::None && !bFix) ? 1.f : 0.f, Dt, 10.f);
 
 	const UStaticMesh* GM = GunFP->GetStaticMesh();
 	auto Sock = [GM](const TCHAR* N, const FVector& E) { const UStaticMeshSocket* S = GM ? GM->FindSocket(N) : nullptr; return S ? S->RelativeLocation : E; };
@@ -557,7 +575,16 @@ void ATCCharacter::TickView(float Dt)
 	else if (W->Id == TEXT("RocketLauncher")) Hip = FVector(28, 15, -14);
 	else if (W->Kind == ETCWeaponKind::Manipulator) Hip = FVector(38, 13, -20);
 	else if (W->Kind == ETCWeaponKind::Rope) Hip = FVector(41, 16, -31);
+	else if (W->Kind == ETCWeaponKind::Foam) Hip = FVector(33, 15, -31);
+	else if (W->Id == TEXT("Wrench")) { Hip = FVector(44, 19, -24); HipR = FRotator(-55, -8, -6); }
 	else if (bMelee) { Hip = FVector(45, 17, -15); HipR = FRotator(-24, -28, -8); }
+	if (bFix)
+	{
+		// the jaw on the pipe: pull, let go, pull
+		const float Q = FMath::Frac(GetWorld()->GetTimeSeconds() * 1.1f), S = Q < .6f ? FMath::SmoothStep(0.f, 1.f, Q / .6f) : 1.f - FMath::SmoothStep(0.f, 1.f, (Q - .6f) / .4f);
+		HipR = FRotator(-16, 0, -34.f - 34.f * S);
+		Hip = FVector(71, 1, -4) - HipR.RotateVector(FVector(0, 0, 39));
+	}
 	else if (W->Kind == ETCWeaponKind::Throw) { Hip = FVector(44, 11, -10.5); HipR = FRotator(10, -20, 0); }
 	else if (W->Kind == ETCWeaponKind::Medkit) { Hip = FVector(47, 8, -13); }
 	const FVector Ads = FVector(bPistol ? 46.f : 25.f, 0, 0) - EyeS;
@@ -896,8 +923,10 @@ void ATCCharacter::TickFocus()
 		~FLast()
 		{
 			if (!b || !C->Focus.Text.IsEmpty()) return;
-			C->Focus.Chair = 2;
-			C->Focus.Text = FString::Printf(TEXT("[%s] Stand up"), *UTCSettings::Get().KeyName(TEXT("Use")));
+			const bool bWork = C->SitWork != ETCShift::None;
+			static const TCHAR* const Job[] = {TEXT("Stand up"), TEXT("Do the paperwork   (any step gets you up)"), TEXT("Look through the samples   (any step gets you up)"), TEXT("Search the radio   (any step gets you up)")};
+			C->Focus.Chair = bWork ? 3 : 2;
+			C->Focus.Text = FString::Printf(TEXT("[%s] %s"), *UTCSettings::Get().KeyName(TEXT("Use")), Job[int32(C->SitWork) & 3]);
 		}
 	} Last{this, bGetUp};
 	FocusWait -= GetWorld()->GetDeltaSeconds();
@@ -905,9 +934,41 @@ void ATCCharacter::TickFocus()
 	FocusWait = .06f;
 	FTCFocus F;
 	const FString E = UTCSettings::Get().KeyName(TEXT("Use"));
+	NetFoe = 0;
+	if (const FTCWeaponDef* W = Weapon(); W && W->Kind == ETCWeaponKind::Capture && !Vehicle && !Sit.b)
+	{
+		// what a net would catch, before it is shot
+		const ATCTrollgeManager* TM = ATCTrollgeManager::Get(this);
+		const ATCGameState* GS = ATCGameState::Get(this);
+		const ATCOffice* O = GS ? GS->HQ() : nullptr;
+		const int32 I = NetTarget(AimFrom(), AimDir());
+		const int32 Room = O ? O->Stats.Cells - O->Specimens.Num() : 0;
+		bNetOk = false;
+		if (I != INDEX_NONE)
+		{
+			const FTCTroll& T = TM->Trolls[I];
+			const float M = FVector::Dist(TM->AimPoint(I), GetActorLocation()) / 100.f;
+			FString Why;
+			bNetOk = TM->CanCatch(I, Why);
+			if (bNetOk && M > W->Range) { bNetOk = false; Why = TEXT("too far"); }
+			if (bNetOk && Room <= 0) { bNetOk = false; Why = O && O->Stats.Cells ? TEXT("every cell is taken") : TEXT("no containment cell yet"); }
+			NetFoe = T.Id;
+			NetSay = FString::Printf(TEXT("%s   %.0f m   %s"), TC::PhaseName(T.Phase), M, bNetOk ? TEXT("can be caught") : *Why);
+		}
+	}
 	if (Vehicle)
 	{
 		F.Text = FString::Printf(TEXT("[%s] Leave %s"), *E, Vehicle->Def ? Vehicle->Def->Name : TEXT("vehicle"));
+		Focus = F;
+		return;
+	}
+	if (Carry)
+	{
+		FVector Bed;
+		const bool bBed = TCDuty::FreeBed(this, Bed);
+		F.Duty = bBed ? 5 : 6;
+		F.DutyAt = Bed;
+		F.Text = bBed ? FString::Printf(TEXT("[%s] Lay %s on the bed"), *E, *Carry->PersonName) : FString::Printf(TEXT("[%s] Put %s down"), *E, *Carry->PersonName);
 		Focus = F;
 		return;
 	}
@@ -934,6 +995,68 @@ void ATCCharacter::TickFocus()
 		}
 		L->Hover = INDEX_NONE;
 	}
+	UTCDuty* Du = UTCDuty::Get(this);
+	const double Far = b ? double(H.Distance) : 330.0;
+	const FName InHand = Weapon() ? Weapon()->Id : NAME_None;
+	const bool bBuilder = Weapon() && Weapon()->Kind == ETCWeaponKind::Manipulator;
+	if (!Sit.b && !bDown)
+	{
+		// whoever stands in the way does not matter when somebody or something needs help
+		const double Past = Cast<ATCNpc>(On) || Cast<ATCCharacter>(On) ? 330.0 : Far;
+		// something that burns, leaks or throws sparks
+		TArray<ATCTroubleSpot*> Bad3;
+		UTCDuty::Troubles(this, Bad3);
+		for (ATCTroubleSpot* X : Bad3)
+		{
+			const FVector C = X->Heart();
+			const double Along = (C - A) | D;
+			if (Along < 0.0 || Along > 330.0 || Along > Past + 70.0 || FMath::PointDistToLine(C, D, A) > (X->Kind == ETCTrouble::Fire ? 75.0 : 55.0)) continue;
+			const bool bTool = InHand == X->Tool();
+			F.Actor = X;
+			if (X->Kind == ETCTrouble::Fire && bTool) F.Text = FString::Printf(TEXT("[%s] Hold: spray at the heart of the fire"), *UTCSettings::Get().KeyName(TEXT("Fire")));
+			else
+			{
+				F.Hold = ETCHold::Repair;
+				F.Text = FString::Printf(TEXT("[%s] Hold: %s"), *E, X->Kind == ETCTrouble::Fire ? TEXT("beat out the flames   (faster: the extinguisher beside the elevator)") : X->Kind == ETCTrouble::Pipe ? (bTool ? TEXT("tighten the pipe") : TEXT("press it shut with your hands   (faster: the wrench beside the elevator)"))
+					: bTool ? TEXT("change the fuses") : TEXT("change the fuses by hand   (faster: the wrench beside the elevator)"));
+			}
+			Focus = F;
+			return;
+		}
+		// somebody who cannot get up, or lies in a bed with a wound (the bed is in front of them)
+		ATCNpc* Low = nullptr;
+		double Least = 46.0;
+		for (TActorIterator<ATCNpc> It(GetWorld()); It; ++It)
+		{
+			if (It->bDead || It->CarriedBy || !Reach(It->GetActorLocation(), 340.f)) continue;
+			if (!It->bFallen && !(It->Activity == TEXT("Wounded") && It->NeedsBandage())) continue;
+			const FVector P0 = It->GetActorLocation() + FVector(0, 0, 16), W0 = It->GetActorForwardVector();
+			FVector Q0, Q1;
+			FMath::SegmentDistToSegmentSafe(A, A + D * FMath::Min(Past + (It->bFallen ? 40.0 : 95.0), 330.0), P0 - W0 * 85.0, P0 + W0 * 70.0, Q0, Q1);
+			if (const double Off = FVector::Dist(Q0, Q1); Off < Least) { Least = Off; Low = *It; }
+		}
+		if (Low)
+		{
+			F.Actor = Low;
+			F.Duty = Low->bFallen ? 7 : 0;
+			F.Hold = Low->NeedsBandage() ? ETCHold::Bandage : ETCHold::None;
+			F.Text = Low->bFallen ? FString::Printf(TEXT("[%s] Pick up %s%s"), *E, *Low->PersonName, F.Hold != ETCHold::None ? TEXT("   (hold: stop the bleeding)") : TEXT("")) : FString::Printf(TEXT("[%s] Talk to %s   (hold: bandage)"), *E, *Low->PersonName);
+			Focus = F;
+			return;
+		}
+		// tools on the wall
+		if (const int32 T = bBuilder ? 0 : TCDuty::ToolAt(HQ, A, D, Far))
+		{
+			const FName Id = T == 1 ? FName(TEXT("Extinguisher")) : FName(TEXT("Wrench"));
+			const FTCSlot* S = Bag.FindByPredicate([Id](const FTCSlot& Q1) { return Q1.Id == Id; });
+			F.Duty = uint8(T);
+			F.Text = FString::Printf(TEXT("[%s] %s"), *E, InHand == Id && S && (T == 2 || S->Mag >= 100) ? (T == 1 ? TEXT("Hang the extinguisher back") : TEXT("Put the wrench back")) : InHand == Id ? TEXT("Take a full one") : T == 1 ? TEXT("Take the fire extinguisher") : TEXT("Take the wrench"));
+			Focus = F;
+			return;
+		}
+	}
+	// work comes before the screen in front of the chair (the tablet shows the same pages), people come before work
+	if (Sit.b && SitWork != ETCShift::None && !Cast<ATCNpc>(On) && !Cast<ATCCharacter>(On)) { Focus = F; return; }
 	// a chair, unless somebody is in the way
 	FTCSeat Chair;
 	if (!Sit.b && !bDown && !bFly && !Cast<ATCNpc>(On) && !Cast<ATCVehicle>(On) && !Cast<ATCLoot>(On) && !(Weapon() && Weapon()->Kind == ETCWeaponKind::Manipulator)
@@ -945,7 +1068,7 @@ void ATCCharacter::TickFocus()
 		Focus = F;
 		return;
 	}
-	if (ATCNpc* N = Cast<ATCNpc>(On)) { if (!N->bDead) { F.Actor = N; F.Text = FString::Printf(TEXT("[%s] Talk to %s, %s"), *E, *N->PersonName, TC::RoleName(N->Look.Role)); } }
+	if (ATCNpc* N = Cast<ATCNpc>(On)) { if (!N->bDead) { F.Actor = N; F.Text = FString::Printf(TEXT("[%s] %s to %s, %s"), *E, N->bAsks ? TEXT("Listen") : TEXT("Talk"), *N->PersonName, TC::RoleName(N->Look.Role)); if (N->NeedsBandage() && !Sit.b) { F.Hold = ETCHold::Bandage; F.Text += TEXT("   (hold: bandage)"); } } }
 	else if (ATCVehicle* V = Cast<ATCVehicle>(On)) { if (V->Hp > 0 || !HasAuthority()) { F.Actor = V; F.Text = FString::Printf(TEXT("[%s] Enter %s (%d/%d)%s"), *E, V->Def ? V->Def->Name : TEXT("vehicle"), V->NumRiders(), V->Seats.Num(), *VehicleNote(V)); } }
 	else if (ATCLoot* L = Cast<ATCLoot>(On)) { F.Actor = L; F.Text = FString::Printf(TEXT("[%s] Take: %s"), *E, *L->Describe()); }
 	else if (ATCCharacter* C = Cast<ATCCharacter>(On)) { if (C->bDown) { F.Actor = C; F.Text = FString::Printf(TEXT("[%s] Help up"), *E); } }
@@ -962,6 +1085,35 @@ void ATCCharacter::TickFocus()
 		}
 		const FString Pr = B->Prompt();
 		if (!Pr.IsEmpty() && !(Weapon() && Weapon()->Kind == ETCWeaponKind::Manipulator)) { F.Actor = B; F.Text = FString::Printf(TEXT("[%s] %s"), *E, *Pr); }
+	}
+	// the table where the day is planned
+	if (F.Text.IsEmpty() && HQ && HQ->IsHQ() && b && !bBuilder)
+	{
+		const FTCRoom* Rm = HQ->RoomAt(P);
+		FTransform X;
+		double Half = 0.0;
+		if (Rm && Rm->Type == ETCRoom::Meeting && TCDuty::TableNear(HQ, P, 420.0, X, Half))
+		{
+			const FVector Q1 = X.InverseTransformPosition(P);
+			FString Why;
+			if (FMath::Abs(Q1.X) < Half + 12.0 && FMath::Abs(Q1.Y) < 100.0 && Q1.Z > 20.0 && Q1.Z < 130.0)
+			{
+				if (UTCDuty::BriefingOpen(this, Why)) { F.Duty = 4; F.Text = FString::Printf(TEXT("[%s] Hold the morning briefing"), *E); }
+				else if (!Sit.b) F.Text = Why;
+				Focus = F;
+				return;
+			}
+		}
+	}
+	if (F.Text.IsEmpty() && Du && !bBuilder)
+	{
+		if (const UTCDuty::FInfo* I = Du->InfoAt(A, D, FMath::Min(Far, 300.0)))
+		{
+			if (I->Text.IsEmpty()) { F.Duty = 8; F.DutyAt = FVector(I->Room, 0, 0); F.Text = FString::Printf(TEXT("[%s] Make this your office"), *E); }
+			else F.Text = I->Text;
+			Focus = F;
+			return;
+		}
 	}
 	if (F.Text.IsEmpty())
 	{
@@ -999,6 +1151,10 @@ void ATCCharacter::Interact()
 	if (Vehicle) { ServerUseActor(Vehicle); return; }
 	if (Focus.Chair == 1) { ServerSit(Focus.ChairAt); return; }
 	if (Focus.Chair == 2) { ServerStand(); return; }
+	if (Focus.Chair == 3) { C->OpenShift(SitWork); return; }
+	if (Focus.Duty == 4) { C->Open(ETCPanel::Briefing); return; }
+	if (Focus.Duty) { ServerDuty(Focus.Duty, Focus.Actor.Get(), Focus.DutyAt); return; }
+	if (Cast<ATCTroubleSpot>(Focus.Actor.Get())) { ClientNote_Implementation(TEXT("Keep the key pressed."), 0); return; }
 	if (Focus.Lab.IsValid()) { ServerLabPress(Focus.Lab.Get(), uint8(Focus.Button)); return; }
 	if (ATCNpc* N = Cast<ATCNpc>(Focus.Actor.Get())) { C->OpenDialogue(N); return; }
 	if (ATCBuildable* B = Cast<ATCBuildable>(Focus.Actor.Get()))
@@ -1031,6 +1187,166 @@ void ATCCharacter::Interact()
 		default: ServerUseSpot(Focus.Office.Get(), uint8(Focus.Use.Type), Focus.Office->ToWorld(Focus.Use.P)); return;
 		}
 	}
+}
+
+void ATCCharacter::UsePress()
+{
+	if (Focus.Hold == ETCHold::None || !Focus.Actor.IsValid() || Vehicle || bDown) { Interact(); return; }
+	bUsing = true;
+	UseT = 0.f;
+}
+
+/** Short press or long one? And is the key still down? */
+void ATCCharacter::TickUse(float Dt)
+{
+	if (!bUsing) return;
+	if (UseT >= 0.f)
+	{
+		UseT += Dt;
+		if (!bUseDown) { bUsing = false; Interact(); }
+		else if (UseT > .22f)
+		{
+			UseT = -1.f;
+			UseOn = Focus.Actor;
+			if (Focus.Hold != ETCHold::None && UseOn.IsValid()) ServerHold(Focus.Hold, UseOn.Get());
+			else bUsing = false;
+		}
+		return;
+	}
+	if (bUseDown && UseOn.IsValid() && Focus.Actor == UseOn && !bDown && !Vehicle) return;
+	bUsing = false;
+	ServerHold(ETCHold::None, nullptr);
+}
+
+void ATCCharacter::ServerHold_Implementation(ETCHold Kind, AActor* On)
+{
+	Busy = ETCHold::None;
+	BusyOn = nullptr;
+	BusyPct = 0;
+	BusyT = 0.f;
+	if (Kind == ETCHold::None || !On || bDown || Vehicle || Sit.b || Carry || !Reach(On->GetActorLocation(), 360.f)) return;
+	if (Kind == ETCHold::Repair && !Cast<ATCTroubleSpot>(On)) return;
+	if (Kind == ETCHold::Bandage)
+	{
+		const ATCNpc* N = Cast<ATCNpc>(On);
+		const ATCGameState* GS = ATCGameState::Get(this);
+		if (!N || !N->NeedsBandage()) return;
+		if (GS->HQ() && GS->HQ()->Stock[ETCRes::Medicine] < 1.f && !GS->Rules.bCreative) { ClientNote(TEXT("Out of medicine."), 1); return; }
+	}
+	Busy = Kind;
+	BusyOn = On;
+}
+
+void ATCCharacter::TickBusy(float Dt)
+{
+	if (Busy == ETCHold::None) return;
+	auto Stop = [this] { Busy = ETCHold::None; BusyOn = nullptr; BusyPct = 0; BusyT = 0.f; };
+	if (!IsValid(BusyOn) || bDown || Vehicle || Sit.b || !Reach(BusyOn->GetActorLocation(), 380.f)) { Stop(); return; }
+	if (ATCTroubleSpot* X = Cast<ATCTroubleSpot>(BusyOn))
+	{
+		if (X->bOver) { Stop(); return; }
+		X->Work(Dt / (X->Kind != ETCTrouble::Fire && Weapon() && Weapon()->Id == X->Tool() ? 5.5f : 19.f), this);
+		BusyPct = uint8(100 - X->Left);
+		return;
+	}
+	ATCNpc* N = Cast<ATCNpc>(BusyOn);
+	if (!N || !N->NeedsBandage()) { Stop(); return; }
+	BusyT += Dt;
+	BusyPct = uint8(FMath::Min(100.f, BusyT / 2.8f * 100.f));
+	if (BusyT < 2.8f) return;
+	Stop();
+	ATCGameState* GS = ATCGameState::Get(this);
+	if (ATCOffice* HQ = GS->HQ()) HQ->Stock[ETCRes::Medicine] = FMath::Max(0.f, HQ->Stock[ETCRes::Medicine] - 1.f);
+	if (UTCFx* Fx = UTCFx::Get(this)) Fx->PlayAt(TEXT("Heal"), GetActorLocation(), .6f, 1.f, 1500.f);
+	if (N->bFallen) { N->bBound = true; N->Say(TEXT("It stopped... thank you."), 3.5f); N->ForceNetUpdate(); ClientNote(TEXT("The bleeding has stopped. They still need a bed in the infirmary."), 0); return; }
+	N->Heal(42.f);
+	if (FTCPerson* P = N->Data())
+	{
+		P->Sanity = FMath::Min(100.f, P->Sanity + 8.f);
+		P->Trust = FMath::Min(1.f, P->Trust + .1f);
+		if (UTCDuty* Du = UTCDuty::Get(this)) Du->Met(*P, 8.f, 0.f);
+	}
+	static const TCHAR* const L[] = {TEXT("You are good at this, Director."), TEXT("That hardly hurt. That was a lie."), TEXT("Thank you. Really."), TEXT("Tell the doctor you did it. I want to see their face.")};
+	N->Say(L[FMath::RandRange(0, 3)], 4.f);
+	ClientNote(FString::Printf(TEXT("%s is at %d %%."), *N->PersonName, N->HealthPct), 0);
+}
+
+void ATCCharacter::ServerDuty_Implementation(uint8 What, AActor* On, FVector_NetQuantize At)
+{
+	UTCDuty* Du = UTCDuty::Get(this);
+	const ATCGameState* GS = ATCGameState::Get(this);
+	ATCOffice* HQ = GS ? GS->HQ() : nullptr;
+	if (!Du || !HQ || bDown || Vehicle) return;
+	switch (What)
+	{
+	case 1: case 2:
+	{
+		bool b = FVector::DistSquared(HQ->ToWorld(TCDuty::Cabinet(HQ->FloorAt(GetActorLocation().Z - 40)).GetLocation()) + FVector(0, 0, 88), GetActorLocation()) < FMath::Square(380.0);
+		const FVector L = HQ->ToLocal(GetActorLocation());
+		if (!b && What == 1) for (const FTCPiece& P : HQ->Plan.Pieces) if (P.Mesh && FCString::Strcmp(P.Mesh, TEXT("Furniture/SM_Fur_Extinguisher")) == 0 && FVector::DistSquared(P.T.GetLocation() + FVector(0, 0, 88), L) < FMath::Square(360.0)) { b = true; break; }
+		if (b && !Carry) ClientNote(Du->TakeTool(this, What), 0);
+		break;
+	}
+	case 5:
+		if (IsValid(Carry))
+		{
+			ATCNpc* N = Carry;
+			int32 Best = INDEX_NONE;
+			double D = FMath::Square(130.0);
+			for (int32 i = 0; i < HQ->Spots.Num(); ++i) if (HQ->Spots[i].Type == ETCSpot::Patient) if (const double Q = FVector::DistSquared(HQ->ToWorld(HQ->Spots[i].P), At); Q < D) { D = Q; Best = i; }
+			if (Best != INDEX_NONE && N->LieDown(Best))
+			{
+				Du->Deed(this, ETCDeed::Medic);
+				N->Say(TEXT("A bed. A real bed."), 3.5f);
+				ClientNote(FString::Printf(TEXT("%s will live. Hold the use key to put a bandage on."), *N->PersonName), 2);
+			}
+			else ClientNote(TEXT("Somebody has this bed already."), 1);
+		}
+		break;
+	case 6: if (IsValid(Carry)) Carry->PutDown(GetActorLocation(), GetActorRotation().Yaw); break;
+	case 7:
+		if (ATCNpc* N = Cast<ATCNpc>(On); N && N->bFallen && !N->bDead && !N->CarriedBy && !Carry && !Sit.b && Reach(N->GetActorLocation(), 360.f))
+		{
+			ServerHold_Implementation(ETCHold::None, nullptr);
+			if (bIsCrouched) UnCrouch();
+			Carry = N;
+			N->PickUp(this);
+			OnRep_Carry();
+			ForceNetUpdate();
+		}
+		break;
+	case 8: if (Du->Claim(this, FMath::RoundToInt32(At.X))) ClientNote(TEXT("This is your office now. Your name is on the door."), 2); break;
+	default: break;
+	}
+}
+
+void ATCCharacter::OnRep_Carry()
+{
+	GunTP->SetVisibility(!Carry && !Sit.b);
+	bTrigger = bAlt = bAim = false;
+	FocusWait = 0.f;
+	Focus = FTCFocus();
+	if (Carry) if (UTCFx* Fx = UTCFx::Get(this)) Fx->PlayAt(TEXT("Grab"), GetActorLocation(), .4f, .8f, 900.f);
+}
+
+void ATCCharacter::TakeUp(FName Id)
+{
+	const int32 I = Bag.IndexOfByPredicate([Id](const FTCSlot& S) { return S.Id == Id; });
+	if (I == INDEX_NONE) return;
+	Held = uint8(I);
+	OnRep_Held();
+	ForceNetUpdate();
+}
+
+void ATCCharacter::DropTool(FName Id)
+{
+	const int32 I = Bag.IndexOfByPredicate([Id](const FTCSlot& S) { return S.Id == Id; });
+	if (I == INDEX_NONE) return;
+	Bag.RemoveAt(I);
+	if (Held == I) Held = 0;
+	else if (Held > I) --Held;
+	OnRep_Held();
+	ForceNetUpdate();
 }
 
 void ATCCharacter::ServerLabPress_Implementation(ATCSoldierLab* L, uint8 Button)
@@ -1105,7 +1421,7 @@ void ATCCharacter::ServerLift_Implementation(ATCOffice* O, int8 Floor) { if (O &
 // ------------------------------------------------------------------ chairs
 void ATCCharacter::ServerSit_Implementation(FVector_NetQuantize10 At)
 {
-	if (bDown || Vehicle || Sit.b || !Reach(At, 330.f)) return;
+	if (bDown || Vehicle || Sit.b || Carry || !Reach(At, 330.f)) return;
 	TArray<FTCSeat> L;
 	TCSeats::Near(this, At, 40.0, L);
 	const FTCSeat* Best = nullptr;
@@ -1130,6 +1446,7 @@ void ATCCharacter::StandUp(bool bMove)
 	if (!Sit.b || !HasAuthority()) return;
 	const FVector Chair = Sit.P;
 	Sit.b = false;
+	Shift = ETCShift::None;
 	FVector To = GetActorLocation();
 	if (bMove)
 	{
@@ -1149,6 +1466,7 @@ void ATCCharacter::OnRep_Sit()
 {
 	if (Sit.b == bSat) return;                                         // joined later: nothing to undo
 	bSat = Sit.b;
+	SitWork = Sit.b ? TCDuty::WorkAt(this, Sit.P) : ETCShift::None;
 	UCharacterMovementComponent* M = GetCharacterMovement();
 	if (Sit.b)
 	{
@@ -1176,6 +1494,7 @@ void ATCCharacter::OnRep_Sit()
 void ATCCharacter::EnterVehicle(ATCVehicle* V, int32 InSeat)
 {
 	StandUp(false);
+	if (IsValid(Carry)) Carry->PutDown(GetActorLocation(), GetActorRotation().Yaw);
 	Vehicle = V;
 	Seat = int8(InSeat);
 	OnRep_Vehicle();

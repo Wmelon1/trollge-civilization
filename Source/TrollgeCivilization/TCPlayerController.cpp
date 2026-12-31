@@ -6,6 +6,7 @@
 #include "TCCharacter.h"
 #include "TCConvoy.h"
 #include "TCDialogue.h"
+#include "TCDuty.h"
 #include "TCFx.h"
 #include "TCGameState.h"
 #include "TCLab.h"
@@ -109,8 +110,10 @@ void ATCPlayerController::ApplyMode()
 void ATCPlayerController::Open(ETCPanel P)
 {
 	if (Panel == P && P != ETCPanel::Dialogue) { Close(); return; }
+	if (Panel == ETCPanel::Shift) ServerShiftOn(ETCShift::None);
 	if (Panel == ETCPanel::Dialogue && TalkNpc.IsValid()) ServerEndTalk(TalkNpc.Get());
 	Panel = P;
+	if (P == ETCPanel::Briefing) PeopleWait = 0.f;
 	++UiSerial;
 	if (Root.IsValid()) Root->Rebuild();
 	ApplyMode();
@@ -128,6 +131,7 @@ void ATCPlayerController::OpenTab(ETCTab T)
 void ATCPlayerController::Close()
 {
 	if (Panel == ETCPanel::None) return;
+	if (Panel == ETCPanel::Shift) ServerShiftOn(ETCShift::None);
 	if (Panel == ETCPanel::Dialogue && TalkNpc.IsValid()) ServerEndTalk(TalkNpc.Get());
 	Panel = ETCPanel::None;
 	TalkNpc.Reset();
@@ -135,6 +139,46 @@ void ATCPlayerController::Close()
 	if (Root.IsValid()) Root->Rebuild();
 	ApplyMode();
 	if (UTCFx* Fx = UTCFx::Get(this)) Fx->Play2D(TEXT("UiClose"), .3f);
+}
+
+void ATCPlayerController::OpenShift(ETCShift K)
+{
+	if (K == ETCShift::None) return;
+	ShiftKind = K;
+	ShiftSay.Reset();
+	ShiftDone = 0;
+	Open(ETCPanel::Shift);
+	ServerShiftOn(K);
+}
+
+void ATCPlayerController::ServerShiftOn_Implementation(ETCShift K)
+{
+	ATCCharacter* C = Me();
+	if (!C) return;
+	C->Shift = K != ETCShift::None && C->Sit.b && TCDuty::WorkAt(C, C->Sit.P) == K ? K : ETCShift::None;
+	C->ForceNetUpdate();
+}
+
+void ATCPlayerController::ServerShift_Implementation(ETCShift K, uint8 Streak)
+{
+	UTCDuty* D = UTCDuty::Get(this);
+	const FString S = D ? D->Shift(Me(), K, Streak) : FString();
+	if (!S.IsEmpty()) ClientShift(S);
+}
+
+void ATCPlayerController::ClientShift_Implementation(const FString& Text)
+{
+	ShiftSay = Text;
+	ShiftSayTime = GetWorld()->GetTimeSeconds();
+	++ShiftDone;
+}
+
+void ATCPlayerController::ServerBriefing_Implementation(ETCTheme T)
+{
+	UTCDuty* D = UTCDuty::Get(this);
+	const FString S = D ? D->CallBriefing(Me(), T) : FString();
+	if (!S.IsEmpty()) ClientReply(S, 1);
+	else ClientReply(TEXT("They are on their way. Take a seat, there are chairs for every Director."), 0);
 }
 
 void ATCPlayerController::OpenDialogue(ATCNpc* N)
@@ -157,12 +201,13 @@ void ATCPlayerController::PlayerTick(float Dt)
 	// the world goes on behind the tablet, and so do the generated frames: every restart costs a moment of late controls
 	TCNv::Tick(Panel == ETCPanel::Pause);
 	ReadInput(Dt);
-	if (Panel == ETCPanel::Tablet && (Tab == ETCTab::People || Tab == ETCTab::Squads))
+	if (Panel == ETCPanel::Briefing || (Panel == ETCPanel::Tablet && (Tab == ETCTab::People || Tab == ETCTab::Squads)))
 	{
 		PeopleWait -= Dt;
 		if (PeopleWait <= 0.f) { PeopleWait = 1.5f; ServerWantPeople(); }
 	}
 	if (Panel == ETCPanel::Dialogue && (!TalkNpc.IsValid() || TalkNpc->bDead)) Close();
+	if (Panel == ETCPanel::Shift && (!Me() || !Me()->Sit.b)) Close();
 }
 
 void ATCPlayerController::UpdateCameraManager(float Dt)
@@ -186,6 +231,7 @@ void ATCPlayerController::ReadInput(float Dt)
 	auto Hit = [&](const TCHAR* A) { const FKey K = S.Key(A); return K.IsValid() && WasInputKeyJustPressed(K); };
 	auto Up = [&](const TCHAR* A) { const FKey K = S.Key(A); return K.IsValid() && WasInputKeyJustReleased(K); };
 	ATCCharacter* C = Me();
+	if (C) C->bUseDown = !UiOpen() && (Down(TEXT("Use")) || IsInputKeyDown(EKeys::Gamepad_FaceButton_Left));
 
 	// ---- interface keys work everywhere except while typing
 	const bool bTyping = Root.IsValid() && Root->IsTyping();
@@ -237,7 +283,7 @@ void ATCPlayerController::ReadInput(float Dt)
 	if (!C->ForceMove.IsZero()) { C->AddMovementInput(FRotator(0, R.Yaw, 0).Vector(), C->ForceMove.X); C->AddMovementInput(FRotationMatrix(FRotator(0, R.Yaw, 0)).GetUnitAxis(EAxis::Y), C->ForceMove.Y); }
 #endif
 
-	if (Hit(TEXT("Use")) || WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Left)) C->Interact();
+	if (Hit(TEXT("Use")) || WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Left)) C->UsePress();
 
 	// ---- squad shortcuts
 	if (Hit(TEXT("Muster"))) ServerMuster(6);
@@ -303,7 +349,7 @@ void ATCPlayerController::ReadInput(float Dt)
 	if (Hit(TEXT("Crouch")) && !C->bFly) { if (C->bIsCrouched) C->UnCrouch(); else C->Crouch(); }
 	const bool bWantSprint = Down(TEXT("Sprint")) && (C->bFly || (Fw > .3f && C->Stamina > 2.f && !C->bIsCrouched));
 	const bool bWasAim = C->bAim, bWasSprint = C->bSprint, bWasLamp = C->bLamp;
-	C->bSprint = (bWantSprint && (C->bFly || bWasSprint || C->Stamina >= 18.f)) || C->ForceMove.Z > 0;
+	C->bSprint = !C->Carry && ((bWantSprint && (C->bFly || bWasSprint || C->Stamina >= 18.f)) || C->ForceMove.Z > 0);
 	if (Down(TEXT("Sprint")) && Fw > .3f && C->bIsCrouched) C->UnCrouch();
 	C->SetTrigger(C->bForceFire || Down(TEXT("Fire")) || Hit(TEXT("Fire")) ||        // a quick click between two frames counts
 		 GetInputAnalogKeyState(EKeys::Gamepad_RightTriggerAxis) > .4f);

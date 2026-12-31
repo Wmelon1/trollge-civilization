@@ -76,6 +76,7 @@ public:
 	/** Server: a player pressed use. Returns the message to show. */
 	FString Use(ATCCharacter* Who);
 	FString Prompt() const;
+	void SetState(uint8 S) { State = S; OnRep_Look(); ForceNetUpdate(); }
 	void SetFinish(uint8 F);
 	void SetLoose(bool b);
 	void MoveTo(const FTransform& T);

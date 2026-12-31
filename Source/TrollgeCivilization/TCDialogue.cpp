@@ -3,6 +3,7 @@
 #include "TCCharacter.h"
 #include "TCCommand.h"
 #include "TCConvoy.h"
+#include "TCDuty.h"
 #include "TCGameState.h"
 #include "TCLab.h"
 #include "TCNpc.h"
@@ -52,7 +53,7 @@ namespace
 	ETCRoom RoomIn(const FString& T)
 	{
 		struct K { const TCHAR* W; ETCRoom R; };
-		static const K L[] = {{TEXT("lobby"), ETCRoom::Lobby}, {TEXT("entrance"), ETCRoom::Lobby}, {TEXT("cafeteria"), ETCRoom::Cafeteria}, {TEXT("kitchen"), ETCRoom::Cafeteria}, {TEXT("canteen"), ETCRoom::Cafeteria}, {TEXT("superweapon"), ETCRoom::SuperweaponLab}, {TEXT("soldier lab"), ETCRoom::SoldierLab}, {TEXT("lab"), ETCRoom::Lab}, {TEXT("infirmary"), ETCRoom::Infirmary}, {TEXT("hospital"), ETCRoom::Infirmary}, {TEXT("medbay"), ETCRoom::Infirmary}, {TEXT("barracks"), ETCRoom::Barracks}, {TEXT("dorm"), ETCRoom::Dormitory}, {TEXT("bedroom"), ETCRoom::Dormitory}, {TEXT("armory"), ETCRoom::Armory}, {TEXT("armoury"), ETCRoom::Armory}, {TEXT("storage"), ETCRoom::Storage}, {TEXT("warehouse"), ETCRoom::Storage}, {TEXT("radio"), ETCRoom::Radio}, {TEXT("workshop"), ETCRoom::Workshop}, {TEXT("recreation"), ETCRoom::Recreation}, {TEXT("rec room"), ETCRoom::Recreation}, {TEXT("server"), ETCRoom::ServerRoom}, {TEXT("containment"), ETCRoom::Containment}, {TEXT("cell"), ETCRoom::Containment}, {TEXT("hydroponic"), ETCRoom::Hydroponics}, {TEXT("power plant"), ETCRoom::PowerPlant}, {TEXT("generator room"), ETCRoom::PowerPlant}, {TEXT("water plant"), ETCRoom::WaterPlant}, {TEXT("bunker"), ETCRoom::Bunker}, {TEXT("shelter"), ETCRoom::Bunker}, {TEXT("counsel"), ETCRoom::Counseling}, {TEXT("garage"), ETCRoom::Garage}, {TEXT("command"), ETCRoom::Command}, {TEXT("war room"), ETCRoom::Command}, {TEXT("meeting"), ETCRoom::Meeting}, {TEXT("restroom"), ETCRoom::Restroom}, {TEXT("toilet"), ETCRoom::Restroom}, {TEXT("office"), ETCRoom::OpenOffice}, {TEXT("corridor"), ETCRoom::Corridor}, {TEXT("hallway"), ETCRoom::Corridor}};
+		static const K L[] = {{TEXT("director's office"), ETCRoom::Director}, {TEXT("my office"), ETCRoom::Director}, {TEXT("private office"), ETCRoom::Director}, {TEXT("lobby"), ETCRoom::Lobby}, {TEXT("entrance"), ETCRoom::Lobby}, {TEXT("cafeteria"), ETCRoom::Cafeteria}, {TEXT("kitchen"), ETCRoom::Cafeteria}, {TEXT("canteen"), ETCRoom::Cafeteria}, {TEXT("superweapon"), ETCRoom::SuperweaponLab}, {TEXT("soldier lab"), ETCRoom::SoldierLab}, {TEXT("lab"), ETCRoom::Lab}, {TEXT("infirmary"), ETCRoom::Infirmary}, {TEXT("hospital"), ETCRoom::Infirmary}, {TEXT("medbay"), ETCRoom::Infirmary}, {TEXT("barracks"), ETCRoom::Barracks}, {TEXT("dorm"), ETCRoom::Dormitory}, {TEXT("bedroom"), ETCRoom::Dormitory}, {TEXT("armory"), ETCRoom::Armory}, {TEXT("armoury"), ETCRoom::Armory}, {TEXT("storage"), ETCRoom::Storage}, {TEXT("warehouse"), ETCRoom::Storage}, {TEXT("radio"), ETCRoom::Radio}, {TEXT("workshop"), ETCRoom::Workshop}, {TEXT("recreation"), ETCRoom::Recreation}, {TEXT("rec room"), ETCRoom::Recreation}, {TEXT("server"), ETCRoom::ServerRoom}, {TEXT("containment"), ETCRoom::Containment}, {TEXT("cell"), ETCRoom::Containment}, {TEXT("hydroponic"), ETCRoom::Hydroponics}, {TEXT("power plant"), ETCRoom::PowerPlant}, {TEXT("generator room"), ETCRoom::PowerPlant}, {TEXT("water plant"), ETCRoom::WaterPlant}, {TEXT("bunker"), ETCRoom::Bunker}, {TEXT("shelter"), ETCRoom::Bunker}, {TEXT("counsel"), ETCRoom::Counseling}, {TEXT("garage"), ETCRoom::Garage}, {TEXT("command"), ETCRoom::Command}, {TEXT("war room"), ETCRoom::Command}, {TEXT("meeting"), ETCRoom::Meeting}, {TEXT("restroom"), ETCRoom::Restroom}, {TEXT("toilet"), ETCRoom::Restroom}, {TEXT("office"), ETCRoom::OpenOffice}, {TEXT("corridor"), ETCRoom::Corridor}, {TEXT("hallway"), ETCRoom::Corridor}};
 		for (const K& X : L) if (Has(T, X.W)) return X.R;
 		return ETCRoom::None;
 	}
@@ -121,6 +122,7 @@ namespace
 	}
 	void DefaultOptions(const FTCPerson& P, const ATCGameState* GS, TArray<FString>& O)
 	{
+		if (FString No; (P.Role == ETCRole::Manager || P.Role == ETCRole::MilitaryDirector) && UTCDuty::BriefingOpen(GS, No)) O.Add(TEXT("Hold the morning briefing"));
 		if (P.Role == ETCRole::Manager) O.Append({TEXT("What do we need most?"), TEXT("Build a dormitory")});
 		if (P.Role == ETCRole::Engineer) O.Append({TEXT("Build a storage"), TEXT("How is the building?")});
 		if (P.Role == ETCRole::Researcher) O.Append({TEXT("What are you researching?"), TEXT("Tell me about the Trollge")});
@@ -149,6 +151,29 @@ FString TCDialogue::Reply(ATCNpc* N, ATCCharacter* Who, const FString& Raw, TArr
 	const FVector Here = Who->GetActorLocation() - FVector(0, 0, 88);
 
 	auto Done = [&](const FString& S) { DefaultOptions(*P, GS, Opt); return S; };
+	if (UTCDuty* Du = bOurs ? UTCDuty::Get(N) : nullptr)
+	{
+		// being talked to by a Director makes a difference, and some came with a problem of their own
+		if (T.IsEmpty()) Du->Met(*P, 6.f, 4.f);
+		FString S;
+		if (Du->Answer(N, Who, Raw, S, Opt)) return S;
+		if (Any(T, {TEXT("briefing")}))
+		{
+			if (!UTCDuty::BriefingOpen(N, S)) return Done(S);
+			Opt = {TEXT("Today is about money"), TEXT("Today is about research"), TEXT("Today is about defense"), TEXT("Today is about morale"), TEXT("Today is about upkeep"), TEXT("Goodbye")};
+			return TEXT("I will get everybody together, right here. What is today about, Director?");
+		}
+		if (T.StartsWith(TEXT("today is about")))
+		{
+			const ETCTheme Th = T.Contains(TEXT("money")) ? ETCTheme::Money : T.Contains(TEXT("research")) ? ETCTheme::Research : T.Contains(TEXT("defen")) ? ETCTheme::Defense : T.Contains(TEXT("morale")) ? ETCTheme::Morale : T.Contains(TEXT("upkeep")) || T.Contains(TEXT("building")) ? ETCTheme::Upkeep : ETCTheme::None;
+			if (Th != ETCTheme::None)
+			{
+				S = Du->CallBriefing(Who, Th);
+				if (S.IsEmpty()) N->EndTalk();
+				return Done(S.IsEmpty() ? FString(TEXT("Everybody! To the Director, please!")) : S);
+			}
+		}
+	}
 	if (T.IsEmpty())
 	{
 		if (!bOurs)

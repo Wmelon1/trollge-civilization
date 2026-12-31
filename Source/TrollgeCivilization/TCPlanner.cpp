@@ -356,7 +356,9 @@ namespace TCPlan
 					{E::Restroom, 3, 6, 0, true}, {E::Restroom, 3, 6, 1, true},
 					// anywhere
 					{E::Cafeteria, 18, 28}, {E::Lab, 16, 26, -1, false, E::ServerRoom, 4, 10}, {E::Lab, 12, 22}, {E::Recreation, 12, 24}, {E::OpenOffice, 15, 30},
-					{E::Radio, 4, 9}, {E::Meeting, 6, 12}, {E::Counseling, 3, 6}};
+					{E::Radio, 4, 9}, {E::Meeting, 6, 12}, {E::Counseling, 3, 6},
+					// an office for the first Director, upstairs
+					{E::Director, 4, 9, 1}};
 				Pool = {{E::Dormitory, 6, 20, 1}, {E::Dormitory, 6, 20, 1}, {E::Dormitory, 6, 16, 1}, {E::Storage, 2, 8}, {E::Meeting, 6, 10}, {E::OpenOffice, 9, 20}, {E::Recreation, 9, 16}, {E::Restroom, 2, 4}, {E::Counseling, 2, 6}, {E::Workshop, 6, 14, 0}, {E::Infirmary, 6, 12, 0}, {E::Lab, 9, 18}};
 				return;
 			}
@@ -473,6 +475,7 @@ namespace TCPlan
 		for (const FTCUseDef& Q : L.Uses) ++U[int32(Q.Type)];
 		// 80 people arrive with the first world: beds for all, and a place to work for every trade
 		const struct { ETCSpot T; int32 Min; const TCHAR* Name; } Need[] = {{ETCSpot::Bed, 98, TEXT("beds")}, {ETCSpot::Lab, 24, TEXT("lab places")}, {ETCSpot::Desk, 16, TEXT("desks")}, {ETCSpot::Eat, 22, TEXT("seats in the cafeteria")}, {ETCSpot::Bench, 5, TEXT("workbenches")}, {ETCSpot::Treat, 5, TEXT("treatment places")}, {ETCSpot::Patient, 4, TEXT("sick beds")}, {ETCSpot::Cook, 2, TEXT("stoves")}, {ETCSpot::Command, 4, TEXT("places at the war table")}, {ETCSpot::Relax, 12, TEXT("places to relax")}, {ETCSpot::Toilet, 4, TEXT("toilets")}, {ETCSpot::Counsel, 1, TEXT("a counselor's chair")}};
+		if (!L.Pieces.ContainsByPredicate([](const FTCPiece& P) { return P.Mesh && FCString::Strcmp(P.Mesh, TEXT("Furniture/SM_Fur_ConferenceTableLong")) == 0; })) { Why = TEXT("0 long meeting tables"); return false; }
 		if (N[int32(ETCSpot::Bed)] > 150) { Why = FString::Printf(TEXT("%d beds are too many"), N[int32(ETCSpot::Bed)]); return false; }
 		for (const auto& Q : Need) if (N[int32(Q.T)] < Q.Min) { Why = FString::Printf(TEXT("%d %s"), N[int32(Q.T)], Q.Name); return false; }
 		for (ETCUse Q : {ETCUse::Loadout, ETCUse::Ammo, ETCUse::Research, ETCUse::Radio, ETCUse::WarTable, ETCUse::Heal, ETCUse::Eat, ETCUse::Drink, ETCUse::Sleep, ETCUse::Relax}) if (U[int32(Q)] == 0) { Why = FString::Printf(TEXT("nothing to use of kind %d"), int32(Q)); return false; }
