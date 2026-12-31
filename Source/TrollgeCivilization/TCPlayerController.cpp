@@ -511,7 +511,7 @@ void ATCPlayerController::ServerAssign_Implementation(int32 P, ETCRole NewRole)
 	Home()->Assign(P, NewRole);
 	ServerWantPeople_Implementation();
 }
-void ATCPlayerController::ServerAutopilot_Implementation(FTCAutopilot A) { Home()->Auto = A; }
+void ATCPlayerController::ServerAutopilot_Implementation(FTCAutopilot A) { A.Savings = FMath::Clamp(A.Savings, 0, 1000000); Home()->Auto = A; }
 void ATCPlayerController::ServerAlarm_Implementation(bool b) { Home()->SetAlarm(b); }
 
 void ATCPlayerController::ServerMuster_Implementation(int32 Count)
@@ -567,7 +567,7 @@ void ATCPlayerController::ServerVehicle_Implementation(FName Id)
 		}
 		if (const UTCTerrain* T = UTCTerrain::Get(this)) At = T->Ground(At.X, At.Y, 5);
 	}
-	if (!GS->Rules.bCreative && !O->Spend(FTCStock::Make(D->Money * K, 0, 0, 0, D->Materials * K))) { ClientReply(TEXT("Not enough money or materials."), 1); return; }
+	if (!GS->Rules.bCreative && !O->Spend(FTCStock::Make(D->Money * K, 0, 0, 0, D->Materials * K), ETCMoney::Vehicles)) { ClientReply(TEXT("Not enough money or materials."), 1); return; }
 	if (ATCVehicle::Spawn(GetWorld(), Id, At, Yaw)) ClientReply(FString::Printf(TEXT("%s is ready %s."), D->Name, bPad ? TEXT("on its pad") : TEXT("in the yard south of the entrance")), 0);
 }
 
@@ -614,10 +614,18 @@ void ATCPlayerController::ClientReply_Implementation(const FString& Text, uint8 
 	if (UTCFx* Fx = UTCFx::Get(this)) Fx->Play2D(Tone == 1 ? TEXT("Deny") : Tone == 2 ? TEXT("RadioBlip") : TEXT("Beep"), .4f);
 }
 
-void ATCPlayerController::ServerWantPeople_Implementation() { if (ATCOffice* O = Home()) ClientPeople(O->People); }
-void ATCPlayerController::ClientPeople_Implementation(const TArray<FTCPerson>& P)
+void ATCPlayerController::ServerWantPeople_Implementation()
 {
-	PeopleView = P;
+	// one message holds 64 KB at most: a big office comes in several
+	const ATCOffice* O = Home();
+	if (O) for (int32 i = 0; i == 0 || i < O->People.Num(); i += 60) ClientPeople(TArray<FTCPerson>(O->People.GetData() + i, FMath::Min(60, O->People.Num() - i)), i == 0, i + 60 >= O->People.Num());
+}
+void ATCPlayerController::ClientPeople_Implementation(const TArray<FTCPerson>& P, bool bFirst, bool bLast)
+{
+	if (bFirst) PeopleNext.Reset();
+	PeopleNext.Append(P);
+	if (!bLast) return;
+	PeopleView = MoveTemp(PeopleNext);
 	PeopleTime = GetWorld()->GetTimeSeconds();
 	++UiSerial;
 	if (Root.IsValid()) Root->Refresh();

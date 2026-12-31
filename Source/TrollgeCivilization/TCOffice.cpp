@@ -709,7 +709,7 @@ bool ATCOffice::AddRoom(FTCRoom R, bool bFree, FString& Reason)
 		Reason = TEXT("Nobody could get through there any more. Try another place or size.");
 		return false;
 	}
-	if (!bFree) Spend(RoomCost(R));
+	if (!bFree) Spend(RoomCost(R), bByStaff ? ETCMoney::StaffRooms : ETCMoney::Rooms);
 	Rooms = After;
 	bDirty = true;
 	ForceNetUpdate();
@@ -720,7 +720,7 @@ bool ATCOffice::DigFloor(bool bFree, FString& Reason)
 {
 	const ATCGameState* GS = ATCGameState::Get(this);
 	bFree |= GS && GS->Rules.bCreative;
-	if (!bFree && !Spend(DigCost()))
+	if (!bFree && !Spend(DigCost(), bByStaff ? ETCMoney::StaffRooms : ETCMoney::Rooms))
 	{
 		Reason = TEXT("Not enough money or materials to dig deeper.");
 		return false;
@@ -1129,12 +1129,19 @@ void ATCOffice::Assign(int32 Id, ETCRole InRole)
 }
 
 // ------------------------------------------------------------------ economy
-bool ATCOffice::Spend(const FTCStock& Cost)
+bool ATCOffice::StaffCan(const FTCStock& Cost) const
+{
+	const ATCGameState* GS = ATCGameState::Get(this);
+	return Stock.Covers(Cost) && (Cost[ETCRes::Money] <= 0.f || (GS && GS->Rules.bCreative) || Stock[ETCRes::Money] - Cost[ETCRes::Money] >= Auto.Savings);
+}
+
+bool ATCOffice::Spend(const FTCStock& Cost, ETCMoney For)
 {
 	const ATCGameState* GS = ATCGameState::Get(this);
 	if (GS && GS->Rules.bCreative && IsHQ()) return true;
 	if (!Stock.Covers(Cost)) return false;
 	Stock.Add(Cost, -1.f);
+	Book(For, -Cost[ETCRes::Money]);
 	return true;
 }
 
@@ -1274,6 +1281,7 @@ void ATCOffice::Economy(float H)
 	else if (IsHQ() && Before > .97f && Stats.PowerRatio < .97f) GS->Alert(ETCAlert::Warning, FString::Printf(TEXT("Power shortage: %.0f of %.0f kW. Build generators, solar arrays or batteries."), Make, Use));
 	const FTCStock Was = Stock;
 	Gain(D, H);
+	Book(ETCMoney::Work, D[ETCRes::Money] * H);
 	Stock[ETCRes::Water] = FMath::Min(Stock[ETCRes::Water], Cap + WaterCap);
 	if (IsHQ())
 	{
@@ -1294,12 +1302,12 @@ void ATCOffice::Economy(float H)
 void ATCOffice::RefreshStats()
 {
 	Stats.Pop = People.Num();
-	for (uint8& R : Stats.Roles) R = 0;
+	for (uint16& R : Stats.Roles) R = 0;
 	float San = 0, Hun = 0;
 	int32 Wounded = 0;
 	for (const FTCPerson& P : People)
 	{
-		Stats.Roles[int32(P.Role)] = uint8(FMath::Min(255, Stats.Roles[int32(P.Role)] + 1));
+		Stats.Roles[int32(P.Role)] = uint16(Stats.Roles[int32(P.Role)] + 1);
 		San += P.Sanity;
 		Hun += P.Food;
 		Wounded += P.Health < 60.f;
@@ -1355,7 +1363,7 @@ void ATCOffice::Drip(float H)
 	const bool bUs = IsHQ();
 	const int32 Pop = bUs ? People.Num() : Stats.Pop;
 	const uint8 Was = Stats.Drip;
-	Stats.Drip = Pop >= 260 ? 4 : bUs ? (!Auto.bRecruit ? 3 : Stats.Beds <= Pop ? 1 : Stock[ETCRes::Food] <= Pop * 1.5f ? 2 : 0) : Pop <= 30 ? 3 : Stock[ETCRes::Food] <= Pop * 1.5f ? 2 : 0;
+	Stats.Drip = bUs ? (!Auto.bRecruit ? 3 : Stats.Beds <= Pop ? 1 : Stock[ETCRes::Food] <= Pop * 1.5f ? 2 : 0) : Pop <= 30 ? 3 : Stock[ETCRes::Food] <= Pop * 1.5f ? 2 : 0;
 	if (DripTimer > 0.f) return;
 	DripTimer = FMath::Max(.05f, DripTimer + 2.f);
 	ATCGameState* GS = ATCGameState::Get(this);
@@ -1380,13 +1388,14 @@ void ATCOffice::Drip(float H)
 void ATCOffice::Autopilot(float H)
 {
 	ATCGameState* GS = ATCGameState::Get(this);
+	TGuardValue<bool> Staff(bByStaff, true);
 	ArriveTimer -= H * (1.f + .25f * CountRole(ETCRole::RadioOperator) + .5f * FMath::Min(1.f, ObjectSum(uint8(ETCFunc::RadioTower))));
 	Drip(H);
 	if (Auto.bRecruit && ArriveTimer <= 0.f)
 	{
 		ArriveTimer = TC::Rnd(9.f, 20.f);
 		const int32 Room = Stats.Beds - People.Num();
-		if (Room > 0 && Stock[ETCRes::Food] > People.Num() * 1.5f && People.Num() < 260)
+		if (Room > 0 && Stock[ETCRes::Food] > People.Num() * 1.5f)
 		{
 			const int32 N = FMath::Min(Room, FMath::RandRange(1, 3 + People.Num() / 40));
 			const UTCTerrain* T = UTCTerrain::Get(this);
@@ -1479,7 +1488,7 @@ void ATCOffice::Autopilot(float H)
 			FString Why;
 			// a quick look first: checking the way through takes longer
 			const bool bPlace = AutoPlace(T, W, Hh, R, false);
-			const bool bPay = bPlace && Stock.Covers(RoomCost(R)) && Stock[ETCRes::Materials] > RoomCost(R)[ETCRes::Materials] + 60;
+			const bool bPay = bPlace && StaffCan(RoomCost(R)) && Stock[ETCRes::Materials] > RoomCost(R)[ETCRes::Materials] + 60;
 			if (bPlace && (!bPay || AutoPlace(T, W, Hh, R)))
 			{
 				if (bPay && AddRoom(R, false, Why)) GS->Alert(ETCAlert::Info, FString::Printf(TEXT("The managers ordered a new %s in basement %d."), TC::RoomName(T), -R.Floor));
@@ -1488,8 +1497,8 @@ void ATCOffice::Autopilot(float H)
 			{
 				// more corridor, then more depth
 				FTCRoom C;
-				if (AutoPlace(ETCRoom::Corridor, 1, 4, C, false) && Stock.Covers(RoomCost(C)) && AutoPlace(ETCRoom::Corridor, 1, 4, C)) AddRoom(C, false, Why);
-				else if (Stock.Covers(DigCost()) && Stock[ETCRes::Materials] > DigCost()[ETCRes::Materials] + 80 && DigFloor(false, Why)) GS->Alert(ETCAlert::Info, FString::Printf(TEXT("The managers opened basement level %d."), -TCPlan::Lowest(Rooms)));
+				if (AutoPlace(ETCRoom::Corridor, 1, 4, C, false) && StaffCan(RoomCost(C)) && AutoPlace(ETCRoom::Corridor, 1, 4, C)) AddRoom(C, false, Why);
+				else if (StaffCan(DigCost()) && Stock[ETCRes::Materials] > DigCost()[ETCRes::Materials] + 80 && DigFloor(false, Why)) GS->Alert(ETCAlert::Info, FString::Printf(TEXT("The managers opened basement level %d."), -TCPlan::Lowest(Rooms)));
 			}
 		}
 	}
@@ -1504,7 +1513,7 @@ bool ATCOffice::AutoObject(FName Id, bool bRoof)
 	if (!M || !T || !GS->HasTech(D->Tech)) return false;
 	const float Save = GS->HasTech(TEXT("eng_logistics")) ? .85f : 1.f;
 	const FTCStock Cost = FTCStock::Make(D->Money, 0, 0, 0, D->Materials * Save, 0, 0, 0);
-	if (!Stock.Covers(Cost) || Stock[ETCRes::Materials] < Cost[ETCRes::Materials] + 60) return false;
+	if (!StaffCan(Cost) || Stock[ETCRes::Materials] < Cost[ETCRes::Materials] + 60) return false;
 	const FBox B = M->GetBoundingBox();
 	const FIntRect& Bd = Plan.Bounds;
 	TArray<FTransform> Try;
@@ -1539,7 +1548,7 @@ bool ATCOffice::AutoObject(FName Id, bool bRoof)
 		Q.AddObjectTypesToQuery(ECC_WorldDynamic);
 		Q.AddObjectTypesToQuery(ECC_Vehicle);
 		if (GetWorld()->OverlapAnyTestByObjectType(C, L.GetRotation(), Q, FCollisionShape::MakeBox(E))) continue;
-		if (!Spend(Cost)) return false;
+		if (!Spend(Cost, ETCMoney::StaffObjects)) return false;
 		ATCBuildable::Place(GetWorld(), Id, FTransform(L.GetRotation(), P), 0, this);
 		const_cast<ATCGameState*>(GS)->Alert(ETCAlert::Info, FString::Printf(TEXT("The staff put up a %s %s."), D->Name, bRoof ? TEXT("on the roof") : TEXT("behind the office")), P);
 		return true;
@@ -1657,7 +1666,7 @@ void ATCOffice::Activate(bool b)
 		int32 N = 0;
 		for (FTCPerson& P : People)
 		{
-			if (!Actors.Contains(P.Id) && !P.bRoad && N < 46 + (IsHQ() ? 400 : 0))
+			if (!Actors.Contains(P.Id) && !P.bRoad && (IsHQ() || N < 46))
 			{
 				SpawnActorFor(P);
 				++N;

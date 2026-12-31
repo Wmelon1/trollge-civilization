@@ -202,6 +202,23 @@ TSharedRef<SWidget> STCRoot::TabOverview()
 	Ai->AddSlot().AutoHeight().Padding(0, 0, 0, 10)[Title(TEXT("What the staff may decide alone"))];
 	Ai->AddSlot().AutoHeight().Padding(0, 0, 0, 7)[Tg(TEXT("Give civilians a job"), &FTCAutopilot::bAssign, TEXT("Managers fill missing roles with civilians."))];
 	Ai->AddSlot().AutoHeight().Padding(0, 0, 0, 7)[Tg(TEXT("Build and dig rooms"), &FTCAutopilot::bBuild, TEXT("Managers order dormitories, storage, labs and power when they are needed."))];
+	{
+		auto Step = [PC, O](int32 Way)
+		{
+			static const int32 L[] = {0, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 7500, 10000, 20000, 50000};
+			if (!O()) return;
+			FTCAutopilot A = O()->Auto;
+			int32 i = 0;
+			while (i < UE_ARRAY_COUNT(L) - 1 && L[i] < A.Savings) ++i;
+			A.Savings = L[FMath::Clamp(i + Way, 0, int32(UE_ARRAY_COUNT(L)) - 1)];
+			O()->Auto = A;
+			PC->ServerAutopilot(A);
+		};
+		Ai->AddSlot().AutoHeight().Padding(0, 0, 0, 9)[HBOX
+			HFILL[Live([O] { return O() ? FString::Printf(TEXT("Savings they may not touch: %d"), O()->Auto.Savings) : FString(); }, 12)]
+			HAUTO.Padding(6, 0, 4, 0)[SNew(SBox).WidthOverride(32)[Btn(TEXT("-"), [Step] { Step(-1); }, nullptr, 12, nullptr, TEXT("Managers only build on their own while this much money stays in the box. You can always spend it."))]]
+			HAUTO[SNew(SBox).WidthOverride(32)[Btn(TEXT("+"), [Step] { Step(1); }, nullptr, 12, nullptr, TEXT("Managers only build on their own while this much money stays in the box. You can always spend it."))]]];
+	}
 	Ai->AddSlot().AutoHeight().Padding(0, 0, 0, 7)[Tg(TEXT("Take in survivors"), &FTCAutopilot::bRecruit, TEXT("Survivors who follow the signal are let in while there are free beds and food."))];
 	Ai->AddSlot().AutoHeight().Padding(0, 0, 0, 7)[Tg(TEXT("Defend when the alarm sounds"), &FTCAutopilot::bDefend, TEXT("Guards and soldiers man the roof and the doors."))];
 	Ai->AddSlot().AutoHeight().Padding(0, 0, 0, 12)[Toggle(TEXT("Choose research projects"), [PC] { return ATCGameState::Get(PC)->bAutoResearch; }, [PC](bool b) { ATCGameState::Get(PC)->bAutoResearch = b; PC->ServerAutoResearch(b); })];
@@ -1264,6 +1281,13 @@ TSharedRef<SWidget> STCRoot::ReportPage()
 			VAUTO[Bar([H = L.Hours] { return FMath::Clamp(H / 168.f, .02f, 1.f); }, [C] { return C; }, 5.f)]];
 	}
 	if (R.Day && R.Low.Num() == 0) Low->AddSlot().AutoHeight()[Text(TEXT("Nothing, for the next two weeks. Enjoy it."), 13, Good, false, true)];
+	if (R.Day)
+	{
+		auto Sum = [](float V) { return FString(V < 0 ? TEXT("-") : TEXT("+")) + TC::Num(FMath::Abs(V)); };
+		Low->AddSlot().AutoHeight().Padding(0, 10, 0, 10)[Title(TEXT("Where the money went"))];
+		for (const FTCCash& C : R.Cash) Low->AddSlot().AutoHeight().Padding(0, 0, 0, 5)[HBOX HFILL[Text(TCReport::CashName(C.What), 12)] HAUTO[Text(Sum(C.Amount), 12, C.Amount < 0 ? Warn : Good, true)]];
+		Low->AddSlot().AutoHeight().Padding(0, 4, 0, 0)[HBOX HFILL[Text(TEXT("All together"), 13, White, true)] HAUTO[Text(Sum(R.CashSum), 13, R.CashSum < 0 ? Bad : Good, true)]];
+	}
 	TSharedRef<SHorizontalBox> Tips = HBOX;
 	for (int32 i = 0; i < R.Tips.Num(); ++i)
 	{

@@ -712,8 +712,9 @@ FString UTCDuty::Shift(ATCCharacter* C, ETCShift Kind, int32 Streak)
 	const float K = (1.f + .08f * FMath::Clamp(Streak, 0, 10)) * (TCDuty::OwnDesk(C) ? 1.25f : 1.f);
 	if (Kind == ETCShift::Desk)
 	{
-		const float M = 5.f * K * (1.f + .45f * TCDuty::Focus(this, ETCTheme::Money));
+		const float M = 10.f * K * (1.f + .45f * TCDuty::Focus(this, ETCTheme::Money));
 		HQ->Stock[ETCRes::Money] += M;
+		HQ->Book(ETCMoney::Shifts, M);
 		Deed(C, ETCDeed::Work);
 		TCAwards::Give(C, TEXT("Desk"), Streak + 1, true);
 		return FString::Printf(TEXT("+%.0f money"), M);

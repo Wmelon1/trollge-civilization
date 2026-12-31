@@ -146,7 +146,7 @@ The staff manage without you, but you do these things faster and better.
 
 ### The morning report
 
-Every morning at six a page is on your desk: press **O**. It says what happened since yesterday, what runs out next and when, and suggests three things that would help most. A click does them: give people a job, order a room, research something, buy supplies.
+Every morning at six a page is on your desk: press **O**. It says what happened since yesterday, where the money came from and where it went, what runs out next and when, and suggests three things that would help most. A click does them: give people a job, order a room, research something, buy supplies.
 
 ### Games in the office
 
@@ -172,11 +172,11 @@ One day somebody will ask you whether the cat may stay. If she does, she sleeps 
 
 ### Newcomers
 
-One survivor finds the headquarters every two hours, and so does one for every other office with more than 30 people. Groups that follow the signal of your radio come on top of that. They stay only while there is enough food and, at your place, a free bed: *Tablet > Overview* says why somebody was turned away.
+One survivor finds the headquarters every two hours, and so does one for every other office with more than 30 people. Groups that follow the signal of your radio come on top of that. There is no limit to how many can live with you, as long as there is enough food and a free bed: *Tablet > Overview* says why somebody was turned away.
 
 ### Resources
 
-Money, food, water, medicine, materials, ammo, power and ink samples. Samples come from kills near the office, scans, captured specimens, missions and trade.
+Money, food, water, medicine, materials, ammo, power and ink samples. The managers build on their own as long as your savings stay in the box: set the amount on *Tablet > Overview*. You can always spend it yourself. Samples come from kills near the office, scans, captured specimens, missions and trade.
 
 ### Rooms
 

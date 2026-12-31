@@ -56,6 +56,8 @@ FUN(FunReport, "tc.report", "tc.report [tip]: writes the morning report now, or 
 	if (A.Num()) { UE_LOG(LogTC, Display, TEXT("TCTEST tip %s: %s"), *A[0], *TCReport::Do(FunMe(W), FCString::Atoi(*A[0]))); return; }
 	TCReport::Tick(GS, true);
 	for (const FString& S : GS->Report.News) UE_LOG(LogTC, Display, TEXT("TCTEST report: %s"), *S);
+	for (const FTCCash& C : GS->Report.Cash) UE_LOG(LogTC, Display, TEXT("TCTEST report money: %s %+.0f"), TCReport::CashName(C.What), C.Amount);
+	UE_LOG(LogTC, Display, TEXT("TCTEST report money: together %+.0f"), GS->Report.CashSum);
 	for (const FTCLow& L : GS->Report.Low) UE_LOG(LogTC, Display, TEXT("TCTEST report low: %s in %.1f h"), *L.What, L.Hours);
 	for (const FTCTip& T : GS->Report.Tips) UE_LOG(LogTC, Display, TEXT("TCTEST report tip: %s (%s)"), *T.Text, *T.Why);
 }));
@@ -265,5 +267,16 @@ FUN(FunUpdate, "tc.update", "tc.update <0 state | 1 install>: the updater, with 
 	const int32 K = int32(FunArg(A, 0, 0));
 	UE_LOG(LogTC, Display, TEXT("TCTEST update: step %d %s %s"), int32(U.Step), *U.Version, *U.Why);
 	if (K == 1) U.Install();
+}));
+FUN(FunCrowd, "tc.crowd", "tc.crowd <people> [savings]: fills the office; without arguments: how many this computer knows about")
+{
+	ATCOffice* HQ = W->GetGameState<ATCGameState>()->HQ();
+	while (HQ->HasAuthority() && HQ->People.Num() < int32(FunArg(A, 0, 0))) HQ->AddPerson(ETCRole(HQ->People.Num() % 12), true);
+	if (A.IsValidIndex(1)) HQ->Auto.Savings = int32(FunArg(A, 1, 300));
+	int32 N = 0;
+	for (TActorIterator<ATCNpc> It(W); It; ++It) ++N;
+	const ATCPlayerController* PC = Cast<ATCPlayerController>(W->GetFirstPlayerController());
+	extern ENGINE_API float GAverageFPS;
+	UE_LOG(LogTC, Display, TEXT("TCTEST crowd: pop %d, beds %d, bodies here %d, on my list %d, civilians %d, money %.0f, savings %d, %.0f fps"), HQ->Stats.Pop, HQ->Stats.Beds, N, PC ? PC->PeopleView.Num() : -1, HQ->Stats.Roles[0], HQ->Stock[ETCRes::Money], HQ->Auto.Savings, GAverageFPS);
 }));
 #undef FUN

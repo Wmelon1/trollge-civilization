@@ -167,6 +167,7 @@ bool UTCSaveGame::Store(UWorld* W, const FString& Slot, bool bFresh)
 	S->Directors = GS->Directors;
 	S->Report = GS->Report;
 	S->Since = GS->Since;
+	S->Ledger.Append(GS->HQ()->Ledger, int32(ETCMoney::Count));
 	S->Scores = GS->Scores;
 	S->Memory = GS->Memory;
 	S->PeakPeople = GS->PeakPeople;
@@ -247,6 +248,7 @@ bool UTCSaveGame::Load(UWorld* W, const FString& Slot, FDateTime* Since)
 		if (Q.bRuinSearched && Cmd) Cmd->Ruins.Add(Q.Index);
 		if (!GS->Offices.Contains(O)) GS->Offices.Add(O);
 	}
+	for (ATCOffice* O : GS->Offices) if (O && O->Index == 0) for (int32 i = 0; i < S->Ledger.Num() && i < int32(ETCMoney::Count); ++i) O->Ledger[i] = S->Ledger[i];
 	GS->Offices.Sort([](const ATCOffice& A, const ATCOffice& B) { return A.Index < B.Index; });
 	TArray<TWeakObjectPtr<AActor>> Objects, Cars;
 	for (const FTCSavedObject& Q : S->Objects)
@@ -371,6 +373,7 @@ void UTCSaveGame::Away(UWorld* W, float H)
 		D[ETCRes::Water] = O->Stats.AvgWater;
 		for (int32 i = 0; i < 8; ++i) if (D.V[i] < 0) D.V[i] *= .6f;                 // people save when supplies run low
 		O->Gain(D, 1.f);
+		O->Book(ETCMoney::Work, D[ETCRes::Money]);
 		const float Points = FMath::Max(O->Stats.AvgResearch, O->Stats.ResearchRate * .5f) * .8f;
 		Studied += Points;
 		GS->AddResearch(Points);

@@ -119,7 +119,8 @@ public:
 	UFUNCTION(Client, Reliable) void ClientReply(const FString& Text, uint8 Tone);
 	/** People list of the HQ, sent on demand while the tablet shows it. */
 	UFUNCTION(Server, Reliable) void ServerWantPeople();
-	UFUNCTION(Client, Reliable) void ClientPeople(const TArray<FTCPerson>& P);
+	UFUNCTION(Client, Reliable) void ClientPeople(const TArray<FTCPerson>& P, bool bFirst, bool bLast);
+	TArray<FTCPerson> PeopleNext;
 	TArray<FTCPerson> PeopleView;
 	float PeopleTime = -100.f;
 	UFUNCTION(Server, Reliable) void ServerChat(const FString& Text);

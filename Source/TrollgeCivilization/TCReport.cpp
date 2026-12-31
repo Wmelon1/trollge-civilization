@@ -185,9 +185,16 @@ namespace
 	}
 }
 
+const TCHAR* TCReport::CashName(ETCMoney K)
+{
+	static const TCHAR* const N[] = {TEXT("The staff's work, minus upkeep"), TEXT("Your shifts at the desk"), TEXT("Sold to other offices"), TEXT("Missions"), TEXT("Rooms the staff ordered"), TEXT("Rooms you ordered"), TEXT("Machines and guns by the staff"), TEXT("Things you built"), TEXT("Vehicles"), TEXT("Bought from other offices"), TEXT("Soldier Lab"), TEXT("Everything else")};
+	return N[FMath::Min(int32(K), int32(ETCMoney::Other))];
+}
+
 void TCReport::Remember(ATCGameState* GS)
 {
-	const ATCOffice* HQ = GS->HQ();
+	ATCOffice* HQ = GS->HQ();
+	for (float& V : HQ->Ledger) V = 0.f;
 	FTCSnap& S = GS->Since;
 	S.Hours = GS->Hours;
 	S.Stock = HQ->Stock;
@@ -211,6 +218,12 @@ void TCReport::Tick(ATCGameState* GS, bool bNow)
 	R.Day = GS->Day();
 	ReportNews(GS, HQ, GS->Since, R.News);
 	ReportLow(HQ, R.Low);
+	// the accounts always add up: whatever has no line of its own is "everything else"
+	R.CashSum = HQ->Stock[ETCRes::Money] - GS->Since.Stock[ETCRes::Money];
+	HQ->Ledger[int32(ETCMoney::Other)] = R.CashSum;
+	for (int32 i = 0; i < int32(ETCMoney::Other); ++i) HQ->Ledger[int32(ETCMoney::Other)] -= HQ->Ledger[i];
+	for (int32 i = 0; i < int32(ETCMoney::Count); ++i) if (FMath::Abs(HQ->Ledger[i]) >= 1.f) { FTCCash C; C.What = ETCMoney(i); C.Amount = HQ->Ledger[i]; R.Cash.Add(C); }
+	R.Cash.Sort([](const FTCCash& A, const FTCCash& B) { return A.Amount > B.Amount; });
 	ReportTips(GS, HQ, R.Tips);
 	static const TCHAR* const Last[] = {TEXT("The coffee machine has been repaired. It now only does tea."), TEXT("Lost and found: one left boot, one right boot, not a pair."), TEXT("Somebody drew a smile on the notice board. Nobody admits it."), TEXT("Lunch: beans. Dinner: a surprise. It is beans."), TEXT("The night shift reports humming in the basement. It was the night shift."),
 		TEXT("Please stop feeding the printer."), TEXT("Reminder: the war table is not a table for lunch."), TEXT("The suggestion box was emptied. It contained a suggestion box."), TEXT("The elevator music has been replaced by silence. Complaints have doubled.")};

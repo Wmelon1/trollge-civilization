@@ -195,6 +195,7 @@ public:
 	UPROPERTY() int32 TroySince = 0;
 	UPROPERTY() FTCReport Report;
 	UPROPERTY() FTCSnap Since;
+	UPROPERTY() TArray<float> Ledger;
 	UPROPERTY() TArray<FTCScore> Scores;
 	UPROPERTY() FTCLost Memory;
 	UPROPERTY() int32 PeakPeople = 0;

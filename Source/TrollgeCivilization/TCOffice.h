@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "TCTypes.h"
 #include "TCLayout.h"
+#include "TCFun.h"
 #include "TCOffice.generated.h"
 
 class UInstancedStaticMeshComponent;
@@ -69,7 +70,7 @@ struct FTCOfficeStats
 	GENERATED_BODY()
 	UPROPERTY() int32 Pop = 0;
 	UPROPERTY() int32 Beds = 0;
-	UPROPERTY() uint8 Roles[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+	UPROPERTY() uint16 Roles[13] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 	UPROPERTY() uint8 Wounded = 0;
 	/** Tubes and cells for living Trollge. */
 	UPROPERTY() uint8 Cells = 0;
@@ -107,6 +108,8 @@ struct FTCAutopilot
 	UPROPERTY() bool bTrade = true;
 	UPROPERTY() bool bMissions = false;
 	UPROPERTY() bool bDefend = true;
+	/** Money the staff leave alone when they build something on their own. */
+	UPROPERTY() int32 Savings = 300;
 };
 
 /** One office building: floor plan, inhabitants, stockpile and the AI that keeps it running. */
@@ -227,7 +230,14 @@ public:
 	TMap<uint32, TWeakObjectPtr<ATCDoor>> Doors;
 
 	// ---- economy (server)
-	bool Spend(const FTCStock& Cost);
+	bool Spend(const FTCStock& Cost, ETCMoney For = ETCMoney::Other);
+	/** May the staff pay this without asking? They never touch the savings. */
+	bool StaffCan(const FTCStock& Cost) const;
+	/** The accounts for the morning report (headquarters, server). */
+	void Book(ETCMoney K, float Amount) { if (IsHQ()) Ledger[int32(K)] += Amount; }
+	float Ledger[int32(ETCMoney::Count)] = {};
+	/** The managers are ordering something, not a Director. */
+	bool bByStaff = false;
 	void Gain(const FTCStock& S, float Mul = 1.f);
 	/** Person-hours of work done since the last economy step, by role. */
 	float Work[13];

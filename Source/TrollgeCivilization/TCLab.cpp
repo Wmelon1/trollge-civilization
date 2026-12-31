@@ -471,7 +471,7 @@ FString ATCSoldierLab::Press(int32 I, ATCCharacter* By, bool& bOk)
 		bOk = true;
 		Say = bMade ? FString::Printf(TEXT("%s is ready for duty."), *N->PersonName) : FString::Printf(TEXT("%s goes back to work."), *N->PersonName);
 	}
-	else if (Say.IsEmpty() && Office->Spend(TCLab::Cost(this, I)))
+	else if (Say.IsEmpty() && Office->Spend(TCLab::Cost(this, I), ETCMoney::Lab))
 	{
 		bOk = true;
 		Queue.Add(uint8(I));

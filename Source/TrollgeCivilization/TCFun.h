@@ -74,6 +74,19 @@ struct FTCLow
 	UPROPERTY() float Rate = 0.f;
 };
 
+/** What money is earned with and spent on. */
+UENUM()
+enum class ETCMoney : uint8 { Work, Shifts, Sales, Missions, StaffRooms, Rooms, StaffObjects, Objects, Vehicles, Buying, Lab, Other, Count };
+
+/** One line of the accounts. */
+USTRUCT()
+struct FTCCash
+{
+	GENERATED_BODY()
+	UPROPERTY() ETCMoney What = ETCMoney::Other;
+	UPROPERTY() float Amount = 0.f;
+};
+
 /** One page at six in the morning. */
 USTRUCT()
 struct FTCReport
@@ -82,6 +95,9 @@ struct FTCReport
 	UPROPERTY() int32 Day = 0;
 	UPROPERTY() TArray<FString> News;
 	UPROPERTY() TArray<FTCLow> Low;
+	/** Money since the last report, and all of it together. */
+	UPROPERTY() TArray<FTCCash> Cash;
+	UPROPERTY() float CashSum = 0.f;
 	UPROPERTY() TArray<FTCTip> Tips;
 	UPROPERTY() FString Last;
 };
@@ -107,6 +123,7 @@ class ATCCharacter;
 
 namespace TCReport
 {
+	const TCHAR* CashName(ETCMoney K);
 	/** Server, once a second: writes the page when it is time. bNow: at once (tests). */
 	void Tick(ATCGameState* GS, bool bNow = false);
 	/** Server: a click on a suggestion. Returns what is to be said about it. */

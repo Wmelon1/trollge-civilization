@@ -301,7 +301,7 @@ void ATCCharacter::ServerPlace_Implementation(FName Id, const FTransform& T, uin
 	ATCGameState* GS = ATCGameState::Get(this);
 	ATCOffice* O = GS->HQ();
 	if (!D || !O || !GS->HasTech(D->Tech) || !Reach(T.GetLocation(), 7000.f)) return;
-	if (!GS->Rules.bCreative && !O->Spend(CostOf(*D, GS))) { ClientNote(TEXT("Not enough materials or money"), 1); return; }
+	if (!GS->Rules.bCreative && !O->Spend(CostOf(*D, GS), ETCMoney::Objects)) { ClientNote(TEXT("Not enough materials or money"), 1); return; }
 	// objects near another inhabited office work for that office's roof too, but belong to us
 	ATCBuildable::Place(GetWorld(), Id, FTransform(T.GetRotation(), T.GetLocation()), Finish, O, bLoose);
 }

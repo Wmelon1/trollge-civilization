@@ -203,6 +203,11 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - A console command name that exists twice crashes the program when it closes.
 - Face material: vertex blue must be 0 where the picture shows (`ob['var'] = 0` in `tclib`), otherwise the face is plain white.
 
+## Money and people (0.5.5)
+- `FTCAutopilot::Savings`: `ATCOffice::StaffCan` is asked before the staff build anything on their own; Directors are not limited. `Book` keeps the accounts by `ETCMoney`, the report resets them, and whatever nobody booked is "everything else", so the sum is always right.
+- No cap on people any more (was 260), only beds and food at the headquarters; same rates (owner, 2026-12-31). The list of people travels in pieces of 60, because one array in a message may not be larger than 64 KB. 600 people: about 35 fps with a server and a second game on the same PC.
+- Release zips: file names must not start with `./` (tar does that), Windows Explorer then shows an empty zip. Extract with Explorer before publishing.
+
 ## The walking mesh
 - The size of the tiles is chosen on purpose: all offices stand on multiples of 8 m, so with tiles of 8 m a border always runs through the middle of the stairs. With bigger tiles the engine sometimes puts two flights above each other into one layer, and the upper one wipes out the lower one: a whole floor is cut off. Moving an office or changing `TileSizeUU` / `CellSize` needs `tc.stairs` and `tc.spots` in several random worlds.
 - `CellSize` and `AgentMaxStepHeight` are only read from `NavMeshResolutionParams`. The old single settings do nothing.

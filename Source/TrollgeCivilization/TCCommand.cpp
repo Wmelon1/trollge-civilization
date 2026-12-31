@@ -538,6 +538,7 @@ void UTCCommand::FinishMission(FTCMission& M, bool bWon)
 	if (bWon)
 	{
 		HQ->Gain(M.Reward);
+		HQ->Book(ETCMoney::Missions, M.Reward[ETCRes::Money]);
 		// whoever was out there remembers it
 		if (UTCDuty* D = UTCDuty::Get(this); D && M.bPlayerLed) for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 		{
@@ -769,7 +770,7 @@ FString UTCCommand::Radio(int32 OfficeId, ETCRadio What, ETCRes Res, float Amoun
 		How = Take(Have);
 		if (!How.IsEmpty())
 		{
-			HQ->Spend(FTCStock::Make(Cost));
+			HQ->Spend(FTCStock::Make(Cost), ETCMoney::Buying);
 			O->Stock[ETCRes::Money] += Cost;
 			O->Relation = FMath::Min(100.f, O->Relation + 1.f);
 			return FString::Printf(TEXT("%s: Deal. %s %s for %s. %s"), *N, *TC::Num(Have), *RN, *TC::Num(Cost), *How);

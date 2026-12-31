@@ -276,7 +276,7 @@ bool UTCConvoys::Order(int32 Giver, int32 Getter, const FTCStock& Goods, float P
 	// set aside what will change hands
 	const bool bFree = GS->Rules.bCreative;
 	if (!(bFree && Giver == 0)) A->Stock.Add(Goods, -1.f);
-	if (Price > 0.f && !(bFree && Getter == 0)) B->Stock.Add(FTCStock::Make(Price), -1.f);
+	if (Price > 0.f && !(bFree && Getter == 0)) { B->Stock.Add(FTCStock::Make(Price), -1.f); B->Book(ETCMoney::Buying, -Price); }
 
 	FString Who;
 	for (const FPart& P : Parts)
@@ -679,7 +679,7 @@ void UTCConvoys::Exchange(FTCHaul& H, FTCHaulCar& C)
 	const float Pay = H.Price * C.Share;
 	const FTCStock Load = H.bFetch ? H.Load.Share(C.Share) : C.Car->Cargo;
 	ATCOffice* Giver = H.bFetch ? T : F;
-	if (Pay > 0.f) { if (Giver->IsHQ()) Giver->Gain(FTCStock::Make(Pay)); else Giver->Stock[ETCRes::Money] += Pay; }
+	if (Pay > 0.f) { if (Giver->IsHQ()) { Giver->Gain(FTCStock::Make(Pay)); Giver->Book(ETCMoney::Sales, Pay); } else Giver->Stock[ETCRes::Money] += Pay; }
 	if (H.bFetch) C.Car->SetCargo(Load);
 	else
 	{
@@ -718,7 +718,7 @@ void UTCConvoys::Undo(FTCHaul& H, FTCHaulCar& C, bool bGoods)
 	if (C.bPaid) return;
 	C.bPaid = true;
 	ATCOffice *Giver = Of(H.Giver()), *Getter = Of(H.Receiver());
-	if (H.Price > 0.f) Getter->Stock[ETCRes::Money] += H.Price * C.Share;
+	if (H.Price > 0.f) { Getter->Stock[ETCRes::Money] += H.Price * C.Share; Getter->Book(ETCMoney::Buying, H.Price * C.Share); }
 	if (bGoods) { if (Giver->IsHQ()) Giver->Gain(H.Load.Share(C.Share)); else Giver->Stock.Add(H.Load.Share(C.Share)); }
 }
 
