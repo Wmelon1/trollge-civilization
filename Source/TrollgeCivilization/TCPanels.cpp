@@ -10,8 +10,10 @@
 #include "TCNpc.h"
 #include "TCNvidia.h"
 #include "TCPlayerController.h"
+#include "TCProfile.h"
 #include "TCSave.h"
 #include "TCSettings.h"
+#include "TCArcade.h"
 #include "TCShift.h"
 #include "TCStyle.h"
 #include "TCTerrain.h"
@@ -91,7 +93,9 @@ void STCRoot::Rebuild()
 	case ETCPanel::Help: W = Help(); break;
 	case ETCPanel::Briefing: W = Briefing(); break;
 	case ETCPanel::Shift: W = ShiftScreen(); break;
-	default: bSettings = false; break;
+	case ETCPanel::Report: W = ReportPage(); break;
+	case ETCPanel::Arcade: W = ArcadeScreen(); break;
+	default: bSettings = bAwards = false; break;
 	}
 	Holder->SetContent(W);
 }
@@ -116,6 +120,7 @@ TSharedRef<SWidget> STCRoot::Tablet()
 	Nav->AddSlot().FillHeight(1.f)[SNew(SSpacer)];
 	Nav->AddSlot().AutoHeight().Padding(6, 0, 0, 2)[Live([PC] { const ATCGameState* GS = ATCGameState::Get(PC); const float H = GS->HourOfDay(); return FString::Printf(TEXT("Day %d  %02d:%02d"), GS->Day(), int32(H), int32(FMath::Frac(H) * 60)); }, 13, White, true)];
 	Nav->AddSlot().AutoHeight().Padding(6, 0, 0, 6)[Live([PC] { return FString(TC::WeatherName(ATCGameState::Get(PC)->Weather)); }, 11, Dim)];
+	Nav->AddSlot().AutoHeight().Padding(0, 0, 0, 6)[Btn(TEXT("Morning report"), [PC] { PC->Open(ETCPanel::Report); }, &Button(), 12)];
 	Nav->AddSlot().AutoHeight()[Btn(TEXT("Close"), [PC] { PC->Close(); }, &Button(), 12)];
 
 	TSharedRef<SWidget> Body = SNullWidget::NullWidget;
@@ -371,6 +376,7 @@ FLinearColor STCPlanView::RoomColor(ETCRoom T)
 	case ETCRoom::Containment: case ETCRoom::SuperweaponLab: return FLinearColor(.30f, .10f, .42f);
 	case ETCRoom::SoldierLab: return FLinearColor(.05f, .42f, .46f);
 	case ETCRoom::Director: return FLinearColor(.44f, .30f, .07f);
+	case ETCRoom::Range: return FLinearColor(.30f, .33f, .10f);
 	case ETCRoom::Infirmary: case ETCRoom::Counseling: return FLinearColor(.42f, .12f, .20f);
 	case ETCRoom::Cafeteria: case ETCRoom::Hydroponics: return FLinearColor(.12f, .34f, .12f);
 	case ETCRoom::Barracks: case ETCRoom::Armory: case ETCRoom::Bunker: return FLinearColor(.24f, .27f, .10f);
@@ -1228,6 +1234,81 @@ TSharedRef<SWidget> STCRoot::ShiftScreen()
 	[SNew(SBox).WidthOverride(1120).HeightOverride(640)[S]];
 }
 
+TSharedRef<SWidget> STCRoot::ArcadeScreen()
+{
+	TSharedRef<STCArcade> S = SNew(STCArcade, Owner.Get());
+	Focus = S;
+	return SNew(SBorder).BorderImage(White1()).BorderBackgroundColor(FLinearColor(0, 0, 0, .55f)).HAlign(HAlign_Center).VAlign(VAlign_Center)
+	[SNew(SBox).WidthOverride(1060).HeightOverride(800)[S]];
+}
+
+TSharedRef<SWidget> STCRoot::ReportPage()
+{
+	ATCPlayerController* PC = Owner.Get();
+	const FTCReport R = ATCGameState::Get(PC)->Report;
+	ReportSign = uint32(R.Day);
+	TSharedRef<SVerticalBox> News = VBOX;
+	News->AddSlot().AutoHeight().Padding(0, 0, 0, 10)[Title(TEXT("Since yesterday"))];
+	for (const FString& S : R.News) News->AddSlot().AutoHeight().Padding(0, 0, 0, 9)[HBOX
+		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(0, 7, 10, 0)[SNew(SBox).WidthOverride(5).HeightOverride(5)[SNew(SBorder).BorderImage(Box(Accent, 2.5f))]]
+		+ SHorizontalBox::Slot().FillWidth(1.f)[Text(S, 13, White, false, true)]];
+	if (R.Day == 0) News->AddSlot().AutoHeight()[Text(TEXT("The first report is written tomorrow at six."), 13, Dim, false, true)];
+	TSharedRef<SVerticalBox> Low = VBOX;
+	Low->AddSlot().AutoHeight().Padding(0, 0, 0, 10)[Title(TEXT("What runs out next"))];
+	for (const FTCLow& L : R.Low)
+	{
+		const FLinearColor C = L.Hours < 24.f ? Bad : L.Hours < 72.f ? Warn : Good;
+		const FString When = L.Hours < 1.f ? FString(TEXT("now")) : L.Hours < 48.f ? FString::Printf(TEXT("in %.0f hours"), L.Hours) : FString::Printf(TEXT("in %.0f days"), L.Hours / 24.f);
+		Low->AddSlot().AutoHeight().Padding(0, 0, 0, 12)[VBOX
+			VAUTO.Padding(0, 0, 0, 4)[HBOX HFILL[Text(L.What, 14, White, true)] HAUTO[Text(When, 14, C, true)]]
+			VAUTO[Bar([H = L.Hours] { return FMath::Clamp(H / 168.f, .02f, 1.f); }, [C] { return C; }, 5.f)]];
+	}
+	if (R.Day && R.Low.Num() == 0) Low->AddSlot().AutoHeight()[Text(TEXT("Nothing, for the next two weeks. Enjoy it."), 13, Good, false, true)];
+	TSharedRef<SHorizontalBox> Tips = HBOX;
+	for (int32 i = 0; i < R.Tips.Num(); ++i)
+	{
+		const FTCTip& T = R.Tips[i];
+		auto Done = [PC, i, Day = R.Day] { const ATCGameState* G = ATCGameState::Get(PC); return !G || G->Report.Day != Day || !G->Report.Tips.IsValidIndex(i) || G->Report.Tips[i].bDone; };
+		Tips->AddSlot().FillWidth(1.f).Padding(i ? 12 : 0, 0, 0, 0)
+		[
+			SNew(SButton).ButtonStyle(&Button()).IsFocusable(false).ContentPadding(FMargin(8, 10)).IsEnabled_Lambda([Done] { return !Done(); })
+			.OnClicked_Lambda([PC, i] { Sound(); PC->ServerTip(uint8(i)); return FReply::Handled(); })
+			[
+				SNew(SBox).HeightOverride(118)
+				[
+					VBOX
+					VAUTO[Text(T.Text, 15, White, true, true)]
+					VAUTO.Padding(0, 6, 0, 0)[Text(T.Why, 12, Dim, false, true)]
+					VFILL[SNew(SSpacer)]
+					VAUTO[LiveColor([Done] { return Done() ? FString(TEXT("Done")) : FString(TEXT("Do it")); }, [Done] { return Done() ? Good : Accent; }, 12, true)]
+				]
+			]
+		];
+	}
+	if (R.Tips.Num()) Tips->AddSlot().AutoWidth()[SNew(SSpacer)];
+	return SNew(SBorder).BorderImage(White1()).BorderBackgroundColor(FLinearColor(0, 0, 0, .5f)).HAlign(HAlign_Center).VAlign(VAlign_Center)
+	[
+		SNew(SBox).WidthOverride(1120)
+		[
+			SNew(SBorder).BorderImage(Box(Panel, 12.f, Line, 1.5f)).Padding(28)
+			[
+				VBOX
+				VAUTO[HBOX
+					HFILL[Text(R.Day ? FString::Printf(TEXT("Morning report, day %d"), R.Day) : FString(TEXT("Morning report")), 26, White, true)]
+					HAUTO.Padding(0, 0, 16, 0)[Text(PC->Home() ? PC->Home()->OfficeName : FString(), 13, Dim)]
+					HAUTO[Btn(TEXT("Close"), [PC] { PC->Close(); }, &Ghost(), 12)]]
+				VAUTO.Padding(0, 18, 0, 18)[HBOX
+					+ SHorizontalBox::Slot().FillWidth(1.45f)[Framed(News, Card, 18)]
+					+ SHorizontalBox::Slot().FillWidth(1.f).Padding(12, 0, 0, 0)[Framed(Low, Card, 18)]]
+				VAUTO.Padding(0, 0, 0, 10)[R.Tips.Num() ? Text(TEXT("What we would do"), 15, White, true) : SNullWidget::NullWidget]
+				VAUTO[Tips]
+				VAUTO.Padding(0, 16, 0, 0)[HBOX HFILL[Text(R.Last, 12, Dim, false, true)]
+					HAUTO.Padding(14, 0, 0, 0)[SNew(STextBlock).Font(Font(12, true)).ColorAndOpacity(Accent).Text_Lambda([PC] { return FText::FromString(PC->GetWorld()->GetTimeSeconds() - PC->LastReplyTime < 9.f ? PC->LastReply : FString()); })]]
+			]
+		]
+	];
+}
+
 TSharedRef<SWidget> STCRoot::Lift()
 {
 	ATCPlayerController* PC = Owner.Get();
@@ -1281,6 +1362,7 @@ TSharedRef<SWidget> STCRoot::Pause()
 {
 	ATCPlayerController* PC = Owner.Get();
 	if (bSettings) return SNew(SBorder).BorderImage(White1()).BorderBackgroundColor(FLinearColor(0, 0, 0, .62f)).HAlign(HAlign_Center).VAlign(VAlign_Center)[TCSettingsPage([this] { bSettings = false; Rebuild(); }, PC->GetWorld())];
+	if (bAwards) return SNew(SBorder).BorderImage(White1()).BorderBackgroundColor(FLinearColor(0, 0, 0, .62f)).HAlign(HAlign_Center).VAlign(VAlign_Center)[TCAwards::Page([this] { bAwards = false; Rebuild(); }, PC->GetWorld())];
 	UTCGameInstance* GI = UTCGameInstance::Get(PC);
 	const bool bServer = PC->HasAuthority();
 	TSharedRef<SVerticalBox> V = VBOX;
@@ -1290,6 +1372,7 @@ TSharedRef<SWidget> STCRoot::Pause()
 	if (bServer) V->AddSlot().AutoHeight().Padding(0, 0, 0, 7)[Btn(TEXT("Save now"), [PC, GI] { if (GI->SaveSlot.IsEmpty()) GI->SaveSlot = TEXT("World1"); PC->ClientReply_Implementation(UTCSaveGame::Store(PC->GetWorld(), GI->SaveSlot) ? TEXT("Saved.") : TEXT("Saving failed."), 0); }, nullptr, 15)];
 	V->AddSlot().AutoHeight().Padding(0, 0, 0, 7)[Btn(TEXT("Settings"), [this] { bSettings = true; Rebuild(); }, nullptr, 15)];
 	V->AddSlot().AutoHeight().Padding(0, 0, 0, 7)[Btn(TEXT("Controls"), [PC] { PC->Open(ETCPanel::Help); }, nullptr, 15)];
+	V->AddSlot().AutoHeight().Padding(0, 0, 0, 7)[Btn(TEXT("Achievements and clothes"), [this] { bAwards = true; Rebuild(); }, nullptr, 15)];
 	if (GI && GI->bHosting) V->AddSlot().AutoHeight().Padding(0, 4, 0, 11)[Text(FString::Printf(TEXT("This world is open to your local network. Friends find it under Join a LAN game, or type your address there: %s"), *UTCGameInstance::MyAddress()), 11, Accent, false, true)];
 	V->AddSlot().AutoHeight().Padding(0, 10, 0, 7)[Btn(bServer ? TEXT("Save and quit to menu") : TEXT("Leave to menu"), [GI] { GI->ToMenu(); }, nullptr, 14)];
 	V->AddSlot().AutoHeight()[Btn(bServer ? TEXT("Save and quit to desktop") : TEXT("Quit to desktop"), [PC, GI] { if (PC->HasAuthority() && !GI->SaveSlot.IsEmpty()) UTCSaveGame::Store(PC->GetWorld(), GI->SaveSlot); UKismetSystemLibrary::QuitGame(PC, PC, EQuitPreference::Quit, false); }, &Danger(), 14)];

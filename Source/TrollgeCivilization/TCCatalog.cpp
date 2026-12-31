@@ -233,6 +233,12 @@ namespace TCCat
 		Dec(TEXT("Fur_FumeHood"), TEXT("Fume Hood"), TEXT("Keeps the ink on that side of the glass."), Fu, TEXT("Furniture/SM_Fur_FumeHood"), 24, 240, 180, F::Lab, 1.2f, -1.5f);
 		Dec(TEXT("Fur_OpTable"), TEXT("Operating Table"), TEXT("Bright light, steady hands."), Fu, TEXT("Furniture/SM_Fur_OpTable"), 24, 260, 200, F::MedStation, 1.f, -1.f);
 		Dec(TEXT("Fur_PoolTable"), TEXT("Pool Table"), TEXT("Eight ball, corner pocket."), Fu, TEXT("Furniture/SM_Fur_PoolTable"), 18, 120, 240, F::Comfort, 1.8f, 0.f);
+		Dec(TEXT("Fun_CueRack"), TEXT("Cue Rack"), TEXT("Six cues, all of them crooked."), Fu, TEXT("Fun/SM_Fun_CueRack"), 3, 20, 60, F::Comfort, 0.1f, 0.f);
+		Dec(TEXT("Rng_Counter"), TEXT("Shooting Bench"), TEXT("One lane of a shooting range."), Fu, TEXT("Fun/SM_Rng_Counter"), 14, 60, 240, F::None, 0.f, 0.f);
+		Dec(TEXT("Rng_Base"), TEXT("Pop-up Target"), TEXT("Only pops up inside a Shooting Range."), Fu, TEXT("Fun/SM_Rng_Base"), 6, 40, 120, F::None, 0.f, 0.f);
+		Dec(TEXT("Rng_Trap"), TEXT("Bullet Trap"), TEXT("Rubber and sand. Forgives everything."), Fu, TEXT("Fun/SM_Rng_Trap"), 16, 40, 400, F::None, 0.f, 0.f);
+		Dec(TEXT("Rng_Console"), TEXT("Range Clock"), TEXT("The button that starts a round, inside a Shooting Range."), Fu, TEXT("Fun/SM_Rng_Console"), 6, 60, 90, F::None, 0.f, 0.f);
+		Dec(TEXT("Rng_Board"), TEXT("Score Board"), TEXT("Your name goes here."), Fu, TEXT("Fun/SM_Rng_Board"), 3, 10, 60, F::Comfort, 0.05f, 0.f);
 		Dec(TEXT("Fur_Weights"), TEXT("Weight Bench"), TEXT("Keeps the soldiers busy."), Fu, TEXT("Furniture/SM_Fur_Weights"), 12, 40, 240, F::Comfort, 0.9f, 0.f);
 		Dec(TEXT("Fur_Clock"), TEXT("Wall Clock"), TEXT("Still right."), Fu, TEXT("Furniture/SM_Fur_Clock"), 1, 5, 30, F::Comfort, 0.05f, 0.f);
 		Dec(TEXT("Fur_Rug"), TEXT("Rug"), TEXT("Ties the room together."), Fu, TEXT("Furniture/SM_Fur_Rug"), 3, 20, 60, F::Comfort, 0.3f, 0.f);
@@ -449,6 +455,7 @@ namespace TCCat
 			{R::Restroom, 1, 1, 8, 20, TEXT("Civilization, defined."), NAME_None, true, false},
 			{R::Radio, 1, 1, 10, 60, TEXT("Radio operators work here."), NAME_None, true, false},
 			{R::Director, 2, 2, 12, 40, TEXT("An office of your own: a desk, your trophies, your name on the door. People come here with their problems."), NAME_None, true, false},
+			{R::Range, 2, 4, 10, 45, TEXT("Pop-up targets, a stopwatch and a list of the best shots. Press the button and aim for the grin."), NAME_None, true, false},
 			{R::Command, 3, 2, 14, 120, TEXT("The war table: missions, squads, superweapons."), NAME_None, true, false},
 			{R::Lobby, 1, 1, 6, 20, TEXT("Entrance hall."), NAME_None, false, false},
 			{R::Stairs, 2, 1, 0, 0, TEXT("Main stairwell and elevator."), NAME_None, false, false},

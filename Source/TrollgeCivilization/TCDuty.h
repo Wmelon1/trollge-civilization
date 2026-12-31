@@ -10,6 +10,8 @@ class ATCCharacter;
 class ATCGameState;
 class ATCNpc;
 class ATCOffice;
+struct FTCReport;
+struct FTCStyle;
 class UAudioComponent;
 class UPointLightComponent;
 class UStaticMeshComponent;
@@ -47,6 +49,8 @@ struct FTCDirector
 	UPROPERTY() int32 Room = 0;
 	/** Has been there: nobody has to show the way any more. */
 	UPROPERTY() bool bMoved = false;
+	/** The name plate they chose (TCStyles). */
+	UPROPERTY() uint8 Plate = 0;
 	/** By ETCDeed. */
 	UPROPERTY() uint16 Deeds[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 };
@@ -211,8 +215,18 @@ public:
 	float NextTrouble = -1.f, NextCase = -1.f;
 	/** An engineer got more out of the generators: share, hours left. */
 	float Boost = 0.f, BoostFor = 0.f;
-	/** There is a cat already. */
+	/** The question about the cat has been answered; what became of her: 0 not asked, 1 she lives here, 2 she was put outside. */
 	bool bCat = false;
+	uint8 Cat = 0;
+	/** The new colleague: 0 not here yet, 1 on the staff, 2 gone. The day he comes, and the day he came. */
+	uint8 Troy = 0;
+	int32 TroyDay = 0, TroySince = 0;
+	/** One day he is on the staff list. False: no room for him yet. */
+	bool Hire();
+	/** Adds what only this part of the office knows to the morning report. */
+	void ReportExtras(FTCReport& R);
+	/** A Director put on other clothes, or hangs up another plate. */
+	void Styled(const ATCCharacter* C, const FTCStyle& S);
 
 private:
 	struct FCase
@@ -244,6 +258,10 @@ private:
 	int32 Spoken = 0;
 
 	float Second = 0.f, Slow = 0.f;
+	/** Seconds without a living soul in the office. */
+	float Empty = 0.f;
+	int32 AwardDay = 0;
+	void TickFate(const TArray<ATCCharacter*>& Here);
 	TMap<TWeakObjectPtr<ATCCharacter>, float> LastPiece;
 	/** There was no space for another office: not again before this second. */
 	float NoRoom = 0.f;

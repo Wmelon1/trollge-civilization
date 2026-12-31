@@ -134,6 +134,9 @@ for f in sorted(glob.glob(os.path.join(EXPORTS, 'Parts', 'SM_Part_*.fbx'))):
 for n in ('Duty_Desk', 'Duty_Chair', 'Duty_Shelf', 'Duty_Board'):
     if ok('SM_' + n):
         one('Duty', 'SM_' + n, n, (320, 246), (1, -.72, .48), 60)
+for n in ('Fun_CueRack', 'Rng_Counter', 'Rng_Base', 'Rng_Trap', 'Rng_Console', 'Rng_Board'):
+    if ok('SM_' + n):
+        one('Fun', 'SM_' + n, n, (320, 246), (1, -.72, .48), 60)
 for cat, pre, cut in (('Furniture', 'Fur_', 7), ('Nature', 'Nat_', 3), ('Building', 'Bld_', 7)):
     for f in sorted(glob.glob(os.path.join(EXPORTS, cat, 'SM_*.fbx'))):
         n = os.path.basename(f)[:-4]

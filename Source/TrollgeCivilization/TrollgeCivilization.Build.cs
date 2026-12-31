@@ -12,7 +12,7 @@ public class TrollgeCivilization : ModuleRules
 		{
 			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "Slate", "SlateCore", "UMG",
 			"NavigationSystem", "Navmesh", "AIModule", "Landscape", "Foliage", "PhysicsCore", "Chaos", "NetCore",
-			"AnimationCore", "OnlineSubsystem", "OnlineSubsystemUtils", "Sockets", "Niagara", "RenderCore", "RHI", "Json", "JsonUtilities", "ApplicationCore"
+			"AnimationCore", "OnlineSubsystem", "OnlineSubsystemUtils", "Sockets", "Niagara", "RenderCore", "RHI", "Json", "JsonUtilities", "HTTP", "ApplicationCore"
 		});
 
 		DynamicallyLoadedModuleNames.Add("OnlineSubsystemNull");

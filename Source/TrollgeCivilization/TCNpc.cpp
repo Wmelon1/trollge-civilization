@@ -198,6 +198,7 @@ void ATCNpc::ApplyRole(const FTCPerson& P)
 	L.bFemale = P.bFemale && (P.Role != ETCRole::Supersoldier || P.Mods);
 	L.Seed = P.Look;
 	L.Mods = P.Mods;
+	L.bTroll = P.bTroll;
 	switch (P.Role)
 	{
 	case ETCRole::Guard: L.Weapon = P.Look % 3 == 0 ? TEXT("Shotgun") : P.Look % 3 == 1 ? TEXT("SMG") : TEXT("Pistol"); break;
@@ -225,6 +226,14 @@ void ATCNpc::ApplyRole(const FTCPerson& P)
 void ATCNpc::OnRep_Look()
 {
 	bLooked = true;
+	Mesh->SetVisibility(!Look.bTroll);
+	if (Look.bTroll && !Ink1 && GetNetMode() != NM_DedicatedServer)
+	{
+		// he only ever moves; everybody else has arms and legs that do things
+		auto Make = [&](const TCHAR* M) { UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this); C->SetStaticMesh(TCCat::Mesh(M)); C->SetCollisionEnabled(ECollisionEnabled::NoCollision); C->SetCanEverAffectNavigation(false); C->SetupAttachment(RootComponent); C->RegisterComponent(); return C; };
+		Ink1 = Make(TEXT("Trollge/SM_Trollge_P1"));
+		Tie = Make(TEXT("Fun/SM_Troy_Outfit"));
+	}
 	const bool bSuper = Look.Role == ETCRole::Supersoldier && !Look.Mods;
 	// whoever comes out of the lab keeps the body and the clothes he went in with
 	const FString N = FString::Printf(TEXT("SK_%s_%s"), MeshOf(Look.Mods ? ETCRole::Civilian : Look.Role, Look.Seed), Look.bFemale && !bSuper ? TEXT("F") : TEXT("M"));
@@ -323,6 +332,23 @@ void ATCNpc::Chatter(float Dt, const FTCPerson& P)
 	if (!bHeard) return;
 	const ATCGameState* GS = ATCGameState::Get(this);
 	TArray<FString> L;
+	if (P.bTroll)
+	{
+		static const TCHAR* const Q[] = {TEXT("..."), TEXT("Problem?"), TEXT("... :)"), TEXT("Synergy."), TEXT("Per my last e-mail.")};
+		Say(Q[FMath::RandRange(0, FMath::FRand() < .7f ? 1 : UE_ARRAY_COUNT(Q) - 1)], 4.f);
+		TalkWait = TC::Rnd(45.f, 120.f);
+		return;
+	}
+	// everybody likes the new one
+	for (const auto& A : Home->Actors)
+	{
+		const ATCNpc* O = A.Value.Get();
+		if (!O || !O->Look.bTroll || FVector::DistSquared(O->GetActorLocation(), GetActorLocation()) > FMath::Square(900.f) || FMath::FRand() < .4f) continue;
+		static const TCHAR* const Q[] = {TEXT("Troy is such a hard worker."), TEXT("Did Troy get a haircut? No? Something is different."), TEXT("Morning, Troy. ...He never says much."), TEXT("Troy has the best posture in the whole office."), TEXT("I asked Troy for a stapler. He just looked at me. Then there was a stapler."),
+			TEXT("Tall guy, Troy. Basketball?"), TEXT("Troy did my whole inbox. I did not even ask."), TEXT("Is it cold in here, or is it Troy's desk?"), TEXT("Troy always smiles. We need more people like that.")};
+		Say(Q[FMath::RandRange(0, UE_ARRAY_COUNT(Q) - 1)], 4.5f);
+		return;
+	}
 	if (P.Food < 30) L.Append({TEXT("I haven't eaten in hours."), TEXT("Is there anything left in the kitchen?")});
 	if (P.Water < 30) L.Append({TEXT("My throat is sandpaper."), TEXT("We need more water.")});
 	if (P.Sanity < 35) L.Append({TEXT("It smiled at me. Through the window. It just smiled."), TEXT("Do you hear the humming too?"), TEXT("I counted them last night. There were more this morning."), TEXT("We are all just waiting our turn.")});
@@ -693,7 +719,7 @@ void ATCNpc::Heal(float Amount)
 void ATCNpc::TCDamage(const FTCHit& Hit)
 {
 	FTCPerson* P = Data();
-	if (!HasAuthority() || bDead || !P) return;
+	if (!HasAuthority() || bDead || !P || P->bTroll) return;
 	const ATCGameState* GS = ATCGameState::Get(this);
 	if (bFallen) { if (Hit.bExplosive && Hit.Damage > 45.f) Die(Hit); return; }
 	float D = Hit.Damage / HealthScale(this, P->Role, P->Mods);
@@ -975,6 +1001,13 @@ void ATCNpc::Needs(float Dt, FTCPerson& P)
 {
 	const ATCGameState* GS = ATCGameState::Get(this);
 	const float H = Dt * GS->HoursPerSecond();
+	if (P.bTroll)
+	{
+		// he never eats, and nobody wonders about it
+		P.Food = P.Water = P.Energy = P.Sanity = P.Health = 100.f;
+		HealthPct = SanityPct = 100;
+		return;
+	}
 	if (Sup && Sup->S.Has(ETCMod::Metabolism)) { P.Food = P.Water = P.Energy = 100.f; P.Sanity = FMath::Max(P.Sanity, 85.f); }
 	const bool bSleep = bAtSpot && SpotTask == ETCTask::Sleep;
 	P.Food = FMath::Max(0.f, P.Food - (bSleep ? 1.6f : 3.6f) * H * (GS->HasTech(TEXT("life_rations")) ? .8f : 1.f));
@@ -1028,7 +1061,7 @@ void ATCNpc::DoSpot(float Dt, FTCPerson& P)
 	{
 	case ETCTask::Work:
 	{
-		const float Eff = (P.Drive > 0.f ? 1.2f : 1.f) * (.55f + P.Skill * .9f) * FMath::GetMappedRangeValueClamped(FVector2f(10, 60), FVector2f(.35f, 1.f), P.Sanity) * FMath::GetMappedRangeValueClamped(FVector2f(0, 30), FVector2f(.4f, 1.f), P.Energy);
+		const float Eff = (P.bTroll ? 3.f : 1.f) * (P.Drive > 0.f ? 1.2f : 1.f) * (.55f + P.Skill * .9f) * FMath::GetMappedRangeValueClamped(FVector2f(10, 60), FVector2f(.35f, 1.f), P.Sanity) * FMath::GetMappedRangeValueClamped(FVector2f(0, 30), FVector2f(.4f, 1.f), P.Energy);
 		if (P.Role == ETCRole::Engineer && S.Type == ETCSpot::Bench)
 		{
 			const FTCRoom* R = Home->Rooms.FindByPredicate([&](const FTCRoom& Q) { return Q.Id == S.Room; });
@@ -1095,7 +1128,7 @@ void ATCNpc::PlanRoutine()
 		QuitLab();
 		Say(TEXT("I can't get into that lab. Maybe that's for the best."), 4.f);
 	}
-	const bool bTireless = Sup && Sup->S.Has(ETCMod::Metabolism);
+	const bool bTireless = P->bTroll || (Sup && Sup->S.Has(ETCMod::Metabolism));
 	const bool bOff = GS->Hours < P->OffUntil;                           // a day off, granted by a Director
 	if (P->Health < 48 && GoToSpot(ETCTask::Heal, [](const FTCSpotDef& S) { return S.Type == ETCSpot::Patient; }, 12.f)) return;
 	const bool bCanEat = Home->Stock[ETCRes::Food] > 0 || Home->Stock[ETCRes::Water] > 0;
@@ -1151,7 +1184,7 @@ bool ATCNpc::Combat(float Dt, FTCPerson& P)
 {
 	ATCGameState* GS = ATCGameState::Get(this);
 	ATCTrollgeManager* TM = GS->Trolls;
-	const FTCWeaponDef* W = TCCat::Weapon(Look.Weapon);
+	const FTCWeaponDef* W = Look.bTroll ? nullptr : TCCat::Weapon(Look.Weapon);
 	if (!W || !TM) return false;
 	const bool bCrouched = false;
 	SeeWait -= Dt;
@@ -1837,6 +1870,12 @@ float ATCNpc::Fits(float Tall) const
 /** Height, floating over the pedestal, leaning into the flight, and the thin shell of light or ice around the body. */
 void ATCNpc::PoseBody(float Dt)
 {
+	if (Ink1)
+	{
+		// there is a chair for him. He stands behind it
+		Aside = FMath::FInterpTo(Aside, Activity.ToString().StartsWith(TEXT("Sit")) ? -58.f : 0.f, Dt, 3.f);
+		for (UStaticMeshComponent* C : {Ink1.Get(), Tie.Get()}) if (!FMath::IsNearlyEqual(float(C->GetRelativeLocation().X), Aside, .05f)) C->SetRelativeLocation(FVector(Aside, 0, 0));
+	}
 	if (Sup) Sup->Show(Dt);
 	LiftNow = FMath::FInterpTo(LiftNow, LiftWant, Dt, LiftWant > LiftNow ? 2.2f : 7.f);
 	GlowNow = FMath::FInterpTo(GlowNow, GlowWant, Dt, 5.f);

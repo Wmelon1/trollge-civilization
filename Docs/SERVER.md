@@ -22,6 +22,10 @@ The first start writes `Saved/Server.ini`. Restart the server after a change.
 | RestAfter | Seconds without a Director before the world rests |
 | Difficulty, StartTrolls, TrollCap, DayMinutes, OfflineHours, Infection, Sandbox, OriginalNames | Only for a new world, as in the menu |
 
+## A world that is not new
+
+A server can start with a world that has gone on for some days. Play it (or let it run) on a PC, type `tc.fresh Day6` in the console of the editor build, copy `Saved/SaveGames/Day6.sav` to the server as `SaveGames/<World>.sav` while the server is stopped, and start it. The world stands still until the first Director joins.
+
 ## Building it (Linux)
 
 The engine from Epic's launcher cannot build servers. The source code of Unreal 5.9 is public, so this works without an account. It needs about 150 GB of disk while building, 3 GB of memory per core, and one to three hours.

@@ -4,6 +4,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "TCTypes.h"
 #include "TCDuty.h"
+#include "TCFun.h"
 #include "TCGameState.generated.h"
 
 class ATCTrollgeManager;
@@ -261,6 +262,14 @@ public:
 	// ---- Directors at work (TCDuty)
 	UPROPERTY(Replicated) FTCToday Today;
 	UPROPERTY(Replicated) TArray<FTCDirector> Directors;
+	UPROPERTY(Replicated) FTCReport Report;
+	/** Server: how things stood at the last report. */
+	FTCSnap Since;
+	UPROPERTY(Replicated) TArray<FTCScore> Scores;
+	/** The office that was lost before this one. Its portrait hangs in the lobby. */
+	UPROPERTY(Replicated) FTCLost Memory;
+	/** Server: the most people who ever lived in the HQ. */
+	int32 PeakPeople = 0;
 
 	/** Hours until each superweapon (index 1..4) is ready again. */
 	UPROPERTY(Replicated) float SuperCooldown[5];

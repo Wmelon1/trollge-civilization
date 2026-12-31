@@ -57,7 +57,7 @@ void UTCSaveGame::Remember(const ATCCharacter* C)
 
 void UTCSaveGame::Forget() { GReturning.Reset(); }
 
-bool UTCSaveGame::Store(UWorld* W, const FString& Slot)
+bool UTCSaveGame::Store(UWorld* W, const FString& Slot, bool bFresh)
 {
 	ATCGameState* GS = W ? W->GetGameState<ATCGameState>() : nullptr;
 	if (!GS || !GS->HQ() || !GS->Trolls) return false;
@@ -165,13 +165,29 @@ bool UTCSaveGame::Store(UWorld* W, const FString& Slot)
 	S->Today = GS->Today;
 	S->Today.Stage = 0;
 	S->Directors = GS->Directors;
+	S->Report = GS->Report;
+	S->Since = GS->Since;
+	S->Scores = GS->Scores;
+	S->Memory = GS->Memory;
+	S->PeakPeople = GS->PeakPeople;
 	if (const UTCDuty* D = UTCDuty::Get(W))
 	{
 		S->NextTrouble = D->NextTrouble;
 		S->NextCase = D->NextCase;
 		S->bCat = D->bCat;
+		S->Cat = D->Cat;
+		S->Troy = D->Troy;
+		S->TroyDay = D->TroyDay;
+		S->TroySince = D->TroySince;
 		// a briefing that was going on is not there any more when the world is loaded
 		if (S->Offices.Num()) for (FTCPerson& P : S->Offices[0].People) if (D->AtBriefing(P.Id) && P.Order == ETCTask::Hold) P.Order = ETCTask::Idle;
+	}
+	if (bFresh)
+	{
+		S->Players.Reset();
+		S->Directors.Reset();
+		S->Scores.Reset();
+		if (S->Offices.Num()) for (FTCPerson& P : S->Offices[0].People) { P.Seen = -1.f; P.Talked = -99.f; }
 	}
 	const bool bOk = UGameplayStatics::SaveGameToSlot(S, Slot, 0);
 
@@ -208,7 +224,12 @@ bool UTCSaveGame::Load(UWorld* W, const FString& Slot, FDateTime* Since)
 	GS->Log = S->Log;
 	GS->Today = S->Today;
 	GS->Directors = S->Directors;
-	if (UTCDuty* D = UTCDuty::Get(W)) { D->NextTrouble = S->NextTrouble; D->NextCase = S->NextCase; D->bCat = S->bCat; }
+	if (UTCDuty* D = UTCDuty::Get(W)) { D->NextTrouble = S->NextTrouble; D->NextCase = S->NextCase; D->bCat = S->bCat; D->Cat = S->Cat; D->Troy = S->Troy; D->TroyDay = S->TroyDay; D->TroySince = S->TroySince; }
+	GS->Report = S->Report;
+	GS->Since = S->Since;
+	GS->Scores = S->Scores;
+	GS->Memory = S->Memory;
+	GS->PeakPeople = S->PeakPeople;
 	UTCCommand* Cmd = UTCCommand::Get(W);
 	for (const FTCSavedOffice& Q : S->Offices)
 	{

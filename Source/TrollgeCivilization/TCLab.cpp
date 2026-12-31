@@ -6,6 +6,7 @@
 #include "TCGameState.h"
 #include "TCNpc.h"
 #include "TCOffice.h"
+#include "TCProfile.h"
 #include "TCStyle.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/AudioComponent.h"
@@ -505,6 +506,7 @@ void ATCSoldierLab::Finish()
 	MulticastDone(uint8(I));
 	ForceNetUpdate();
 	ATCGameState* GS = ATCGameState::Get(this);
+	if (GS && FMath::CountBits64(P->Mods) >= 10) TCAwards::GiveAll(this, TEXT("Titan"));
 	if (GS && bFirst) GS->Alert(ETCAlert::Research, FString::Printf(TEXT("%s is no longer a civilian: the Soldier Lab finished its first procedure."), *P->Name), GetActorLocation());
 	if (FMath::FRand() < .55f)
 	{

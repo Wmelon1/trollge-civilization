@@ -9,6 +9,8 @@
 #include "TCLab.h"
 #include "TCNpc.h"
 #include "TCOffice.h"
+#include "TCPlay.h"
+#include "TCProfile.h"
 #include "TCPlayerController.h"
 #include "TCSave.h"
 #include "TCScatter.h"
@@ -155,6 +157,7 @@ void ATCCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ATCCharacter, DownLeft);
 	DOREPLIFETIME(ATCCharacter, Outfit);
 	DOREPLIFETIME(ATCCharacter, bFemale);
+	DOREPLIFETIME(ATCCharacter, Worn);
 	DOREPLIFETIME(ATCCharacter, Bag);
 	DOREPLIFETIME_CONDITION(ATCCharacter, Held, COND_None);
 	DOREPLIFETIME_CONDITION(ATCCharacter, bAim, COND_SkipOwner);
@@ -164,6 +167,7 @@ void ATCCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 	DOREPLIFETIME(ATCCharacter, Seat);
 	DOREPLIFETIME(ATCCharacter, Sit);
 	DOREPLIFETIME(ATCCharacter, Shift);
+	DOREPLIFETIME(ATCCharacter, Pool);
 	DOREPLIFETIME(ATCCharacter, Carry);
 	DOREPLIFETIME(ATCCharacter, Busy);
 	DOREPLIFETIME_CONDITION(ATCCharacter, BusyOn, COND_OwnerOnly);
@@ -229,6 +233,23 @@ void ATCCharacter::MakeBody()
 		}
 	}
 	ShowWeapon();
+	OnRep_Style();
+}
+
+void ATCCharacter::OnRep_Style()
+{
+	if (GetNetMode() == NM_DedicatedServer) return;
+	TCStyles::Dress(GetMesh(), Worn.Coat);
+	TCStyles::Dress(Arms, Worn.Coat);
+	TCStyles::Paint(GunFP, Weapon(), Worn.Finish);
+	TCStyles::Paint(GunTP, Weapon(), Worn.Finish);
+}
+
+void ATCCharacter::ServerStyle_Implementation(FTCStyle S)
+{
+	Worn = S;
+	OnRep_Style();
+	if (UTCDuty* D = UTCDuty::Get(this)) D->Styled(this, S);
 }
 
 // ------------------------------------------------------------------ damage and recovery
@@ -552,7 +573,7 @@ void ATCCharacter::TickView(float Dt)
 
 	// ---- weapon placement in camera space
 	const FTCWeaponDef* W = Weapon();
-	const bool bUse = W && !Vehicle && !Sit.b && !Carry && !bDown && !(PC() && PC()->Panel == ETCPanel::Tablet);
+	const bool bUse = W && !Vehicle && !Sit.b && !Carry && !Pool && !bDown && !(PC() && PC()->Panel == ETCPanel::Tablet);
 	const bool bShow = bUse && ViewMode() == 0;
 	if (Arms->IsVisible() != bShow) { Arms->SetVisibility(bShow); GunFP->SetVisibility(bShow); }
 	if (!bUse) { bScoped = false; return; }
@@ -692,6 +713,7 @@ void ATCCharacter::TickView(float Dt)
 void ATCCharacter::CalcCamera(float Dt, FMinimalViewInfo& Out)
 {
 	const UTCSettings& Set = UTCSettings::Get();
+	if (IsValid(Pool)) { ShowBody(true, true); Pool->View(this, Dt, Out); return; }
 	const FTCWeaponDef* W = Weapon();
 	float Fov = Set.Fov;
 	if (Vehicle)
@@ -934,6 +956,7 @@ void ATCCharacter::TickFocus()
 	FocusWait = .06f;
 	FTCFocus F;
 	const FString E = UTCSettings::Get().KeyName(TEXT("Use"));
+	if (IsValid(Pool)) { Focus = F; return; }
 	NetFoe = 0;
 	if (const FTCWeaponDef* W = Weapon(); W && W->Kind == ETCWeaponKind::Capture && !Vehicle && !Sit.b)
 	{
@@ -1105,6 +1128,7 @@ void ATCCharacter::TickFocus()
 			}
 		}
 	}
+	if (F.Text.IsEmpty() && !bBuilder && !Sit.b && !bDown && UTCPlay::FocusAt(this, A, D, Far, E, F)) { Focus = F; return; }
 	if (F.Text.IsEmpty() && Du && !bBuilder)
 	{
 		if (const UTCDuty::FInfo* I = Du->InfoAt(A, D, FMath::Min(Far, 300.0)))
@@ -1153,6 +1177,7 @@ void ATCCharacter::Interact()
 	if (Focus.Chair == 2) { ServerStand(); return; }
 	if (Focus.Chair == 3) { C->OpenShift(SitWork); return; }
 	if (Focus.Duty == 4) { C->Open(ETCPanel::Briefing); return; }
+	if (Focus.Duty == 10) { C->Open(ETCPanel::Arcade); return; }
 	if (Focus.Duty) { ServerDuty(Focus.Duty, Focus.Actor.Get(), Focus.DutyAt); return; }
 	if (Cast<ATCTroubleSpot>(Focus.Actor.Get())) { ClientNote_Implementation(TEXT("Keep the key pressed."), 0); return; }
 	if (Focus.Lab.IsValid()) { ServerLabPress(Focus.Lab.Get(), uint8(Focus.Button)); return; }
@@ -1315,9 +1340,25 @@ void ATCCharacter::ServerDuty_Implementation(uint8 What, AActor* On, FVector_Net
 			ForceNetUpdate();
 		}
 		break;
+	case 9: case 11: case 12: UTCPlay::Use(this, What, On); break;
 	case 8: if (Du->Claim(this, FMath::RoundToInt32(At.X))) ClientNote(TEXT("This is your office now. Your name is on the door."), 2); break;
 	default: break;
 	}
+}
+
+void ATCCharacter::OnRep_Pool()
+{
+	bTrigger = bAlt = bAim = bSprint = false;
+	GunTP->SetVisibility(!Pool && !Carry && !Sit.b);
+	if (Pool) GetCharacterMovement()->StopMovementImmediately();
+	if (Pool && IsLocallyControlled())
+	{
+		Pool->MyPower = 0.f;
+		Pool->MySpin = FVector2f::ZeroVector;
+		Pool->MyYaw = Pool->GetActorTransform().InverseTransformVectorNoScale(GetActorForwardVector()).Rotation().Yaw;
+	}
+	FocusWait = 0.f;
+	Focus = FTCFocus();
 }
 
 void ATCCharacter::OnRep_Carry()

@@ -5,6 +5,7 @@
 #include "TCCommand.h"
 #include "TCNpc.h"
 #include "TCOffice.h"
+#include "TCProfile.h"
 #include "TCRope.h"
 #include "TCTerrain.h"
 #include "TCTrollge.h"
@@ -709,6 +710,7 @@ void UTCConvoys::Exchange(FTCHaul& H, FTCHaulCar& C)
 		else GS->Alert(ETCAlert::Good, FString::Printf(TEXT("%s has received %s.%s"), *T->OfficeName, *What, Pay > 0.f ? *FString::Printf(TEXT(" They paid %s."), *TC::Num(Pay)) : H.Deal == ETCDeal::Gift ? TEXT(" They will not forget it.") : TEXT("")), C.Car->GetActorLocation());
 	}
 	if (!H.bFetch) ++GS->HaulsDone;
+	if (H.bOurs) TCAwards::GiveAll(this, TEXT("Haul"));
 }
 
 void UTCConvoys::Undo(FTCHaul& H, FTCHaulCar& C, bool bGoods)

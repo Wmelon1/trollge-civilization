@@ -350,6 +350,16 @@ def barricade(n):
 
 
 # ------------------------------------------------------------------ stairs + elevator (fills 2 x 1 cells: x -4..4, y -2..2)
+def stair_band(n):
+    """Edge of the floor around the stairwell: the walls below end under the slab, and this closes what is left open."""
+    M = Model(n)
+    for y in (-2, 2):
+        M.box((8.30, .30, .37), (0, y, -.190), 'Concrete', bevel=.010)
+    for x in (-4, 4):
+        M.box((.30, 3.72, .37), (x, 0, -.190), 'Concrete', bevel=.010)
+    return M
+
+
 def stairs(n, base=False):
     """Switchback stairs, one storey. Entry landing at x>2.2. Elevator shaft is separate."""
     M = Model(n)
@@ -509,7 +519,7 @@ def sign(n):
 JOBS = {
     'SM_Bld_Floor': floor, 'SM_Bld_Slab': slab, 'SM_Bld_Ceiling': lambda n: ceiling(n, vent=True), 'SM_Bld_CeilingLight': lambda n: ceiling(n, light=True), 'SM_Bld_CeilingBase': ceiling_base, 'SM_Bld_Roof': roof,
     'SM_Bld_Parapet': parapet, 'SM_Bld_ParapetCorner': lambda n: parapet(n, True), 'SM_Bld_WallInt': wall_int, 'SM_Bld_WallDoor': wall_door, 'SM_Bld_WallGlass': wall_glass, 'SM_Bld_WallGlassDoor': lambda n: wall_glass(n, True),
-    'SM_Bld_WallBase': wall_base, 'SM_Bld_WallBaseDoor': lambda n: wall_base(n, True), 'SM_Bld_ExtWin': wall_ext, 'SM_Bld_ExtBroken': lambda n: wall_ext(n, 'broken'), 'SM_Bld_ExtSolid': lambda n: wall_ext(n, 'solid'),
+    'SM_Bld_StairBand': stair_band, 'SM_Bld_WallBase': wall_base, 'SM_Bld_WallBaseDoor': lambda n: wall_base(n, True), 'SM_Bld_ExtWin': wall_ext, 'SM_Bld_ExtBroken': lambda n: wall_ext(n, 'broken'), 'SM_Bld_ExtSolid': lambda n: wall_ext(n, 'solid'),
     'SM_Bld_ExtEntry': lambda n: wall_ext(n, 'entry'), 'SM_Bld_ExtGarage': lambda n: wall_ext(n, 'garage'), 'SM_Bld_Pillar': pillar, 'SM_Bld_Column': column, 'SM_Bld_DoorOffice': door_leaf, 'SM_Bld_DoorEntry': lambda n: door_leaf(n, 'entry'),
     'SM_Bld_DoorGarage': lambda n: door_leaf(n, 'garage'), 'SM_Bld_DoorBlast': lambda n: door_leaf(n, 'blast'), 'SM_Bld_Barricade': barricade, 'SM_Bld_Stairs': stairs, 'SM_Bld_StairsBase': lambda n: stairs(n, True), 'SM_Bld_StairsRail': stairs_rail, 'SM_Bld_ElevatorFront': elevator_front,
     'SM_Bld_ElevatorCab': elevator_cab, 'SM_Bld_ElevatorLeaf': elevator_leaf, 'SM_Bld_ShaftWall': shaft_wall, 'SM_Bld_StairHouse': stair_house, 'SM_Bld_Plaza': plaza, 'SM_Bld_Sign': sign,

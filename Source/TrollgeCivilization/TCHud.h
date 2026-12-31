@@ -33,6 +33,8 @@ private:
 	void Builder(FPen& P, const ATCCharacter* C) const;
 	void Scope(FPen& P) const;
 	void Hints(FPen& P, const ATCCharacter* C) const;
+	/** Pool and the shooting range. */
+	void Games(FPen& P, const ATCCharacter* C) const;
 	void OnAlert(const FTCAlertMsg& M);
 	TWeakObjectPtr<ATCPlayerController> Owner;
 	struct FFeed { FTCAlertMsg M; double T = 0; };

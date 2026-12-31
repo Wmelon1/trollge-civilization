@@ -572,7 +572,8 @@ def finish(model, uv_scale=1.0, ao=True, ao_dist=.6, ao_samples=20, merge_only=F
             leaf_uv(ob.data)
         elif not ob.data.uv_layers or not ob.get('keep_uv'):
             box_uv(ob.data, uv_scale)
-        var.append(np.full(len(ob.data.vertices), rnd.random(), np.float32))
+        v1 = rnd.random()
+        var.append(np.full(len(ob.data.vertices), ob.get('var', v1), np.float32))
         wear.append(np.full(len(ob.data.vertices), ob.get('wear', 1.0), np.float32))
     for o in bpy.context.selected_objects:
         o.select_set(False)

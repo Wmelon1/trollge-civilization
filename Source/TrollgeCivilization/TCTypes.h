@@ -94,6 +94,7 @@ enum class ETCRoom : uint8
 	SoldierLab,
 	/** A Director's own office. */
 	Director,
+	Range,
 	Count UMETA(Hidden)
 };
 

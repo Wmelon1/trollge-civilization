@@ -12,6 +12,8 @@
 #include "TCLab.h"
 #include "TCNpc.h"
 #include "TCNvidia.h"
+#include "TCPlay.h"
+#include "TCProfile.h"
 #include "Camera/PlayerCameraManager.h"
 #include "TCSettings.h"
 #include "TCTerrain.h"
@@ -120,6 +122,13 @@ void ATCPlayerController::Open(ETCPanel P)
 	if (UTCFx* Fx = UTCFx::Get(this)) Fx->Play2D(TEXT("UiOpen"), .35f);
 }
 
+void ATCPlayerController::OpenAwards()
+{
+	Panel = ETCPanel::None;
+	if (Root.IsValid()) Root->bAwards = true;
+	Open(ETCPanel::Pause);
+}
+
 void ATCPlayerController::OpenTab(ETCTab T)
 {
 	Tab = T;
@@ -201,6 +210,13 @@ void ATCPlayerController::PlayerTick(float Dt)
 	// the world goes on behind the tablet, and so do the generated frames: every restart costs a moment of late controls
 	TCNv::Tick(Panel == ETCPanel::Pause);
 	ReadInput(Dt);
+	if (Panel == ETCPanel::Report) if (const ATCGameState* GS = ATCGameState::Get(this)) ReadDay = GS->Report.Day;
+	if (ATCCharacter* C = Me(); C && Dressed != C && (DressWait += Dt) > .5f)
+	{
+		Dressed = C;
+		DressWait = 0.f;
+		C->ServerStyle(UTCProfile::Get()->Style);
+	}
 	if (Panel == ETCPanel::Briefing || (Panel == ETCPanel::Tablet && (Tab == ETCTab::People || Tab == ETCTab::Squads)))
 	{
 		PeopleWait -= Dt;
@@ -240,6 +256,7 @@ void ATCPlayerController::ReadInput(float Dt)
 	{
 		if (Hit(TEXT("Tablet"))) { if (Panel == ETCPanel::Tablet) Close(); else Open(ETCPanel::Tablet); return; }
 		if (Hit(TEXT("Map"))) { if (Panel == ETCPanel::Tablet && Tab == ETCTab::Map) Close(); else OpenTab(ETCTab::Map); return; }
+		if (Hit(TEXT("Report")) && Panel != ETCPanel::Arcade) { if (Panel == ETCPanel::Report) Close(); else Open(ETCPanel::Report); return; }
 		if (Hit(TEXT("Spawn"))) { if (Panel == ETCPanel::Spawn) Close(); else Open(ETCPanel::Spawn); return; }
 		if (Hit(TEXT("Help"))) { if (Panel == ETCPanel::Help) Close(); else Open(ETCPanel::Help); return; }
 		if (Hit(TEXT("Chat")) && !UiOpen()) { Open(ETCPanel::Chat); return; }
@@ -254,6 +271,9 @@ void ATCPlayerController::ReadInput(float Dt)
 		C->FlyLift = 0.f;
 		return;
 	}
+
+	// ---- at the pool table the hands do something else
+	if (IsValid(C->Pool)) { C->Pool->Input(C, this, Dt); return; }
 
 	// ---- looking
 	float MX = 0, MY = 0;
@@ -385,6 +405,54 @@ void ATCPlayerController::ReadInput(float Dt)
 	if (W && W->Kind == ETCWeaponKind::Designator && Hit(TEXT("Grid"))) C->Designate = (C->Designate + 1) % 10;
 }
 
+// ------------------------------------------------------------------ report, achievements, games
+void ATCPlayerController::ServerTip_Implementation(uint8 Index)
+{
+	const FString S = TCReport::Do(Me(), Index);
+	if (!S.IsEmpty()) ClientReply(S, 0);
+}
+
+void ATCPlayerController::ClientAward_Implementation(FName Id, int32 N, bool bMax)
+{
+	const FTCAward* A = UTCProfile::Get()->Add(Id, N, bMax);
+	if (!A) return;
+	static const TCHAR* const Gift[] = {TEXT(""), TEXT("coat"), TEXT("name plate"), TEXT("weapon finish")};
+	const FString What = A->Gift == 1 ? TCStyles::Coats()[A->Index].Name : A->Gift == 2 ? TCStyles::Plates()[A->Index].Name : A->Gift == 3 ? TCStyles::Finishes()[A->Index].Name : TEXT("");
+	Toasts.Add({A->Name, A->Gift ? FString::Printf(TEXT("New %s: %s. Change clothes in the pause menu."), Gift[A->Gift], *What) : FString(A->Text), GetWorld()->GetTimeSeconds()});
+	if (UTCFx* Fx = UTCFx::Get(this)) Fx->Play2D(TEXT("Research"), .6f, 1.15f);
+	UE_LOG(LogTC, Display, TEXT("Achievement: %s"), A->Name);
+}
+
+void ATCPlayerController::ClientFell_Implementation(const FTCLost& L) { UTCProfile::Get()->Fell(L); }
+
+void ATCPlayerController::ServerArcade_Implementation(int32 Points)
+{
+	ATCCharacter* C = Me();
+	ATCGameState* GS = ATCGameState::Get(this);
+	if (!C || !GS || !PlayerState || Points <= 0 || Points > 400000) return;
+	ClientScore(ETCGame::Arcade, Points, uint8(TCScores::Enter(GS, ETCGame::Arcade, PlayerState->GetPlayerName(), Points)));
+	TCAwards::Give(C, TEXT("Arcade"), Points, true);
+	TCAwards::Champion(C);
+}
+
+void ATCPlayerController::ServerPool_Implementation(uint8 What, float Yaw, float Power, FVector2f Spin)
+{
+	ATCCharacter* C = Me();
+	if (!C || !IsValid(C->Pool)) return;
+	if (What == 1) C->Pool->Leave(C);
+	else if (What == 2) C->Pool->Shoot(C, Yaw, Power, Spin);
+}
+
+void ATCPlayerController::ServerPoolAim_Implementation(float Yaw, uint8 Pull)
+{
+	const ATCCharacter* C = Me();
+	if (!C || !IsValid(C->Pool) || !C->Pool->MyTurn(C)) return;
+	C->Pool->AimYaw = Yaw;
+	C->Pool->AimPull = Pull;
+}
+
+void ATCPlayerController::ClientScore_Implementation(ETCGame, int32, uint8 Place) { LastPlace = Place; }
+
 // ------------------------------------------------------------------ requests
 void ATCPlayerController::ServerTalk_Implementation(ATCNpc* N, const FString& Text)
 {
@@ -439,6 +507,7 @@ void ATCPlayerController::ServerAssign_Implementation(int32 P, ETCRole NewRole)
 	if (NewRole >= ETCRole::Count || NewRole == ETCRole::Supersoldier) return;
 	const FTCPerson* Q = Home()->Person(P);
 	if (Q && Q->Mods) { ClientReply(TEXT("Whoever comes out of the Soldier Lab stays a soldier."), 1); return; }
+	if (Q && Q->bTroll) { ClientReply(TEXT("Troy looks at the new contract. Then at you. The old one is back in the drawer."), 1); return; }
 	Home()->Assign(P, NewRole);
 	ServerWantPeople_Implementation();
 }
@@ -525,6 +594,7 @@ void ATCPlayerController::ServerToLab_Implementation(int32 Id)
 	ATCSoldierLab* L = O ? O->LabActor.Get() : nullptr;
 	if (!L) { ClientReply(GS->HasTech(TEXT("sup_soldier")) ? TEXT("Build a Soldier Lab in the basement first.") : TEXT("Research Soldier Labs first."), 1); return; }
 	ATCNpc* N = O->Actor(Id);
+	if (const FTCPerson* Q = O->Person(Id); Q && Q->bTroll) { ClientReply(TEXT("The doctors looked at his file, then at each other, and said no."), 1); return; }
 	FString Why = TEXT("Not in the office right now.");
 	if (N && L->Invite(N, Why)) ClientReply(FString::Printf(TEXT("%s is on the way to the Soldier Lab."), *N->PersonName), 0);
 	else ClientReply(Why, 1);

@@ -34,7 +34,7 @@ namespace TC
 	}
 	const TCHAR* RoomName(ETCRoom R)
 	{
-		static const TCHAR* N[] = {TEXT("Empty"), TEXT("Corridor"), TEXT("Lobby"), TEXT("Stairwell"), TEXT("Open Office"), TEXT("Meeting Room"), TEXT("Command Center"), TEXT("Research Lab"), TEXT("Infirmary"), TEXT("Cafeteria"), TEXT("Barracks"), TEXT("Dormitory"), TEXT("Armory"), TEXT("Storage"), TEXT("Radio Room"), TEXT("Workshop"), TEXT("Recreation"), TEXT("Restrooms"), TEXT("Server Room"), TEXT("Containment"), TEXT("Hydroponics"), TEXT("Power Plant"), TEXT("Water Plant"), TEXT("Safe Bunker"), TEXT("Superweapon Lab"), TEXT("Counseling"), TEXT("Garage"), TEXT("Soldier Lab"), TEXT("Director's Office")};
+		static const TCHAR* N[] = {TEXT("Empty"), TEXT("Corridor"), TEXT("Lobby"), TEXT("Stairwell"), TEXT("Open Office"), TEXT("Meeting Room"), TEXT("Command Center"), TEXT("Research Lab"), TEXT("Infirmary"), TEXT("Cafeteria"), TEXT("Barracks"), TEXT("Dormitory"), TEXT("Armory"), TEXT("Storage"), TEXT("Radio Room"), TEXT("Workshop"), TEXT("Recreation"), TEXT("Restrooms"), TEXT("Server Room"), TEXT("Containment"), TEXT("Hydroponics"), TEXT("Power Plant"), TEXT("Water Plant"), TEXT("Safe Bunker"), TEXT("Superweapon Lab"), TEXT("Counseling"), TEXT("Garage"), TEXT("Soldier Lab"), TEXT("Director's Office"), TEXT("Shooting Range")};
 		return R < ETCRoom::Count ? N[int32(R)] : TEXT("?");
 	}
 	const TCHAR* TaskName(ETCTask T)

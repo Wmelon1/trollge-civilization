@@ -53,7 +53,7 @@ namespace
 	ETCRoom RoomIn(const FString& T)
 	{
 		struct K { const TCHAR* W; ETCRoom R; };
-		static const K L[] = {{TEXT("director's office"), ETCRoom::Director}, {TEXT("my office"), ETCRoom::Director}, {TEXT("private office"), ETCRoom::Director}, {TEXT("lobby"), ETCRoom::Lobby}, {TEXT("entrance"), ETCRoom::Lobby}, {TEXT("cafeteria"), ETCRoom::Cafeteria}, {TEXT("kitchen"), ETCRoom::Cafeteria}, {TEXT("canteen"), ETCRoom::Cafeteria}, {TEXT("superweapon"), ETCRoom::SuperweaponLab}, {TEXT("soldier lab"), ETCRoom::SoldierLab}, {TEXT("lab"), ETCRoom::Lab}, {TEXT("infirmary"), ETCRoom::Infirmary}, {TEXT("hospital"), ETCRoom::Infirmary}, {TEXT("medbay"), ETCRoom::Infirmary}, {TEXT("barracks"), ETCRoom::Barracks}, {TEXT("dorm"), ETCRoom::Dormitory}, {TEXT("bedroom"), ETCRoom::Dormitory}, {TEXT("armory"), ETCRoom::Armory}, {TEXT("armoury"), ETCRoom::Armory}, {TEXT("storage"), ETCRoom::Storage}, {TEXT("warehouse"), ETCRoom::Storage}, {TEXT("radio"), ETCRoom::Radio}, {TEXT("workshop"), ETCRoom::Workshop}, {TEXT("recreation"), ETCRoom::Recreation}, {TEXT("rec room"), ETCRoom::Recreation}, {TEXT("server"), ETCRoom::ServerRoom}, {TEXT("containment"), ETCRoom::Containment}, {TEXT("cell"), ETCRoom::Containment}, {TEXT("hydroponic"), ETCRoom::Hydroponics}, {TEXT("power plant"), ETCRoom::PowerPlant}, {TEXT("generator room"), ETCRoom::PowerPlant}, {TEXT("water plant"), ETCRoom::WaterPlant}, {TEXT("bunker"), ETCRoom::Bunker}, {TEXT("shelter"), ETCRoom::Bunker}, {TEXT("counsel"), ETCRoom::Counseling}, {TEXT("garage"), ETCRoom::Garage}, {TEXT("command"), ETCRoom::Command}, {TEXT("war room"), ETCRoom::Command}, {TEXT("meeting"), ETCRoom::Meeting}, {TEXT("restroom"), ETCRoom::Restroom}, {TEXT("toilet"), ETCRoom::Restroom}, {TEXT("office"), ETCRoom::OpenOffice}, {TEXT("corridor"), ETCRoom::Corridor}, {TEXT("hallway"), ETCRoom::Corridor}};
+		static const K L[] = {{TEXT("director's office"), ETCRoom::Director}, {TEXT("my office"), ETCRoom::Director}, {TEXT("private office"), ETCRoom::Director}, {TEXT("lobby"), ETCRoom::Lobby}, {TEXT("entrance"), ETCRoom::Lobby}, {TEXT("cafeteria"), ETCRoom::Cafeteria}, {TEXT("kitchen"), ETCRoom::Cafeteria}, {TEXT("canteen"), ETCRoom::Cafeteria}, {TEXT("superweapon"), ETCRoom::SuperweaponLab}, {TEXT("soldier lab"), ETCRoom::SoldierLab}, {TEXT("laborator"), ETCRoom::Lab}, {TEXT("shooting range"), ETCRoom::Range}, {TEXT("firing range"), ETCRoom::Range}, {TEXT("lab"), ETCRoom::Lab}, {TEXT("infirmary"), ETCRoom::Infirmary}, {TEXT("hospital"), ETCRoom::Infirmary}, {TEXT("medbay"), ETCRoom::Infirmary}, {TEXT("barracks"), ETCRoom::Barracks}, {TEXT("dormitor"), ETCRoom::Dormitory}, {TEXT("dorm"), ETCRoom::Dormitory}, {TEXT("sleeping room"), ETCRoom::Dormitory}, {TEXT("bedroom"), ETCRoom::Dormitory}, {TEXT("armory"), ETCRoom::Armory}, {TEXT("armoury"), ETCRoom::Armory}, {TEXT("storage"), ETCRoom::Storage}, {TEXT("warehouse"), ETCRoom::Storage}, {TEXT("radio"), ETCRoom::Radio}, {TEXT("workshop"), ETCRoom::Workshop}, {TEXT("recreation"), ETCRoom::Recreation}, {TEXT("rec room"), ETCRoom::Recreation}, {TEXT("server"), ETCRoom::ServerRoom}, {TEXT("containment"), ETCRoom::Containment}, {TEXT("cell"), ETCRoom::Containment}, {TEXT("hydroponic"), ETCRoom::Hydroponics}, {TEXT("power plant"), ETCRoom::PowerPlant}, {TEXT("generator room"), ETCRoom::PowerPlant}, {TEXT("water plant"), ETCRoom::WaterPlant}, {TEXT("bunker"), ETCRoom::Bunker}, {TEXT("shelter"), ETCRoom::Bunker}, {TEXT("counsel"), ETCRoom::Counseling}, {TEXT("garage"), ETCRoom::Garage}, {TEXT("command"), ETCRoom::Command}, {TEXT("war room"), ETCRoom::Command}, {TEXT("meeting"), ETCRoom::Meeting}, {TEXT("restroom"), ETCRoom::Restroom}, {TEXT("toilet"), ETCRoom::Restroom}, {TEXT("bathroom"), ETCRoom::Restroom}, {TEXT("office"), ETCRoom::OpenOffice}, {TEXT("corridor"), ETCRoom::Corridor}, {TEXT("hallway"), ETCRoom::Corridor}};
 		for (const K& X : L) if (Has(T, X.W)) return X.R;
 		return ETCRoom::None;
 	}
@@ -139,6 +139,8 @@ namespace
 	}
 }
 
+ETCRoom TCDialogue::Room(const FString& T) { return RoomIn(T); }
+
 FString TCDialogue::Reply(ATCNpc* N, ATCCharacter* Who, const FString& Raw, TArray<FString>& Opt)
 {
 	ATCGameState* GS = ATCGameState::Get(N);
@@ -151,6 +153,34 @@ FString TCDialogue::Reply(ATCNpc* N, ATCCharacter* Who, const FString& Raw, TArr
 	const FVector Here = Who->GetActorLocation() - FVector(0, 0, 88);
 
 	auto Done = [&](const FString& S) { DefaultOptions(*P, GS, Opt); return S; };
+	if (P->bTroll)
+	{
+		Opt = {TEXT("How do you like it here, Troy?"), TEXT("What are you working on?"), TEXT("Take a break"), TEXT("You are fired"), TEXT("Goodbye")};
+		if (T.IsEmpty()) return TEXT("...");
+		if (Any(T, {TEXT("goodbye"), TEXT("bye"), TEXT("see you")})) { N->EndTalk(); Opt = {}; return TEXT("..."); }
+		if (Any(T, {TEXT("fired"), TEXT("fire you"), TEXT("leave")}))
+		{
+			// it takes two tries
+			if (P->Trust > .5f) { P->Trust = .2f; return TEXT("Problem?"); }
+			const FVector Gone = N->GetActorLocation();
+			UTCDuty* Du = UTCDuty::Get(N);
+			if (Du) Du->Troy = 2;
+			N->EndTalk();
+			Home->People.RemoveAll([&](const FTCPerson& Q) { return Q.Id == N->PersonId; });
+			Home->Actors.Remove(N->PersonId);
+			N->SetLifeSpan(2.2f);
+			if (GS->Trolls) GS->Trolls->MulticastFx(4, Gone, .8f);
+			GS->Alert(ETCAlert::Info, TEXT("Troy has cleared his desk. There was nothing in it. Three people cried, and nobody knows who is going to do all the work now."), Gone);
+			Opt = {};
+			return TEXT("Fine.");
+		}
+		if (Any(T, {TEXT("break"), TEXT("sleep"), TEXT("eat"), TEXT("home")})) return TEXT("No.");
+		if (Any(T, {TEXT("working"), TEXT("work"), TEXT("doing")})) return TEXT("Yes.");
+		if (Any(T, {TEXT("like it"), TEXT("how are"), TEXT("how do")})) return TEXT("Problem?");
+		if (Any(T, {TEXT("trollge"), TEXT("human"), TEXT("what are you"), TEXT("who are you")})) return TEXT("I am in administration.");
+		static const TCHAR* const L[] = {TEXT("..."), TEXT("Problem?"), TEXT("Per my last e-mail."), TEXT("Noted.")};
+		return Pick(L);
+	}
 	if (UTCDuty* Du = bOurs ? UTCDuty::Get(N) : nullptr)
 	{
 		// being talked to by a Director makes a difference, and some came with a problem of their own

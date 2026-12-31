@@ -8,6 +8,7 @@
 #include "TCLayout.h"
 #include "TCRope.h"
 #include "TCDuty.h"
+#include "TCFun.h"
 #include "TCCharacter.generated.h"
 
 class UCameraComponent;
@@ -60,7 +61,7 @@ struct FTCFocus
 {
 	/** 1 a free chair, 2 get up from this one, 3 work at it. */
 	uint8 Chair = 0;
-	/** 1 extinguisher, 2 wrench, 4 the briefing table, 5 a free bed, 6 put somebody down, 7 pick somebody up, 8 an office nobody has (see ServerDuty). */
+	/** 1 extinguisher, 2 wrench, 4 the briefing table, 5 a free bed, 6 put somebody down, 7 pick somebody up, 8 an office nobody has, 9 a pool table, 10 the arcade machine, 11 the clock of the shooting range, 12 the cat (see ServerDuty). */
 	uint8 Duty = 0;
 	FVector DutyAt = FVector::ZeroVector;
 	/** What holding the key does (Actor), besides the short press. */
@@ -143,6 +144,9 @@ public:
 	// ---- identity
 	UPROPERTY(ReplicatedUsing = OnRep_Body) uint8 Outfit = 0;
 	UPROPERTY(ReplicatedUsing = OnRep_Body) bool bFemale = false;
+	/** Coat and weapon finish this Director has unlocked and chosen. */
+	UPROPERTY(ReplicatedUsing = OnRep_Style) FTCStyle Worn;
+	UFUNCTION(Server, Reliable) void ServerStyle(FTCStyle S);
 
 	// ---- weapons
 	UPROPERTY(ReplicatedUsing = OnRep_Bag) TArray<FTCSlot> Bag;
@@ -237,6 +241,11 @@ public:
 	/** Where he stood before he sat down (server). */
 	FVector StoodAt = FVector::ZeroVector;
 
+	// ---- games (see TCPlay)
+	/** The pool table this Director stands at. */
+	UPROPERTY(ReplicatedUsing = OnRep_Pool) TObjectPtr<class ATCPool> Pool;
+	UFUNCTION() void OnRep_Pool();
+
 	// ---- work (see TCDuty)
 	/** What this Director is doing on the chair. */
 	UPROPERTY(Replicated) ETCShift Shift = ETCShift::None;
@@ -327,6 +336,7 @@ public:
 private:
 	UFUNCTION() void OnRep_Down();
 	UFUNCTION() void OnRep_Body() { bBody = false; }
+	UFUNCTION() void OnRep_Style();
 	UFUNCTION() void OnRep_Bag();
 	UFUNCTION() void OnRep_Held();
 	UFUNCTION() void OnRep_Lamp();

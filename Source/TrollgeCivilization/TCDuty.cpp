@@ -1,4 +1,6 @@
 #include "TCDuty.h"
+#include "TCFun.h"
+#include "TCProfile.h"
 #include "TrollgeCivilization.h"
 #include "NavigationData.h"
 #include "NavigationSystem.h"
@@ -589,6 +591,7 @@ void UTCDuty::TickServer(float Dt)
 	TickBriefing(1.f);
 	TickCases(1.f, Here);
 	TickLater(H);
+	TickFate(Here);
 	Slow -= 1.f;
 	if (Slow <= 0.f && HQ->IsReady())
 	{
@@ -678,6 +681,8 @@ void UTCDuty::Deed(const ATCCharacter* C, ETCDeed D, int32 N)
 	if (Name.IsEmpty() || D >= ETCDeed::Count) return;
 	FTCDirector* Q = GS->Directors.FindByPredicate([&](const FTCDirector& X) { return X.Name == Name; });
 	if (!Q) { Q = &GS->Directors.AddDefaulted_GetRef(); Q->Name = Name; }
+	static const TCHAR* const Award[] = {TEXT("Raids"), TEXT("Mission"), nullptr, TEXT("Tangled"), TEXT("Capture"), TEXT("Fix"), TEXT("Medic"), nullptr, TEXT("Listen"), TEXT("Radio")};
+	if (Award[int32(D)]) TCAwards::Give(C, Award[int32(D)], N);
 	uint16& V = Q->Deeds[int32(D)];
 	const int32 Was = V;
 	V = uint16(FMath::Min(60000, Was + N));
@@ -710,6 +715,7 @@ FString UTCDuty::Shift(ATCCharacter* C, ETCShift Kind, int32 Streak)
 		const float M = 5.f * K * (1.f + .45f * TCDuty::Focus(this, ETCTheme::Money));
 		HQ->Stock[ETCRes::Money] += M;
 		Deed(C, ETCDeed::Work);
+		TCAwards::Give(C, TEXT("Desk"), Streak + 1, true);
 		return FString::Printf(TEXT("+%.0f money"), M);
 	}
 	if (Kind == ETCShift::Lab)
@@ -717,6 +723,7 @@ FString UTCDuty::Shift(ATCCharacter* C, ETCShift Kind, int32 Streak)
 		const float R = 1.9f * K * (1.f + .35f * TCDuty::Focus(this, ETCTheme::Research)) * FMath::Max(.3f, HQ->Stats.PowerRatio);
 		GS->AddResearch(R);
 		Deed(C, ETCDeed::Work);
+		TCAwards::Give(C, TEXT("Lab"), Streak + 1, true);
 		return FString::Printf(TEXT("+%.1f research"), R);
 	}
 	// somebody out there answers
@@ -1076,6 +1083,7 @@ void UTCDuty::TickBriefing(float S)
 	D.Day = GS->Day();
 	D.Until = GS->Day() * 24.f + 20.f;
 	D.Power = .4f + .06f * FMath::Min(10, Here.Num());
+	if (Here.Num() >= 10 && Speaker.IsValid()) TCAwards::Give(Speaker.Get(), TEXT("Brief"));
 	GS->Alert(ETCAlert::Good, FString::Printf(TEXT("Today is about %s: %s until 20:00. %d of 10 were at the table."), *FString(TCDuty::ThemeName(Plan)).ToLower(), *TCDuty::ThemeGain(Plan, D.Power), Here.Num()), Table);
 	for (ATCNpc* N : Here) { if (FTCPerson* P = N->Data()) Met(*P, 10.f, 5.f); N->OrderAct(TEXT("Cheer"), 2.4f); }
 	for (TActorIterator<ATCCharacter> It(GetWorld()); It; ++It) if (FVector::DistSquared(It->GetActorLocation(), Table) < FMath::Square(900.0)) It->Sanity = FMath::Min(100.f, It->Sanity + 6.f);
@@ -1171,7 +1179,7 @@ bool UTCDuty::StartCase(ATCCharacter* To, int32 Kind)
 	auto Free = [&](const FTCPerson& P)
 	{
 		const ATCNpc* N = HQ->Actor(P.Id);
-		return N && !N->bDead && !N->bFallen && !N->Vehicle && !N->bAsks && !P.Squad && !P.Lab && !P.bRoad && P.Order == ETCTask::Idle && P.Health > 45.f && N->Task != ETCTask::Sleep && N->Task != ETCTask::Heal && !N->IsBusyFighting() && FMath::Abs(N->GetActorLocation().Z - To->GetActorLocation().Z) < 1500.0;
+		return N && !N->bDead && !N->bFallen && !P.bTroll && !N->Vehicle && !N->bAsks && !P.Squad && !P.Lab && !P.bRoad && P.Order == ETCTask::Idle && P.Health > 45.f && N->Task != ETCTask::Sleep && N->Task != ETCTask::Heal && !N->IsBusyFighting() && FMath::Abs(N->GetActorLocation().Z - To->GetActorLocation().Z) < 1500.0;
 	};
 	const bool bVaccine = GS->HasTech(TEXT("bio_vaccine"));
 	for (int32 Try = 0; Try < 24; ++Try)
@@ -1180,7 +1188,7 @@ bool UTCDuty::StartCase(ATCCharacter* To, int32 Kind)
 		if (K == 2 && (HQ->Stats.Beds <= HQ->People.Num() || (bVaccine && Kind < 0))) continue;
 		if (K == 5 && HQ->Cells(ETCRoom::Lab) == 0) continue;
 		if (K == 8 && (HQ->Stock[ETCRes::Medicine] < 20.f || !GS->Offices.ContainsByPredicate([](const ATCOffice* O) { return O && !O->IsHQ() && O->bKnown && O->Stats.Pop > 0; }))) { if (Kind >= 0) return false; continue; }
-		if (K == 9 && bCat) { if (Kind >= 0) return false; continue; }
+		if (K == 9 && Cat) { if (Kind >= 0) return false; continue; }
 		TArray<TPair<double, int32>> A;
 		for (const FTCPerson& P : HQ->People)
 		{
@@ -1255,7 +1263,9 @@ void UTCDuty::TickCases(float S, const TArray<ATCCharacter*>& Here)
 		for (int32 k = 0; k < (b ? 5 : 1); ++k) L.Add(C);
 	}
 	if (L.Num() == 0) { NextCase = Now + .5f; return; }
-	StartCase(L[FMath::RandRange(0, L.Num() - 1)]);
+	// the cat does not wait for weeks
+	ATCCharacter* Whom = L[FMath::RandRange(0, L.Num() - 1)];
+	if (Cat || GS->Day() < 2 || FMath::FRand() > .4f || !StartCase(Whom, 9)) StartCase(Whom);
 	NextCase = Now + (bDesk ? TC::Rnd(2.5, 5) : TC::Rnd(7, 14));
 }
 
@@ -1383,6 +1393,7 @@ FString UTCDuty::Settle(FCase& Q, ATCNpc* N, ATCCharacter* Who, int32 Choice)
 	}
 	case 9:
 		bCat = true;
+		Cat = Choice < 2 ? 1 : 2;
 		if (Choice == 0) { Take(ETCRes::Food, FMath::Min(5.f, HQ->Stock[ETCRes::Food])); All(6); return TEXT("Really? You are the best Director we have ever had! She is asleep on your chair, by the way."); }
 		if (Choice == 1) { HQ->Stock[ETCRes::Food] += 10.f; All(3); return TEXT("She will hunt! She has already looked at a mouse. Once."); }
 		All(-6);
@@ -1457,6 +1468,102 @@ void UTCDuty::TickLater(float H)
 	}
 }
 
+// ================================================================== what is written down
+void UTCDuty::TickFate(const TArray<ATCCharacter*>& Here)
+{
+	ATCGameState* GS = GetWorld()->GetGameState<ATCGameState>();
+	ATCOffice* HQ = GS->HQ();
+	// the new colleague is simply there one morning
+	if (Troy == 0)
+	{
+		if (TroyDay == 0) TroyDay = GS->Day() < 4 ? FMath::RandRange(4, 9) : GS->Day() + FMath::RandRange(1, 3);
+		const float Hr = GS->HourOfDay();
+		if (GS->Day() >= TroyDay && Hr > 5.7f && Hr < 9.f && HQ->People.Num() >= 10 && !HQ->bAlarm && HQ->IsReady()) Hire();
+	}
+	TCReport::Tick(GS);
+	const int32 N = HQ->People.Num();
+	GS->PeakPeople = FMath::Max(GS->PeakPeople, N);
+	// nobody is left: the office is lost, and every Director remembers it
+	Empty = N == 0 ? Empty + 1.f : 0.f;
+	if (Empty >= 5.f && GS->PeakPeople >= 10)
+	{
+		FTCLost L;
+		L.Name = HQ->OfficeName;
+		L.Day = GS->Day();
+		L.People = GS->PeakPeople;
+		L.Kills = GS->Kills;
+		GS->PeakPeople = 0;
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It) if (ATCPlayerController* PC = Cast<ATCPlayerController>(It->Get())) PC->ClientFell(L);
+		if (GetWorld()->GetNetMode() == NM_DedicatedServer) UTCProfile::Get()->Fell(L);
+		TCAwards::GiveAll(this, TEXT("Fallen"));
+		GS->Alert(ETCAlert::Danger, FString::Printf(TEXT("%s has fallen on day %d. %d people lived here once. Its picture will hang in the next office you start."), *L.Name, L.Day, L.People));
+		UE_LOG(LogTC, Display, TEXT("The office %s is lost on day %d"), *L.Name, L.Day);
+	}
+	if (GS->Day() != AwardDay && GetWorld()->GetNumPlayerControllers() > 0 && Here.Num())
+	{
+		AwardDay = GS->Day();
+		if (AwardDay >= 3) TCAwards::GiveAll(this, TEXT("Day2"));
+		if (AwardDay >= 7) TCAwards::GiveAll(this, TEXT("Week"));
+		if (AwardDay >= 30) TCAwards::GiveAll(this, TEXT("Month"));
+		if (N >= 150) TCAwards::GiveAll(this, TEXT("Crowd"));
+		if (Troy == 1 && AwardDay - TroySince >= 3) TCAwards::GiveAll(this, TEXT("Troy"));
+	}
+}
+
+bool UTCDuty::Hire()
+{
+	ATCGameState* GS = GetWorld()->GetGameState<ATCGameState>();
+	ATCOffice* HQ = GS->HQ();
+	if (Troy == 1 || !HQ->IsReady()) return false;
+	// behind the reception, where nobody looks
+	const FVector At = HQ->HallPoint(0);
+	const int32 Id = HQ->AddPerson(ETCRole::Manager, true, &At);
+	FTCPerson* P = HQ->Person(Id);
+	ATCNpc* N = HQ->Actor(Id);
+	if (!P) return false;
+	P->Name = TEXT("Troy L. Gee");
+	P->bTroll = true;
+	P->bFemale = false;
+	P->Skill = .9f;
+	P->Trust = 1.f;
+	P->Food = P->Water = P->Energy = P->Sanity = P->Health = 100.f;
+	if (N) { N->PersonName = P->Name; N->ApplyRole(*P); N->ForceNetUpdate(); }
+	Troy = 1;
+	TroySince = GS->Day();
+	UE_LOG(LogTC, Display, TEXT("The new colleague starts on day %d"), TroySince);
+	return true;
+}
+
+void UTCDuty::Styled(const ATCCharacter* C, const FTCStyle& S)
+{
+	const FString Name = DutyName(C);
+	ATCGameState* GS = GetWorld()->GetGameState<ATCGameState>();
+	if (Name.IsEmpty() || !GS) return;
+	FTCDirector* Q = GS->Directors.FindByPredicate([&](const FTCDirector& X) { return X.Name == Name; });
+	if (!Q) { Q = &GS->Directors.AddDefaulted_GetRef(); Q->Name = Name; }
+	if (Q->Plate == S.Plate) return;
+	Q->Plate = S.Plate;
+	GS->ForceNetUpdate();
+}
+
+void UTCDuty::ReportExtras(FTCReport& R)
+{
+	const ATCGameState* GS = GetWorld()->GetGameState<ATCGameState>();
+	const int32 Day = GS->Day();
+	if (Troy == 1 && TroySince == Day) R.News.Add(TEXT("A new colleague starts today: Troy L. Gee, administration. He has already done the work of the week."));
+	else if (Troy == 1)
+	{
+		static const TCHAR* const L[] = {TEXT("Troy finished the filing for this month. And for next month."), TEXT("Troy worked through the night again. Nobody has seen him eat."), TEXT("Troy has been voted most punctual. He was already there."), TEXT("The cafeteria has a plate left over every day. It is Troy's."),
+			TEXT("Troy was asked how he does it. He said: \"Problem?\""), TEXT("Somebody left a chair for Troy. He stands behind it.")};
+		if (Day - TroySince <= 2 || FMath::FRand() < .45f) R.News.Add(L[(Day + GS->Kills) % UE_ARRAY_COUNT(L)]);
+	}
+	if (Cat == 1 && FMath::FRand() < .5f)
+	{
+		static const TCHAR* const L[] = {TEXT("The cat slept on a keyboard. We sent 4,000 letters j to the archive."), TEXT("The cat brought a mouse. It was a computer mouse."), TEXT("The cat was promoted by the night shift. Nobody knows to what.")};
+		R.News.Add(L[Day % UE_ARRAY_COUNT(L)]);
+	}
+}
+
 // ================================================================== the picture
 void UTCDuty::Clear()
 {
@@ -1502,9 +1609,10 @@ void UTCDuty::Show()
 	uint32 H = HashCombineFast(HQ->BuildSerial, GetTypeHash(int32(GS->Today.Theme)) + GS->Today.Day * 31 + int32(GS->Today.Power * 100) + (GS->Hours < GS->Today.Until ? 7 : 0));
 	for (const FTCDirector& D : GS->Directors)
 	{
-		H = HashCombineFast(H, HashCombineFast(GetTypeHash(D.Name), D.Room));
+		H = HashCombineFast(H, HashCombineFast(GetTypeHash(D.Name), D.Room * 16 + D.Plate));
 		for (int32 i = 0; i < int32(ETCDeed::Count); ++i) H = HashCombineFast(H, D.Deeds[i]);
 	}
+	H = HashCombineFast(H, GetTypeHash(GS->Memory.Name) + GS->Memory.Day);
 	for (const auto& S : Shelf) H = HashCombineFast(H, HashCombineFast(uint32(S.Key), GetTypeHash(FIntVector(S.Value.GetLocation() / 2.0)) + int32(S.Value.Rotator().Yaw)));
 	if (H == Shown && Holder) return;
 	Shown = H;
@@ -1575,11 +1683,15 @@ void UTCDuty::Show()
 			const FTransform T(FRotator(0, Way.Rotation().Yaw, 0), HQ->ToWorld(P + FVector(-Way.Y, Way.X, 0) * (R.Floor < 0 ? 122.0 : 101.0) + Way * (R.Floor < 0 ? 16.1 : 7.6) + FVector(0, 0, 153)));
 			UStaticMeshComponent* C = Put(TEXT("Duty/SM_Duty_Nameplate"), T, 5000.f);
 			const FString Name = D ? D->Name : FString(TEXT("FREE"));
+			const TArray<TCStyles::FPlate>& Pls = TCStyles::Plates();
+			const TCStyles::FPlate& Pl = Pls[D && Pls.IsValidIndex(D->Plate) ? D->Plate : 0];
+			if (Pl.Wood) C->SetMaterialByName(TEXT("WoodDark"), TCCat::Material(Pl.Wood));
+			if (Pl.Metal) C->SetMaterialByName(TEXT("Brass"), TCCat::Material(Pl.Metal));
 			Sign(SNew(SBox).WidthOverride(808).HeightOverride(228).Padding(FMargin(26, 14))
 				[
 					SNew(SVerticalBox)
-					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[SNew(STextBlock).Font(TCS::Font(26, true)).Text(FText::FromString(D ? TEXT("DIRECTOR") : TEXT("DIRECTOR'S OFFICE"))).ColorAndOpacity(FLinearColor(.75f, .50f, .18f))]
-					+ SVerticalBox::Slot().FillHeight(1.f).HAlign(HAlign_Fill).VAlign(VAlign_Fill)[SNew(SScaleBox).Stretch(EStretch::ScaleToFit)[SNew(STextBlock).Font(TCS::Font(72, true)).Text(FText::FromString(Name)).ColorAndOpacity(FLinearColor(1.f, .74f, .32f))]]
+					+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[SNew(STextBlock).Font(TCS::Font(26, true)).Text(FText::FromString(D ? TEXT("DIRECTOR") : TEXT("DIRECTOR'S OFFICE"))).ColorAndOpacity(Pl.Text * .7f)]
+					+ SVerticalBox::Slot().FillHeight(1.f).HAlign(HAlign_Fill).VAlign(VAlign_Fill)[SNew(SScaleBox).Stretch(EStretch::ScaleToFit)[SNew(STextBlock).Font(TCS::Font(72, true)).Text(FText::FromString(Name)).ColorAndOpacity(Pl.Text)]]
 				], FTransform(T.GetRotation(), T.TransformPosition(FVector(1.98, 0, 0))), FVector2D(808, 228), 40.4, true, 2.4f);
 			FInfo& I = Infos.AddDefaulted_GetRef();
 			I.Box = C->Bounds.GetBox().ExpandBy(4.0);
@@ -1598,6 +1710,26 @@ void UTCDuty::Show()
 			I.Box = C->Bounds.GetBox();
 			I.Text = FString::Printf(TEXT("%s: %d"), TCDuty::DeedName(ETCDeed(i)), D->Deeds[i]);
 		}
+	}
+	// ---- the office that came before this one, in the lobby
+	if (GS->Memory.Is()) for (const FTCPiece& P : HQ->Plan.Pieces)
+	{
+		if (!P.Key || !P.Mesh || !FCString::Strstr(P.Mesh, TEXT("SM_Fur_Poster"))) continue;
+		const FTCRoom* R = HQ->RoomAt(HQ->ToWorld(P.T.GetLocation() + P.T.GetUnitAxis(EAxis::X) * 40.0 + FVector(0, 0, 60)));
+		if (!R || R->Type != ETCRoom::Lobby) continue;
+		const FTransform W(P.T.GetRotation(), HQ->ToWorld(P.T.GetLocation()));
+		UStaticMeshComponent* C = Put(TEXT("Fun/SM_Fun_Portrait"), W, 9000.f);
+		const FTCLost& L = GS->Memory;
+		Sign(SNew(SBox).WidthOverride(1080).HeightOverride(210).Padding(FMargin(20, 8))
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().FillHeight(1.f).HAlign(HAlign_Fill)[SNew(SScaleBox).Stretch(EStretch::ScaleToFit)[SNew(STextBlock).Font(TCS::Font(80, true)).Text(FText::FromString(L.Name)).ColorAndOpacity(FLinearColor(.02f, .010f, .003f))]]
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[SNew(STextBlock).Font(TCS::Font(44, true)).Text(FText::FromString(FString::Printf(TEXT("%d days, %d people"), L.Day, L.People))).ColorAndOpacity(FLinearColor(.03f, .015f, .005f))]
+			], FTransform(W.GetRotation(), W.TransformPositionNoScale(FVector(1.85, 0, 109))), FVector2D(1080, 210), 54.0, false, 1.f);
+		FInfo& I = Infos.AddDefaulted_GetRef();
+		I.Box = C->Bounds.GetBox();
+		I.Text = FString::Printf(TEXT("%s. It stood for %d days, %d people lived there, %d Trollge fell."), *L.Name, L.Day, L.People, L.Kills);
+		break;
 	}
 	// ---- the plan of the day, on an easel at the end of the meeting table
 	for (const FTCPiece& P : HQ->Plan.Pieces)

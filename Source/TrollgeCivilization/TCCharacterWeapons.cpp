@@ -8,6 +8,8 @@
 #include "TCGameState.h"
 #include "TCNpc.h"
 #include "TCOffice.h"
+#include "TCPlay.h"
+#include "TCProfile.h"
 #include "TCPlayerController.h"
 #include "TCProjectile.h"
 #include "TCTrollge.h"
@@ -93,6 +95,8 @@ void ATCCharacter::ShowWeapon()
 	UStaticMesh* M = W ? TCCat::Mesh(FString::Printf(TEXT("Weapons/SM_Wpn_%s"), *Id.ToString())) : nullptr;
 	GunFP->SetStaticMesh(M);
 	GunTP->SetStaticMesh(M);
+	TCStyles::Paint(GunFP, W, Worn.Finish);
+	TCStyles::Paint(GunTP, W, Worn.Finish);
 	const ETCStance St = W && (W->bPistolPose || W->Kind == ETCWeaponKind::Melee) ? ETCStance::Pistol : ETCStance::Rifle;
 	GunTP->SetRelativeTransform(TCGrip::WeaponInHand(St));
 	{
@@ -113,7 +117,7 @@ void ATCCharacter::ShowWeapon()
 
 void ATCCharacter::Select(int32 I)
 {
-	if (!Bag.IsValidIndex(I) || I == Held || bDown || Vehicle || Sit.b || Carry) return;
+	if (!Bag.IsValidIndex(I) || I == Held || bDown || Vehicle || Sit.b || Carry || Pool) return;
 	Held = uint8(I);
 	ReloadLeft = 0.f;
 	SwapLeft = .32f;
@@ -555,7 +559,11 @@ void ATCCharacter::ServerShots_Implementation(FName Id, FVector_NetQuantize From
 		S->Mag = int16(FMath::Max(0, S->Mag - (W->Rpm > 1500 ? 2 : 1)));
 	}
 	if (W->Kind == ETCWeaponKind::Foam) { if (UTCDuty* Du = UTCDuty::Get(this); Du && Hits.Num()) Du->Spray(this, From, (FVector(Hits[0].End) - FVector(From)).GetSafeNormal()); }
-	else ApplyShots(*W, From, Hits);
+	else
+	{
+		if (ATCRange* R = W->Mag > 0 ? UTCPlay::RangeOf(this) : nullptr) R->Shot(this);
+		ApplyShots(*W, From, Hits);
+	}
 	TArray<FVector_NetQuantize> Ends;
 	for (const FTCShotHit& H : Hits) Ends.Add(H.End);
 	if (Ends.Num() == 0) Ends.Add(FVector(From) + GetControlRotation().Vector() * 150);
@@ -600,7 +608,8 @@ void ATCCharacter::ApplyShots(const FTCWeaponDef& W, const FVector& From, const 
 		}
 		if (H.Actor && H.Ids.Num() == 0)
 		{
-			if (ATCBuildable* B = Cast<ATCBuildable>(H.Actor)) if (B->Def && B->Def->Id == TEXT("Mine")) { FTCHit X; X.Damage = 999; B->TCDamage(X); }
+			if (ATCBuildable* B = Cast<ATCBuildable>(H.Actor)) { if (B->Def && B->Def->Id == TEXT("Mine")) { FTCHit X; X.Damage = 999; B->TCDamage(X); } }
+			else if (ATCRange* R = Cast<ATCRange>(H.Actor)) R->Hit(this, H.End);
 		}
 	}
 	if (GS->Kills > KillsWas) Mark = 2;

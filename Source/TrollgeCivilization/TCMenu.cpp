@@ -2,10 +2,12 @@
 #include "TCCatalog.h"
 #include "TCGameInstance.h"
 #include "TCNvidia.h"
+#include "TCProfile.h"
 #include "TCSave.h"
 #include "TCSettings.h"
 #include "TCStyle.h"
 #include "TCUI.h"
+#include "TCUpdate.h"
 #include "Camera/CameraComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -217,7 +219,9 @@ void STCMenu::Construct(const FArguments& A, UWorld* W)
 		[
 			Live([] { return UTCSettings::Get().bShowFps ? TCFpsLine() : FString(); }, 13, Accent, true)
 		]
+		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(0, 0, 40, 40)[FTCUpdate::Card()]
 	];
+	FTCUpdate::Get().Look();
 	Show(0);
 }
 
@@ -231,6 +235,7 @@ void STCMenu::Show(int32 P)
 	case 3: W = Join(); break;
 	case 4: W = SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)[TCSettingsPage([this] { Show(0); }, World.Get())]; break;
 	case 5: W = Credits(); break;
+	case 6: W = SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)[TCAwards::Page([this] { Show(0); }, World.Get())]; break;
 	default: W = Home(); break;
 	}
 	Holder->SetContent(W);
@@ -252,6 +257,7 @@ TSharedRef<SWidget> STCMenu::Home()
 			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Host a LAN game"), [this] { bHost = true; Show(1); })]
 			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Join a game"), [this] { Show(3); if (UTCGameInstance* GI = UTCGameInstance::Get(World.Get())) GI->FindGames(); })]
 			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Settings"), [this] { Show(4); })]
+			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Achievements and clothes"), [this] { Show(6); })]
 			VAUTO.Padding(0, 0, 0, 9)[Big(TEXT("Credits"), [this] { Show(5); })]
 			VAUTO.Padding(0, 0, 0, 26)[Big(TEXT("Quit"), [W] { UKismetSystemLibrary::QuitGame(W, W->GetFirstPlayerController(), EQuitPreference::Quit, false); })]
 			VAUTO.Padding(2, 0, 0, 5)[Text(TEXT("Your name"), 11, Dim, true)]

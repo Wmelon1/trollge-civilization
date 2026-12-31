@@ -888,6 +888,157 @@ def Jukebox():
     return norm(m, .7)
 
 
+# ------------------------------------------------------------------ the cat
+def _voice(s, f, form, breath=.03):
+    """A throat: harmonics of f(t) through formants that move with time."""
+    t = T(s)
+    ph = 2 * np.pi * np.cumsum(f) / SR
+    y = np.zeros_like(t)
+    for k in range(1, 15):
+        fk = f * k
+        a = sum(g * np.exp(-((fk - c) / w) ** 2) for c, w, g in form(t))
+        y += a * np.sin(ph * k + .3 * k) / k ** .35
+    y /= np.abs(y).max()
+    return y + band(R.normal(0, 1, len(t)), 1500, 7000) * breath
+
+
+@snd()
+def CatMeow():
+    s = .78
+    t = T(s) / s
+    f = 480 + 330 * np.sin(np.pi * np.clip(t * 1.15, 0, 1)) ** 1.2 - 90 * t + 9 * np.sin(2 * np.pi * 6.5 * t * s)
+    y = _voice(s, f, lambda _: ((700 + 900 * np.sin(np.pi * t) ** 2, 420, 1.0), (2300 + 700 * np.sin(np.pi * t), 600, .55), (4200, 900, .16)))
+    return norm(y * np.sin(np.pi * t ** .62) ** .8, .62)
+
+
+@snd()
+def CatPurr():
+    s = 3.2
+    t = T(s)
+    y = np.zeros(len(t))
+    at, k = 0.0, 0
+    while at < s - .06:
+        breath_in = (at % 1.6) < .72
+        p = band(noise(.045), 60, 420 if breath_in else 620) * env(.045, .004, .012)
+        add(y, p, at, (.62 if breath_in else 1.0) * R.uniform(.8, 1.0))
+        at += (1 / 24.0 if breath_in else 1 / 27.0) * R.uniform(.96, 1.04)
+        k += 1
+    y += band(R.normal(0, 1, len(t)), 90, 500) * .02
+    return norm(y * np.minimum(1, np.minimum(t / .35, (s - t) / .5)), .55)
+
+
+@snd()
+def CatHiss():
+    s = 1.05
+    t = T(s) / s
+    y = band(noise(s), 2300, 11000) * 1.0 + band(noise(s), 700, 1800) * .18
+    e = np.minimum(1, t / .05) * (1 - t) ** .7 * (1 + .25 * band(R.normal(0, 1, len(t)), 5, 40) * 6)
+    y = y * e
+    f = 210 + 60 * (1 - t)
+    y += _voice(s, f, lambda _: ((900, 500, 1.0), (1900, 600, .6)), 0) * np.exp(-((t - .10) / .10) ** 2) * .20
+    return norm(y, .7)
+
+
+# ------------------------------------------------------------------ games in the office
+@snd()
+def PoolHit():
+    y = np.zeros(int(.16 * SR))
+    for f, d, a in ((2150, .012, 1.0), (3400, .009, .7), (5200, .006, .45), (7900, .004, .3)):
+        y += tone(.16, f, ph=.1) * env(.16, .0004, d) * a
+    y += band(noise(.16), 1500, 9000) * env(.16, .0003, .0025) * .9
+    return norm(y, .72)
+
+
+@snd()
+def PoolRail():
+    y = tone(.22, 145) * env(.22, .003, .035) + band(noise(.22), 80, 700) * env(.22, .003, .022) * .7
+    return norm(y, .5)
+
+
+@snd()
+def PoolCue():
+    y = tone(.12, 620) * env(.12, .0005, .008) + tone(.12, 1450) * env(.12, .0005, .005) * .6 + band(noise(.12), 600, 5000) * env(.12, .0004, .004)
+    return norm(y, .6)
+
+
+@snd()
+def PoolPocket():
+    y = np.zeros(int(.75 * SR))
+    add(y, band(noise(.2), 90, 900) * env(.2, .002, .03), 0, 1.0)
+    for i, at in enumerate((.10, .19, .26, .33)):
+        add(y, tone(.1, 1900 + 90 * i) * env(.1, .0005, .008) * .5 + band(noise(.1), 200, 2500) * env(.1, .001, .012), at, .55 - .1 * i)
+    r = band(noise(.4), 120, 600) * np.linspace(1, 0, int(.4 * SR)) ** 1.5
+    add(y, r, .30, .35)
+    return norm(y, .6)
+
+
+def _chip(s, f0, f1, shape='sq', d=.08, k=9.0):
+    t = T(s)
+    f = f1 + (f0 - f1) * np.exp(-t * k)
+    return band(tone(s, f, shape), 120, 9000) * env(s, .001, d)
+
+
+@snd()
+def ArcShot(): return norm(_chip(.16, 1900, 380, 'sq', .05, 16), .32)
+
+
+@snd()
+def ArcBoom():
+    y = band(np.repeat(R.uniform(-1, 1, int(.32 * SR / 12) + 1), 12)[:int(.32 * SR)], 80, 6000) * env(.32, .001, .08)
+    return norm(y + _chip(.32, 420, 60, 'sq', .08, 12) * .5, .42)
+
+
+@snd()
+def ArcHurt():
+    y = band(np.repeat(R.uniform(-1, 1, int(.8 * SR / 26) + 1), 26)[:int(.8 * SR)], 50, 3500) * env(.8, .001, .22)
+    return norm(y + _chip(.8, 300, 40, 'saw', .2, 5) * .8, .5)
+
+
+def _tune(notes, step, shape='sq'):
+    y = np.zeros(int((len(notes) * step + .25) * SR))
+    for i, n in enumerate(notes):
+        if n:
+            add(y, band(tone(step * 1.6, midi(n), shape), 150, 7000) * env(step * 1.6, .002, step * .55), i * step, 1.0)
+    return y
+
+
+@snd()
+def ArcStart(): return norm(_tune([60, 64, 67, 72, 0, 67, 72, 76], .085), .36)
+
+
+@snd()
+def ArcOver(): return norm(_tune([64, 63, 62, 61, 60, 0, 55, 0, 48], .13, 'tri') + 0, .45)
+
+
+@snd()
+def ArcWave(): return norm(_tune([72, 76, 79, 84], .06), .32)
+
+
+@snd()
+def RangeUp():
+    y = np.zeros(int(.4 * SR))
+    add(y, band(noise(.1), 300, 4000) * env(.1, .001, .012), 0, .7)
+    add(y, tone(.3, 310) * env(.3, .001, .05) + tone(.3, 790) * env(.3, .001, .03) * .6 + band(noise(.3), 500, 6000) * env(.3, .001, .01), .09, 1.0)
+    return norm(y, .5)
+
+
+@snd()
+def RangeHit():
+    y = np.zeros(int(.7 * SR))
+    for f, d, a in ((1240, .13, 1.0), (2015, .10, .8), (3160, .07, .6), (4720, .05, .4), (6900, .03, .25)):
+        y += tone(.7, f * 1.0, ph=.2) * env(.7, .0006, d) * a
+    y += band(noise(.7), 900, 9000) * env(.7, .0004, .006) * 1.2
+    return norm(y, .6)
+
+
+@snd()
+def RangeBuzz():
+    y = tone(.55, 196, 'saw') + tone(.55, 247, 'saw') * .8
+    y = band(y, 180, 3500) * np.minimum(1, np.minimum(T(.55) / .01, (.55 - T(.55)) / .05))
+    return norm(y, .42)
+
+
+
 def write(name, x):
     x = np.asarray(x)
     if x.ndim == 1:

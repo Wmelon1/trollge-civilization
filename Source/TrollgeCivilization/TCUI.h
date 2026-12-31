@@ -82,6 +82,9 @@ public:
 	TSharedPtr<SWidget> FocusTarget();
 	virtual bool SupportsKeyboardFocus() const override { return true; }
 
+	/** Tests: the pause menu shows achievements and clothes at once. */
+	bool bAwards = false;
+
 private:
 	TSharedRef<SWidget> Tablet();
 	TSharedRef<SWidget> TabOverview();
@@ -104,6 +107,8 @@ private:
 	TSharedRef<SWidget> Help();
 	TSharedRef<SWidget> Briefing();
 	TSharedRef<SWidget> ShiftScreen();
+	TSharedRef<SWidget> ReportPage();
+	TSharedRef<SWidget> ArcadeScreen();
 	void SyncPeople();
 	TWeakObjectPtr<ATCPlayerController> Owner;
 	TSharedPtr<SBox> Holder;
@@ -119,6 +124,8 @@ private:
 	float RadioAmount = 100.f;
 	int32 MapOffice = INDEX_NONE;
 	bool bSettings = false;
+	/** The report on the screen, to notice a new one. */
+	uint32 ReportSign = 0;
 	TArray<FName> Wanted;
 	/** Somebody clicked a tenth weapon. */
 	bool bBagFull = false;

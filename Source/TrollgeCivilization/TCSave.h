@@ -189,8 +189,18 @@ public:
 	UPROPERTY() float NextTrouble = -1.f;
 	UPROPERTY() float NextCase = -1.f;
 	UPROPERTY() bool bCat = false;
+	UPROPERTY() uint8 Cat = 0;
+	UPROPERTY() uint8 Troy = 0;
+	UPROPERTY() int32 TroyDay = 0;
+	UPROPERTY() int32 TroySince = 0;
+	UPROPERTY() FTCReport Report;
+	UPROPERTY() FTCSnap Since;
+	UPROPERTY() TArray<FTCScore> Scores;
+	UPROPERTY() FTCLost Memory;
+	UPROPERTY() int32 PeakPeople = 0;
 
-	static bool Store(UWorld* W, const FString& Slot);
+	/** bFresh: as if no Director had ever been there (a prepared world for a server). */
+	static bool Store(UWorld* W, const FString& Slot, bool bFresh = false);
 	/** The staff goes on while nobody plays. */
 	static void Away(UWorld* W, float Hours);
 	/** Since: do not add the staff's work for the time nobody played, only tell since when (nothing if nobody ever did). */

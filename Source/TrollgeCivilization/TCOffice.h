@@ -58,6 +58,8 @@ struct FTCPerson
 	UPROPERTY() float Drive = 0.f;
 	/** Has the day off until this world hour. */
 	UPROPERTY() float OffUntil = 0.f;
+	/** The new colleague. Nobody has noticed. */
+	UPROPERTY() bool bTroll = false;
 };
 
 /** Numbers shown on the Director's tablet. */

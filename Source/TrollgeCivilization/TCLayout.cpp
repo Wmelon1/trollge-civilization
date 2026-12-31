@@ -29,7 +29,7 @@ namespace TCPlan
 			{
 			case E::Lobby: case E::Corridor: return F < 0 ? TEXT("Concrete") : TEXT("Tile");
 			case E::Lab: case E::Infirmary: case E::Restroom: case E::Cafeteria: case E::SoldierLab: return TEXT("TileWhite");
-			case E::Workshop: case E::Garage: case E::Storage: case E::Bunker: return TEXT("Concrete");
+			case E::Workshop: case E::Garage: case E::Storage: case E::Bunker: case E::Range: return TEXT("Concrete");
 			case E::ServerRoom: case E::Containment: case E::PowerPlant: case E::WaterPlant: case E::SuperweaponLab: case E::Armory: return TEXT("MetalPlate");
 			case E::Hydroponics: return TEXT("ConcreteDark");
 			case E::Recreation: case E::Counseling: case E::Dormitory: case E::Director: return TEXT("WoodFloor");
@@ -561,6 +561,7 @@ namespace TCPlan
 				Wall(TEXT("Objects/SM_Obj_Vending"), 90, 100, false, 60);
 				Plant();
 				Posters(4);
+				Hang(TEXT("Fun/SM_Fun_CueRack"), 70);
 			}
 			void Meeting()
 			{
@@ -964,6 +965,65 @@ namespace TCPlan
 				Hang(TEXT("Furniture/SM_Fur_Clock"), 40);
 				Posters(1);
 			}
+			/** Lanes from the counter to the bullet traps, a way in beside them, and everything else on the side of the door. */
+			void Range()
+			{
+				const FWall* Way = Walls.FindByPredicate([](const FWall& W) { return W.Kind == 3; });
+				const bool bX = Rm.W >= Rm.H;
+				const double Len = bX ? X1 - X0 : Y1 - Y0, Wid = bX ? Y1 - Y0 : X1 - X0;
+				double D = Way ? (bX ? Way->P.X - X0 : Way->P.Y - Y0) : 0.0;
+				const bool bFlip = D > Len * .5;
+				if (bFlip) D = Len - D;
+				// along the lanes, and across
+				const float Yaw = bX ? (bFlip ? 180.f : 0.f) : (bFlip ? -90.f : 90.f);
+				const FVector2D O(bX ? (bFlip ? X1 : X0) : (X0 + X1) * .5, bX ? (Y0 + Y1) * .5 : (bFlip ? Y1 : Y0));
+				auto At = [&](double A, double B) { return O + Rot(A, B, Yaw); };
+				const double Row = FMath::Clamp(D + 165.0, 360.0, Len - 760.0);
+				const int32 N = FMath::Max(1, FMath::FloorToInt32((Wid - 104.0) / 240.0));
+				const double Low = -Wid * .5 + 6.0;                             // the way in is on the other side
+				{
+					const FVector2D M = At((Row - 40 + Len) * .5, 0);
+					Keep(M.X, M.Y, (Len - Row + 40) * .5, Wid * .5, Yaw);
+				}
+				for (int32 i = 0; i < N; ++i)
+				{
+					const double B = Low + 120.0 + i * 240.0;
+					const FVector2D C1 = At(Row, B), C2 = At(Len - 14.0, B);
+					Block(C1.X, C1.Y, 53, 120, Yaw);
+					Put(TEXT("Fun/SM_Rng_Counter"), C1.X, C1.Y, Yaw);
+					Block(C2.X, C2.Y, 34, 120, Yaw);
+					Put(TEXT("Fun/SM_Rng_Trap"), C2.X, C2.Y, Yaw + 180.f);
+					// near, middle, far: nobody hides behind somebody else
+					for (int32 k = 0; k < 3; ++k)
+					{
+						const FVector2D T = At(FMath::Lerp(Row + 230.0, Len - 130.0, k * .5), B + (k == 1 ? 58.0 : k == 0 ? -62.0 : -8.0) * (i % 2 ? -1.0 : 1.0));
+						Put(TEXT("Fun/SM_Rng_Base"), T.X, T.Y, Yaw + 180.f, 0, 2);
+					}
+				}
+				Loose();
+				double X, Y;
+				float Yw;
+				Wall(TEXT("Fun/SM_Rng_Console"), 36, 50, true, 80, &X, &Y, &Yw);
+				// the board where the shooters see it
+				FWall* Best = nullptr;
+				double Q = 1e18;
+				for (FWall& W : Walls)
+				{
+					if (W.Kind != 0) continue;
+					const FVector2D L2 = Rot(W.P.X - O.X, W.P.Y - O.Y, -Yaw);
+					if (L2.X < Row - 90.0 && FMath::Abs(L2.X - Row * .5) < Q) { Q = FMath::Abs(L2.X - Row * .5); Best = &W; }
+				}
+				if (Best)
+				{
+					const FVector2D P = Best->P + Best->N * (Best->Off + .6);
+					Put(TEXT("Fun/SM_Rng_Board"), P.X, P.Y, FMath::RadiansToDegrees(FMath::Atan2(Best->N.Y, Best->N.X)), 0, 2);
+					Best->Kind = 5;
+				}
+				if (Wall(TEXT("Objects/SM_Obj_WeaponRack"), 62, 206, false, 80, &X, &Y)) Use(ETCUse::Loadout, X, Y, 110, 130);
+				Wall(TEXT("Furniture/SM_Fur_TrashBin"), 36, 36, true, 0);
+				if (Wall(TEXT("Objects/SM_Obj_Bench"), 66, 180, true, 60, &X, &Y, &Yw)) { Spot(ETCSpot::Relax, X, Y, Yw, 2, -40, 0, TEXT("SitIdle"), 0, 60, 0); Spot(ETCSpot::Relax, X, Y, Yw, 2, 40, 0, TEXT("SitTalk"), 0, 60, 0); }
+				Posters(1);
+			}
 			void Furnish()
 			{
 				using E = ETCRoom;
@@ -993,6 +1053,7 @@ namespace TCPlan
 				case E::SuperweaponLab: Super(); break;
 				case E::Counseling: Counsel(); break;
 				case E::Director: Director(); break;
+				case E::Range: Range(); break;
 				case E::Garage: Garage(); break;
 				case E::Lobby: Lobby(); break;
 				case E::Corridor: Hallway(); break;
@@ -1001,7 +1062,7 @@ namespace TCPlan
 				}
 				Loose();
 				// a few standing places so people can meet anywhere
-				if (Rm.Type != E::Stairs && Rm.Type != E::Corridor && Rm.Type != E::Director)
+				if (Rm.Type != E::Stairs && Rm.Type != E::Corridor && Rm.Type != E::Director && Rm.Type != E::Range)
 				{
 					for (int32 i = 0, n = 0; i < 24 && n < 1 + Rm.Area() / 6; ++i)
 					{
@@ -1844,6 +1905,8 @@ namespace TCPlan
 				{
 					Piece(F < 0 ? TEXT("Building/SM_Bld_StairsBase") : TEXT("Building/SM_Bld_Stairs"), Sc, 0, F);
 				}
+				// the walls below end under the slab: its edge closes the slit
+				if (F > Lo) Piece(TEXT("Building/SM_Bld_StairBand"), Sc, 0, F, 0, nullptr, 2);
 				if (F == Lo)
 				{
 					Piece(TEXT("Building/SM_Bld_Floor"), FVector(-C * .5, C * .5, Z), 0, F, 0, TEXT("Concrete"));

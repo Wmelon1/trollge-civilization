@@ -30,6 +30,10 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - Directors take part in the office (owner, 2026-12-30): shifts, emergencies by hand, treating the wounded, the morning briefing, decisions at the door, walking the floor, a room of their own with trophies. No special roles for Directors. The staff still have to manage everything without any Director.
 - The morning briefing (owner, 2026-12-30): the best two civilian managers, military directors, researchers, counselors and engineers sit at the table. Best = most sanity and energy. Many more chairs at the same table for Directors.
 - One newcomer every two game hours at the headquarters, and at every other office with more than 30 people. Survivors who follow the signal stay as they are and come on top (owner, 2026-12-30).
+- Morning report at 6:00 on one page: what happened, what runs out next, three suggestions to click. Achievements unlock coats, name plates and weapon finishes; the next world's lobby shows a portrait of the office that was lost. A docile Trollge in a tie joins the staff one day and nobody notices. The cat stays when a Director says so, sleeps on keyboards and hisses towards the next raid (owner, 2026-12-30).
+- Games: arcade, pool, shooting range, all with high scores. **No vehicle races: every game is inside the office** (owner, 2026-12-30).
+- The game looks for a new release at every start and offers to download and install it (owner, 2026-12-30).
+- Tests: short. Confirm a thing twice, then go on to the next (owner, 2026-12-30).
 - FPS counter as a setting. Flashlight: the owner only wanted the hint for it, not another brightness.
 - Graphics very good, Nanite everywhere, optimised hard. CC0 downloads approved: Blender Human Base Meshes, Poly Haven textures.
 
@@ -183,6 +187,22 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - Tests: `tc.duty [label]` (everything at a glance), `tc.team`, `tc.workseat <1-4>` + `tc.solve [0]`, `tc.trouble <0-2> [1]` + `tc.gotrouble`, `tc.gotool <1|2>`, `tc.fallen` + `tc.gofallen` + `tc.gobed`, `tc.brief <0-5>`, `tc.case [kind]` + `tc.gocase`, `tc.myroom <0-2>`, `tc.deeds <n>`, `tc.gopeer`. In scripts, `until <players2|trouble|fixed|fallen|carry|helped|asks|brief> <seconds>` waits for something to happen, which is what tests with several players need.
 - Newcomers: `ATCOffice::Drip`. Measured: +4 and +4 people in 8.8 hours each at the headquarters, plus a group of 4 from the signal.
 
+## Report, achievements, games, cat, colleague
+- `TCFun.h` holds the replicated and saved data. `TCReport::Tick` writes the page when a new day is six hours old (`ATCGameState::Report`), compared with `Since`. `ReportTips` weighs everything the office could do and keeps the best three with different reasons; `Do` carries one out.
+- Achievements (`TCProfile`): a save file of their own on the player's computer (`TCProfile.sav`), never part of a world. The server calls `TCAwards::Give`, the client counts. `ETCDeed`s count by themselves (`UTCDuty::Deed`). Coats and finishes only swap materials (`TCStyles::Dress`, `Paint`), replicated as `ATCCharacter::Worn`; the plate is kept with `FTCDirector`.
+- A lost office: nobody left for five seconds in an office that once had ten people (`TickFate`). `ATCGameMode::NewWorld` takes the last one into `GS->Memory`, `UTCDuty::Show` hangs its portrait over the first poster of the lobby.
+- `UTCPlay::Sync` (server) keeps an `ATCPool` at every pool table, plan piece or carried one, and an `ATCRange` in every Shooting Range. `FocusAt` finds games and the cat under a look, `ServerDuty` 9, 11 and 12 use them.
+- **Pool:** `FTCPoolSim` has equal steps of 1/480 s and no engine physics. Only the stroke is replicated; every machine computes the same run, the server's rest positions have the last word. `tc.pool sim` plays 40 strokes twice and compares them.
+- **Range:** the troughs, console and board are plan pieces, the targets are components of the actor. Bullets hit a box that only exists while a target stands. Ammunition is given back after the round.
+- **Arcade:** `STCArcade`, only on the player's computer, reports its score.
+- **Cat:** `ATCCat`, meshes for eight steps, sitting, sleeping and hissing, three heads. She learns of a raid when the group forms, which is some minutes before the alarm.
+- **Troy:** `FTCPerson::bTroll`. `ATCNpc` hides the skeleton and shows `SM_Trollge_P1` with an outfit; `TCIsHuman` is false, so nobody hunts him. Not animated, like every Trollge.
+- **Updater** (`TCUpdate`): asks GitHub for the latest release, compares it with `ProjectVersion`, needs an asset `*-Windows.zip` with a `sha256` digest. The exchange of the files is a PowerShell script inside the .exe that runs after the game has closed, and puts everything back when something fails. Test with `-TCUpdate=http://127.0.0.1:<port>/latest.json`. The zip may hold the files directly or in one folder.
+- **Stairwell:** the floor is 10 cm thick and the walls below end 30 cm lower; `SM_Bld_StairBand` closes the slit around the stairs on every floor.
+- Tests: `tc.report [tip]`, `tc.award`, `tc.style`, `tc.arcade`, `tc.pool`, `tc.lane`, `tc.cat`, `tc.troy`, `tc.fall`, `tc.words` (every room must be understood by its own name), `tc.addroom`, `tc.roomview`, `tc.fresh <slot>` (a world as if nobody had ever been there, for a server).
+- A console command name that exists twice crashes the program when it closes.
+- Face material: vertex blue must be 0 where the picture shows (`ob['var'] = 0` in `tclib`), otherwise the face is plain white.
+
 ## The walking mesh
 - The size of the tiles is chosen on purpose: all offices stand on multiples of 8 m, so with tiles of 8 m a border always runs through the middle of the stairs. With bigger tiles the engine sometimes puts two flights above each other into one layer, and the upper one wipes out the lower one: a whole floor is cut off. Moving an office or changing `TileSizeUU` / `CellSize` needs `tc.stairs` and `tc.spots` in several random worlds.
 - `CellSize` and `AgentMaxStepHeight` are only read from `NavMeshResolutionParams`. The old single settings do nothing.
@@ -211,7 +231,7 @@ Recruits assemble at a rally point (80 % present or 330 s), march, storm at 95 m
 ## Pipeline map (SourceArt)
 - `Scripts/generate_terrain.py` -> height/layers + `Content/Data` (world.json, height_2m.bin, forest/clear maps) + map picture.
 - `Scripts/generate_textures.py`, `Scripts/fetch_polyhaven.py`, `Scripts/trollge_faces.py` -> textures.
-- `Blender/build_*.py` (trollge, nature, building, objects, furniture, duty, people, vehicles, weapons, anims) -> `Exports/`; `--preview` writes contact sheets to `Renders/`.
+- `Blender/build_*.py` (trollge, nature, building, objects, furniture, duty, fun, people, vehicles, weapons, anims) -> `Exports/`; `--preview` writes contact sheets to `Renders/`.
 - `Scripts/Unreal/step1_textures, step2_materials, step2b_materials, step3_meshes (TC_CAT=Category), step3b_grass, step4_landscape_material, step5_map (needs full editor), step6_people, step2c_sky, step7_audio_icons, step8_menu_map (full editor)` import everything. Sounds come from `Scripts/generate_audio.py`, the Soldier Lab from `Blender/build_lab.py` (`live()` builds in a scene of its own in an open Blender) and `step2e_lab.py`, menu icons from `Blender/build_icons.py`, the browsable .blend files from `Blender/make_library.py` and `build_people.py -- --blend-only`.
 - People are not FBX: Blender writes `.tcsk` (skinned mesh) / `.tcan` (animation) and `UTCEditorLib` builds the assets on the UE mannequin skeleton, so all template mocap in `/Game/Characters/Mannequins/Anims` plays on them. Female meshes use Quinn's proportions.
 - HLSL custom node input names are case-insensitive (v and V collide!). Run matcheck on the log after material changes.

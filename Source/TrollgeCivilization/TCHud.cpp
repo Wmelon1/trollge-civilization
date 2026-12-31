@@ -7,6 +7,7 @@
 #include "TCNpc.h"
 #include "TCOffice.h"
 #include "TCPlayerController.h"
+#include "TCPlay.h"
 #include "TCSettings.h"
 #include "TCSky.h"
 #include "TCStyle.h"
@@ -104,6 +105,11 @@ void STCHud::Tick(const FGeometry& G, const double T, const float Dt)
 		Hooked = GS;
 		Hook = GS->OnAlert.AddSP(this, &STCHud::OnAlert);
 	}
+	if (ATCPlayerController* Me2 = Owner.Get(); Me2->Toasts.Num() && Now - Me2->Toasts[0].At > 7.0)
+	{
+		Me2->Toasts.RemoveAt(0);
+		if (Me2->Toasts.Num()) Me2->Toasts[0].At = Now;
+	}
 	if (const ATCCharacter* C = PC->Me())
 	{
 		// it is dark and nobody has found the flashlight yet
@@ -162,15 +168,30 @@ int32 STCHud::OnPaint(const FPaintArgs& Args, const FGeometry& G, const FSlateRe
 	{
 		World(P, C);
 		P.L += 2;
-		Compass(P, C);
+		if (!C->Pool) Compass(P, C);
 		Status(P);
-		if (!PC->UiOpen()) { Cross(P, C); Builder(P, C); Hints(P, C); }
+		if (C->Pool) { Games(P, C); }
+		else if (!PC->UiOpen()) { Cross(P, C); Builder(P, C); Hints(P, C); Games(P, C); }
 		if (C->Vehicle) Vehicle(P, C);
-		else if (PC->Panel != ETCPanel::Dialogue) Weapon(P, C);
-		if (PC->Panel != ETCPanel::Dialogue) Vitals(P, C);
+		else if (PC->Panel != ETCPanel::Dialogue && !C->Pool) Weapon(P, C);
+		if (PC->Panel != ETCPanel::Dialogue && !C->Pool) Vitals(P, C);
 	}
 	P.L += 2;
 	Alerts(P);
+	// an achievement
+	if (PC->Toasts.Num())
+	{
+		const ATCPlayerController::FToast& T = PC->Toasts[0];
+		const float Age = float(Now - T.At), A = FMath::Clamp(Age * 3.f, 0.f, 1.f) * FMath::Clamp(7.f - Age, 0.f, 1.f);
+		const double Wd = FMath::Max(P.Measure(T.Head, 19, true).X, P.Measure(T.Text, 12).X) + 60, X0 = P.Z.X * .5 - Wd * .5, Y0 = 132 - (1.f - FMath::Clamp(Age * 3.f, 0.f, 1.f)) * 24;
+		P.Alpha = A;
+		P.Round(X0, Y0, Wd, 86, FLinearColor(.02f, .055f, .055f, .95f), 9);
+		P.Rect(X0 + 14, Y0 + 80, (Wd - 28) * FMath::Clamp(1.f - Age / 7.f, 0.f, 1.f), 2, Accent);
+		P.Text(TEXT("ACHIEVEMENT"), P.Z.X * .5, Y0 + 9, 9, Accent, .5f, true);
+		P.Text(T.Head, P.Z.X * .5, Y0 + 23, 19, White, .5f, true);
+		P.Text(T.Text, P.Z.X * .5, Y0 + 54, 12, Dim, .5f);
+		P.Alpha = 1.f;
+	}
 	if (C->bDown)
 	{
 		P.Rect(0, P.Z.Y * .36, P.Z.X, 150, FLinearColor(.05f, .0f, .0f, .72f));
@@ -468,6 +489,14 @@ void STCHud::Status(FPen& P) const
 		Y += 19;
 		P.Text(FString::Printf(TEXT("today: %s   %s"), *FString(TCDuty::ThemeName(GS->Today.Theme)).ToLower(), *TCDuty::ThemeGain(GS->Today.Theme, GS->Today.Power)), X, Y, 10, Accent);
 	}
+	if (GS->Report.Day == GS->Day() && PC->ReadDay != GS->Report.Day && Hr < 13.f)
+	{
+		Y += 21;
+		const FString S2 = FString::Printf(TEXT("[%s]  Morning report"), *UTCSettings::Get().KeyName(TEXT("Report")));
+		const FVector2D M2 = P.Measure(S2, 11, true);
+		P.Round(X - 6, Y - 3, M2.X + 12, M2.Y + 6, FLinearColor(.02f, .20f, .19f, .85f), 4);
+		P.Text(S2, X, Y, 11, White, 0, true);
+	}
 	TArray<ATCTroubleSpot*> Tr;
 	UTCDuty::Troubles(PC, Tr);
 	for (const ATCTroubleSpot* X1 : Tr)
@@ -750,6 +779,68 @@ void STCHud::Scope(FPen& P) const
 	P.Rect(O.X - 1.2, O.Y - 1.2, 2.4, 2.4, Bad);
 	const ATCCharacter* C = Owner->Me();
 	P.Text(FString::Printf(TEXT("%.0f m"), FVector::Dist(C->LookPoint(200000.f), C->GetActorLocation()) / 100), O.X + 60, O.Y + R * .62, 12, FLinearColor(.9f, .2f, .15f), 0, true, false);
+}
+
+void STCHud::Games(FPen& P, const ATCCharacter* C) const
+{
+	const UTCSettings& K = UTCSettings::Get();
+	const double Mx = P.Z.X * .5;
+	if (const ATCPool* T = IsValid(C->Pool) ? C->Pool.Get() : nullptr)
+	{
+		// ---- who plays, and how it stands
+		const double W = 250, X0 = Mx - T->Players.Num() * W * .5;
+		for (int32 i = 0; i < T->Players.Num(); ++i)
+		{
+			const FTCPoolPlayer& Q = T->Players[i];
+			const bool b = i == T->Turn;
+			P.Round(X0 + i * W + 4, 24, W - 8, 58, b ? FLinearColor(.02f, .22f, .20f, .92f) : FLinearColor(.012f, .017f, .021f, .80f), 7);
+			P.Text(Q.Name.Left(16), X0 + i * W + 18, 33, 14, b ? White : Dim, 0, true);
+			P.Text(Q.Best > 0 ? FString::Printf(TEXT("best run %d"), Q.Best) : FString(TEXT("no ball yet")), X0 + i * W + 18, 55, 10, Dim);
+			P.Text(FString::Printf(TEXT("%d"), Q.Points), X0 + (i + 1) * W - 20, 31, 27, b ? Accent : White, 1.f, true);
+		}
+		if (!T->Say.IsEmpty())
+		{
+			const double Wd = P.Measure(T->Say, 15, true).X;
+			P.Round(Mx - Wd * .5 - 16, 94, Wd + 32, 32, FLinearColor(0, 0, 0, .55f), 6);
+			P.Text(T->Say, Mx, 100, 15, White, .5f, true);
+		}
+		const bool bMine = T->MyTurn(C);
+		if (bMine)
+		{
+			// how hard
+			const double Bw = 420, Y = P.Z.Y - 92;
+			P.Round(Mx - Bw * .5 - 6, Y - 6, Bw + 12, 26, FLinearColor(0, 0, 0, .60f), 6);
+			P.Rect(Mx - Bw * .5, Y, Bw, 14, FLinearColor(1, 1, 1, .08f));
+			if (T->MyPower > 0) P.Rect(Mx - Bw * .5, Y, Bw * T->MyPower, 14, FMath::Lerp(Accent, Bad, FMath::Square(T->MyPower)));
+			// where the tip meets the ball
+			const FVector2D O(Mx + Bw * .5 + 56, Y + 7);
+			P.Round(O.X - 27, O.Y - 27, 54, 54, FLinearColor(.86f, .86f, .82f, .96f), 27);
+			P.Round(O.X + T->MySpin.X * 26 - 5, O.Y - T->MySpin.Y * 26 - 5, 10, 10, FLinearColor(.75f, .03f, .02f, 1.f), 5);
+		}
+		const FString H = bMine ? FString::Printf(TEXT("Mouse: aim   [%s] fine   hold [%s] and let go: strike   wheel, %s, %s: spin   [%s] leave"), *K.KeyName(TEXT("Aim")), *K.KeyName(TEXT("Fire")), *K.KeyName(TEXT("Left")), *K.KeyName(TEXT("Right")), *K.KeyName(TEXT("Use")))
+			: FString::Printf(TEXT("%s   [%s] leave"), T->Rolling() ? TEXT("...") : T->Current() ? *FString::Printf(TEXT("%s plays"), *T->Current()->Name) : TEXT(""), *K.KeyName(TEXT("Use")));
+		P.Text(H, Mx, P.Z.Y - 50, 12, White, .5f);
+		return;
+	}
+	const ATCRange* R = nullptr;
+	for (TActorIterator<ATCRange> It(C->GetWorld()); It; ++It) if (It->Stage && It->Holds(C)) R = *It;
+	if (!R) return;
+	const FString T1 = R->Stage == 1 ? FString::Printf(TEXT("%d"), R->Left) : R->Stage == 3 ? FString(TEXT("TIME")) : FString::Printf(TEXT("0:%02d"), R->Left);
+	P.Round(Mx - 80, 78, 160, 50, FLinearColor(0, 0, 0, .62f), 7);
+	P.Text(T1, Mx, 82, 28, R->Stage == 2 && R->Left <= 10 ? Bad : White, .5f, true);
+	double Y = 138;
+	for (const FTCShooter& S : R->Shooters)
+	{
+		P.Text(FString::Printf(TEXT("%s   %d"), *S.Name, S.Points), Mx, Y, 17, S.Who == C ? Accent : White, .5f, true);
+		Y += 26;
+	}
+	const float A = float(Now) - R->LastTime;
+	if (R->LastPoints && A < .9f)
+	{
+		P.Alpha = FMath::Clamp((.9f - A) * 2.5f, 0.f, 1.f);
+		P.Text(FString::Printf(TEXT("%+d"), R->LastPoints), Mx + 34, P.Z.Y * .5 - 40 - A * 46, 22, R->LastPoints < 0 ? Bad : Good, 0, true);
+		P.Alpha = 1.f;
+	}
 }
 
 void STCHud::Hints(FPen& P, const ATCCharacter* C) const

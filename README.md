@@ -22,7 +22,7 @@ More pictures are in `Docs/Screenshots`.
 
 You need a graphics card with DirectX 12. On an NVIDIA RTX card the game also offers DLSS and Frame Generation, see [Graphics and speed](#graphics-and-speed). It was built and measured on an RTX 5070 Ti Laptop; on weaker cards start with *Quality: Low* or *Medium*.
 
-To play together, everybody needs the same version of the game.
+To play together, everybody needs the same version of the game. From version 0.5.0 on the game looks for a new release at every start and offers to install it: it downloads the new version, closes, replaces its files and starts again. Worlds and settings stay.
 
 Every new world is different: the rooms and corridors of every office are rolled anew, and so are the names of the offices. If you prefer Northgate, Harlow and Fort Kessler, choose *The original ones* when you create the world.
 
@@ -144,6 +144,32 @@ The staff manage without you, but you do these things faster and better.
 | **Walking the floor** | Be there: talk to people, sit down with them at lunch. | Whoever met a Director within the last day works better. Whoever has not seen one for two days loses heart. |
 | **Your own office** | Every Director gets one, with a name plate at the door. Move the furniture as you like. Trophies for raids, missions, rescues, catches and work appear on the shelf. | Work at your own desk pays 25 % more, and more people come to you with their problems. |
 
+### The morning report
+
+Every morning at six a page is on your desk: press **O**. It says what happened since yesterday, what runs out next and when, and suggests three things that would help most. A click does them: give people a job, order a room, research something, buy supplies.
+
+### Games in the office
+
+| | |
+|---|---|
+| ![Pool](Docs/Screenshots/29_pool.jpg) | ![The shooting range](Docs/Screenshots/30_shooting_range.jpg) |
+
+- **Pool.** Press **E** at any pool table. Every ball is a point and another turn, the white one costs a point. Up to eight people take turns at one table. Mouse to aim, hold the left button and let go to strike, wheel and A / D for spin.
+- **Troll Attack** on the arcade machines in the Recreation Room. They come down in rows, and all you have is a desk. Hits in a row are worth up to five times as much.
+- **Shooting Range**, a room you can order. Press the button, 45 seconds, targets pop up. The grin counts double. The clerk only wanted to bring the invoices. Practice costs no ammunition.
+
+Each game keeps a list of the best five of the office.
+
+### The office cat, and other colleagues
+
+One day somebody will ask you whether the cat may stay. If she does, she sleeps on keyboards and chairs and likes to be petted. When she runs to one side of the building and hisses, believe her: that is where they gather for the next raid, long before the alarm. And if you think there is something odd about the new one in administration: nobody else does.
+
+### Achievements and clothes
+
+*Achievements and clothes* in the main menu and in the pause menu. There are 26 achievements, and most of them unlock a coat, a name plate for your office or a finish for your weapons. They belong to you, not to a world. If an office is lost, the lobby of the next one you start shows its portrait.
+
+![The wardrobe](Docs/Screenshots/31_achievements.jpg)
+
 ### Newcomers
 
 One survivor finds the headquarters every two hours, and so does one for every other office with more than 30 people. Groups that follow the signal of your radio come on top of that. They stay only while there is enough food and, at your place, a free bed: *Tablet > Overview* says why somebody was turned away.
@@ -156,10 +182,10 @@ Money, food, water, medicine, materials, ammo, power and ink samples. Samples co
 
 | For | Rooms |
 |---|---|
-| Living | Dormitory, Cafeteria, Restroom, Recreation, Counseling, Infirmary |
+| Living | Dormitory, Cafeteria, Restroom, Recreation (pool and arcade), Counseling, Infirmary |
 | Supplies | Storage, Workshop, Hydroponics*, Water Plant*, Power Plant*, Garage |
 | Progress and money | Lab, Server Room (faster research), Open Office, Meeting Room (morning briefing), Radio, Director's Office |
-| Defence | Barracks, Armory, Bunker, Command, Containment*, Superweapon Lab*, Soldier Lab* |
+| Defence | Barracks, Armory, Shooting Range, Bunker, Command, Containment*, Superweapon Lab*, Soldier Lab* |
 
 \* needs research
 
@@ -327,7 +353,7 @@ Good to know:
 | F5 | View: own eyes, from behind, from the front |
 | Space twice | Sandbox worlds: fly |
 | E | Use, talk, enter. Hold: repair, bandage |
-| Tab, M | Director's tablet, map |
+| Tab, M, O | Director's tablet, map, morning report |
 | Q | Spawn menu |
 | G, T, C, X, B | Building: grid on/off, tilt, copy, take apart, loose or frozen |
 | Z, H, J, K, L | Squad: follow, go there, next formation, charge, gather soldiers |

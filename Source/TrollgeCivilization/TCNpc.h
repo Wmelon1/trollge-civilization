@@ -28,7 +28,9 @@ struct FTCNpcLook
 	UPROPERTY() FName Weapon;
 	/** Upgrades from the Soldier Lab (ETCMod), one bit each. */
 	UPROPERTY() uint64 Mods = 0;
-	bool operator==(const FTCNpcLook& O) const { return Role == O.Role && bFemale == O.bFemale && Seed == O.Seed && Weapon == O.Weapon && Mods == O.Mods; }
+	/** A docile Trollge in a tie. */
+	UPROPERTY() bool bTroll = false;
+	bool operator==(const FTCNpcLook& O) const { return Role == O.Role && bFemale == O.bFemale && Seed == O.Seed && Weapon == O.Weapon && Mods == O.Mods && bTroll == O.bTroll; }
 };
 
 USTRUCT()
@@ -55,7 +57,7 @@ public:
 
 	// ---- target
 	virtual bool TCIsAlive() const override { return !bDead && !bFallen; }
-	virtual bool TCIsHuman() const override { return true; }
+	virtual bool TCIsHuman() const override { return !Look.bTroll; }
 	virtual float TCThreat() const override;
 	virtual void TCDamage(const FTCHit& Hit) override;
 	virtual FVector TCAimPoint() const override;
@@ -300,4 +302,8 @@ private:
 	FName SkinName;
 	bool bSkinDirty = false, bPosed = false;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> GlowSkin;
+	/** The new colleague: the figure, and what he wears. */
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Ink1;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> Tie;
+	float Aside = 0.f;
 };

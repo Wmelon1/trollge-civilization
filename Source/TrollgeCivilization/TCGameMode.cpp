@@ -7,6 +7,7 @@
 #include "TCMenu.h"
 #include "TCNames.h"
 #include "TCOffice.h"
+#include "TCProfile.h"
 #include "TCPlayerController.h"
 #include "TCSave.h"
 #include "TCServer.h"
@@ -184,6 +185,8 @@ void ATCGameMode::NewWorld()
 		ATCVehicle::Spawn(GetWorld(), TEXT("Pickup"), H->ToWorld(FVector(-2300, 3600, -20)), 80);
 		ATCVehicle::Spawn(GetWorld(), TEXT("Quad"), H->ToWorld(FVector(-1500, 3700, -20)), 85);
 	}
+	// the last office that did not make it is remembered in this one
+	if (const UTCProfile* P = UTCProfile::Get(); P->Lost.Num()) GS->Memory = P->Lost.Last();
 	GS->Trolls->SeedPopulation(GS->Rules.StartTrolls, GS->Rules.Difficulty >= 2 ? 8 : 4);
 	GS->Alert(ETCAlert::Mission, TEXT("Welcome, Director. This is the last office of its kind. Build a Radio Tower on the roof to find out who else is alive."));
 }
