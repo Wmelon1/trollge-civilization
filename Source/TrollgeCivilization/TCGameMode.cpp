@@ -132,6 +132,12 @@ void ATCGameMode::StartPlay()
 	}
 	if (bLoaded)
 	{
+		if (bServer && FTCServer::Get().Change >= 0)
+		{
+			const int32 Was = GS->Rules.Difficulty;
+			GS->Rules.SetDifficulty(uint8(FTCServer::Get().Change));
+			UE_LOG(LogTC, Display, TEXT("Difficulty of this world: %d, was %d (health %.2f, damage %.2f, growth %.2f)"), GS->Rules.Difficulty, Was, GS->Rules.TrollHealth, GS->Rules.TrollDamage, GS->Rules.Growth);
+		}
 		GI->SaveSlot = GI->LoadSlot;
 		GI->LoadSlot.Empty();
 		// the host was spawned before the file was read

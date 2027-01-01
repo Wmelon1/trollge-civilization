@@ -15,6 +15,8 @@ struct FTCServer
 	/** Seconds without a Director before the world rests. */
 	float RestAfter = 60.f;
 	/** Only for a world that does not exist yet. */
+	/** Difficulty for a world that already exists; -1 = it keeps its own. */
+	int32 Change = -1;
 	FTCRules Rules;
 
 	static bool Is();

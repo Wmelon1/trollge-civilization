@@ -13,6 +13,7 @@
 #include "TCPlayerController.h"
 #include "TCProfile.h"
 #include "TCUpdate.h"
+#include "TCVehicle.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/World.h"
@@ -280,3 +281,14 @@ FUN(FunCrowd, "tc.crowd", "tc.crowd <people> [savings]: fills the office; withou
 	UE_LOG(LogTC, Display, TEXT("TCTEST crowd: pop %d, beds %d, bodies here %d, on my list %d, civilians %d, money %.0f, savings %d, %.0f fps"), HQ->Stats.Pop, HQ->Stats.Beds, N, PC ? PC->PeopleView.Num() : -1, HQ->Stats.Roles[0], HQ->Stock[ETCRes::Money], HQ->Auto.Savings, GAverageFPS);
 }));
 #undef FUN
+static FAutoConsoleCommandWithWorldAndArgs FunHeroes(TEXT("tc.heroes"), TEXT("everybody from the Soldier Lab: where they are and what they do"), FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& A, UWorld* W)
+{
+	const ATCOffice* HQ = W->GetGameState<ATCGameState>()->HQ();
+	for (const FTCPerson& P : HQ->People) if (P.Mods || P.Role == ETCRole::Supersoldier)
+	{
+		const ATCNpc* N = HQ->Actor(P.Id);
+		UE_LOG(LogTC, Display, TEXT("TCTEST hero %s id %d: %d upgrades, health %.0f, order %s at %s, squad %d, lab %d, road %d | body %s, %s, task %s, vehicle %s seat %d, dead %d fallen %d limp %d air %d, HQ at %s"), *P.Name, P.Id, FMath::CountBits64(P.Mods), P.Health, TC::TaskName(P.Order), *P.OrderAt.ToCompactString(), P.Squad, P.Lab, P.bRoad,
+			N ? TEXT("yes") : TEXT("NO"), N ? *N->GetActorLocation().ToCompactString() : TEXT("-"), N ? TC::TaskName(N->Task) : TEXT("-"), N && N->Vehicle ? *N->Vehicle->GetName() : TEXT("none"), N ? N->Seat : -1, N && N->bDead, N && N->bFallen, N && N->bLimp, N ? N->AirMode : 0, *HQ->GetActorLocation().ToCompactString());
+	}
+	for (const FTCSquad& S : W->GetGameState<ATCGameState>()->Squads) UE_LOG(LogTC, Display, TEXT("TCTEST squad %d %s: %d people, order %d, anchor %s, mission %d"), S.Id, *S.Name, S.Count, int32(S.Order), *S.Anchor.ToCompactString(), S.Mission);
+}));

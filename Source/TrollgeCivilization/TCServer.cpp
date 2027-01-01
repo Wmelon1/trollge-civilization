@@ -34,6 +34,9 @@ TickRate = 30
 ; The staff's work for that time is added when somebody comes back, see OfflineHours
 RestAfter = 60
 
+; changes the difficulty of the world that is already there: 0 Calm, 1 Normal, 2 Hard, 3 Nightmare. Empty = it stays as it is
+WorldDifficulty =
+
 ; ---- everything below only counts when a new world is made
 
 ; 0 Calm, 1 Normal, 2 Hard, 3 Nightmare. Sets health, damage and growth of the Trollge
@@ -90,6 +93,7 @@ const FTCServer& FTCServer::Get()
 	S.MaxPlayers = int32(Num(TEXT("MaxPlayers"), 4, 1, 16));
 	S.TickRate = int32(Num(TEXT("TickRate"), 30, 10, 60));
 	S.RestAfter = float(Num(TEXT("RestAfter"), 60, 5, 86400));
+	S.Change = int32(Num(TEXT("WorldDifficulty"), -1, -1, 3));
 	S.Rules.SetDifficulty(uint8(Num(TEXT("Difficulty"), 2, 0, 3)));
 	S.Rules.StartTrolls = int32(Num(TEXT("StartTrolls"), 36, 4, 400));
 	S.Rules.TrollCap = int32(Num(TEXT("TrollCap"), 3000, 200, 6000));
