@@ -21,6 +21,7 @@
 #include "Engine/StaticMeshSocket.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 #include "Net/UnrealNetwork.h"
 
 namespace
@@ -193,12 +194,42 @@ void ATCVehicle::Setup()
 		}
 		if (UTCFx* Fx = UTCFx::Get(this)) { Motor = Fx->Loop(Def->Engine, Body, .8f, IsAir() ? 22000.f : 9000.f); if (Motor) Motor->Stop(); }
 	}
+	// bumpers, axles and landing gear reach lower than the body: they are solid, too
+	if (const UStaticMesh* M = Mesh->GetStaticMesh())
+	{
+		const FBox Bb = M->GetBoundingBox();
+		const double Top = Cz - Def->Box.Z * 50.0 + 10.0, Low = IsAir() ? Bb.Min.Z + 1.0 : FMath::Max(24.0, Def->WheelRadius * 78.0);
+		if (Top - Low > 16.0)
+		{
+			UPhysicalMaterial* Slip = NewObject<UPhysicalMaterial>(this);
+			Slip->Friction = .08f;
+			Slip->Restitution = 0.f;
+			Slip->Density = .01f;
+			Slip->bOverrideFrictionCombineMode = true;
+			Slip->FrictionCombineMode = EFrictionCombineMode::Min;
+			const double X0 = IsAir() ? -Def->Box.X * 32.0 : FMath::Max(Bb.Min.X - 6.0, -Def->Box.X * 64.0), X1 = IsAir() ? Def->Box.X * 32.0 : FMath::Min(Bb.Max.X + 6.0, Def->Box.X * 64.0);
+			Skid = NewObject<UBoxComponent>(this);
+			Skid->SetupAttachment(Body);
+			Skid->InitBoxExtent(FVector((X1 - X0) * .5, IsAir() ? Def->Box.Y * 40.0 : FMath::Clamp(Bb.GetExtent().Y + 2.0, Def->Box.Y * 50.0, Def->Box.Y * 64.0), (Top - Low) * .5));
+			Skid->SetRelativeLocation(FVector((X0 + X1) * .5, 0, (Top + Low) * .5 - Cz));
+			Skid->SetCollisionProfileName(TEXT("BlockAll"));
+			Skid->SetCollisionObjectType(ECC_Vehicle);
+			Skid->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+			Skid->SetCanEverAffectNavigation(false);
+			Skid->SetHiddenInGame(true);
+			Skid->SetPhysMaterialOverride(Slip);
+			Skid->RegisterComponent();
+		}
+	}
+	Body->SetUseCCD(true);                                                 // a thin drone would pass through the ground between two steps
 	Body->SetMassOverrideInKg(NAME_None, Def->Mass, true);
 	Body->SetCenterOfMass(FVector(0, 0, IsAir() ? 0.f : -Def->Box.Z * 38.f - 18.f));
 	Body->SetAngularDamping(IsAir() ? 2.2f : 1.1f);
 	Body->SetLinearDamping(.04f);
-	Body->BodyInstance.SetMaxDepenetrationVelocity(350.f);                 // rough ground pushes, it does not throw
 	Body->SetSimulatePhysics(HasAuthority());
+	if (Skid && HasAuthority() && !Skid->IsWelded()) Skid->WeldTo(Body);
+	Body->SetMaxDepenetrationVelocity(NAME_None, 350.f);                   // rough ground pushes, it does not throw
+	Body->SetPhysicsMaxAngularVelocityInDegrees(IsAir() ? 220.f : 260.f);
 	if (HasAuthority() && Seats.Num() == 0) Seats.SetNum(Def->Seats);
 	NetP = GetActorLocation();
 	NetQ = GetActorQuat();
@@ -602,6 +633,52 @@ float ATCVehicle::Forward(float Seconds)
 	return float(Left / V);
 }
 
+void ATCVehicle::Sunk(float& Wh, float& Hull, FString& What) const
+{
+	Wh = Hull = 0.f;
+	if (!Def) return;
+	const UTCTerrain* Ter = UTCTerrain::Get(this);
+	const FTransform T = Mesh->GetComponentTransform();
+	FString On;
+	auto Deep = [&](const FVector& P)
+	{
+		On = TEXT("ground");
+		FHitResult H;
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(VehSunk), true, this);
+		const FVector Top(P.X, P.Y, FMath::Max(P.Z + 60.0, GetActorLocation().Z + 30.0));
+		if (GetWorld()->LineTraceSingleByChannel(H, Top, P - FVector(0, 0, 5), ECC_Visibility, Q) && !H.bStartPenetrating && H.ImpactNormal.Z > .3f && !Cast<APawn>(H.GetActor()))
+		{
+			const UStaticMeshComponent* C = Cast<UStaticMeshComponent>(H.GetComponent());
+			On = C && C->GetStaticMesh() ? C->GetStaticMesh()->GetName() : GetNameSafe(H.GetComponent());
+			return float(H.ImpactPoint.Z - P.Z);
+		}
+		return Ter ? FMath::Max(0.f, float(Ter->Height(P.X, P.Y) - P.Z)) : 0.f;
+	};
+	for (const FWheel& W : Wheel)
+	{
+		const FVector C = T.TransformPosition(W.P + FVector(0, 0, FMath::Clamp(W.Shown, -16.f, 34.f)));
+		const float D = Deep(C - FVector(0, 0, Def->WheelRadius * 100.0));
+		if (D > FMath::Max(Wh, Hull)) What = FString::Printf(TEXT("wheel at %.0f %.0f, %s, spring %.0f ground %d, body %.0f up, pitch %.0f roll %.0f, %.0f km/h"), W.P.X, W.P.Y, *On, W.Comp, W.bGround, GetActorLocation().Z - Ter->Height(GetActorLocation().X, GetActorLocation().Y), GetActorRotation().Pitch, GetActorRotation().Roll, Velocity.Size() * .036);
+		Wh = FMath::Max(Wh, D);
+	}
+#if WITH_EDITOR
+	if (const UStaticMesh* M = Mesh->GetStaticMesh())
+	{
+		const FPositionVertexBuffer& V = M->GetRenderData()->LODResources[0].VertexBuffers.PositionVertexBuffer;
+		const uint32 N = V.GetNumVertices(), K = FMath::Max(1u, N / 400u);
+		for (uint32 i = 0; i < N; i += K)
+		{
+			const FVector P = FVector(V.VertexPosition(i));
+			if (P.Z > Def->BoxZ * 100.f) continue;
+			const FVector Wp = T.TransformPosition(P);
+			const float D = Deep(Wp);
+			if (D > FMath::Max(Wh, Hull)) What = FString::Printf(TEXT("body at %.0f %.0f %.0f, %s"), P.X, P.Y, P.Z, *On);
+			Hull = FMath::Max(Hull, D);
+		}
+	}
+#endif
+}
+
 // ------------------------------------------------------------------ far away from every Director
 void ATCVehicle::SetRail(bool b)
 {
@@ -642,8 +719,34 @@ void ATCVehicle::Settle(const FVector& P, float Yaw)
 }
 
 /** Every now and then: who could see it? Decides how much work goes into it. */
+void ATCVehicle::Rescue()
+{
+	const UTCTerrain* T = UTCTerrain::Get(this);
+	const FVector P = GetActorLocation();
+	if (!T || bRail || P.Z > T->Height(P.X, P.Y) - 250.0) return;
+	// a garage or a tunnel has a floor; below the world there is nothing
+	FHitResult H;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(VehLost), false, this);
+	if (P.Z > T->Height(P.X, P.Y) - 20000.0 && GetWorld()->LineTraceSingleByChannel(H, P, P - FVector(0, 0, 4000), ECC_Visibility, Q)) return;
+	const double E = TC::WorldHalf - 3000.0;
+	FVector To(FMath::Clamp(P.X, -E, E), FMath::Clamp(P.Y, -E, E), 0);
+	const ATCOffice* O = ATCOffice::Closest(this, To, 9000.f);
+	if (O || T->InLake(To.X, To.Y) || T->Slope(To.X, To.Y) > .5f) To = T->NearestRoadPoint(To);
+	if (O && FVector::DistSquared2D(To, O->GetActorLocation()) < FMath::Square(5000.0)) To = O->ToWorld(FVector(0, 5200, 0));
+	// not on top of another one
+	for (int32 i = 0; i < 12 && GetWorld()->OverlapAnyTestByObjectType(T->Ground(To.X, To.Y, 250), FQuat::Identity, FCollisionObjectQueryParams(ECC_Vehicle), FCollisionShape::MakeSphere(float(Def->Box.X) * 50.f), Q); ++i) To += FVector(Def->Box.X * 60.0 + 200.0, 0, 0);
+	UE_LOG(LogTC, Warning, TEXT("%s was below the world at %.0f %.0f %.0f, back on the ground at %.0f %.0f"), *Id.ToString(), P.X, P.Y, P.Z, To.X, To.Y);
+	SetActorLocationAndRotation(T->Ground(To.X, To.Y, float(Def->BoxZ) * 100.f + 25.f), FRotator(0, GetActorRotation().Yaw, 0), false, nullptr, ETeleportType::TeleportPhysics);
+	Body->SetPhysicsLinearVelocity(FVector::ZeroVector);
+	Body->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+	Velocity = LastV = FVector::ZeroVector;
+	Idle = 0.f;
+	ForceNetUpdate();
+}
+
 void ATCVehicle::Watch()
 {
+	Rescue();
 	const FVector P = GetActorLocation();
 	double D = 1e18;
 	bool bPlayer = false;
@@ -949,9 +1052,62 @@ void ATCVehicle::AiCrew(float Dt)
 }
 
 // ------------------------------------------------------------------ motion
+namespace { constexpr float SpringRest = 13.f, SpringTravel = 34.f, SpringDroop = 16.f; }
+
+bool ATCVehicle::Probe(const FWheel& W, const FTransform& T, float& Comp, FHitResult& Best) const
+{
+	const double R = Def->WheelRadius * 100.0, High = 110.0;
+	const FVector Up = T.GetUnitAxis(EAxis::Z), Hub = T.TransformPosition(W.P);
+	FVector Fw = T.GetUnitAxis(EAxis::X);
+	if (W.bSteer) Fw = Fw.RotateAngleAxis(SteerNow, Up);
+	const UTCTerrain* Ter = UTCTerrain::Get(this);
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(Wheel), false, this);
+	bool bAny = false;
+	// five places of the tread, the lowest point first
+	static const double At[] = {0.0, .42, -.42, .78, -.78};
+	for (const double O : At)
+	{
+		const double Drop = R * (1.0 - FMath::Sqrt(1.0 - O * O)), Len = SpringTravel + R + SpringDroop - Drop;
+		FHitResult H;
+		float C = -1.f;
+		// from high up, so that it never starts below the ground; if something hangs over the wheel, once more from underneath it
+		for (const double Hi : {High, 0.0})
+		{
+			const FVector A = Hub + Fw * (O * R) + Up * (SpringTravel + Hi);
+			if (!GetWorld()->LineTraceSingleByChannel(H, A, A - Up * (Len + Hi), ECC_Visibility, Q)) break;
+			if (H.bStartPenetrating) continue;
+			C = float(Len + Hi - H.Distance);
+			// ground counts however deep it is; anything else that high is a wall, and walls are for the bumper
+			if (C <= SpringTravel + R * 1.1 || (Ter && FMath::Abs(Ter->Height(H.ImpactPoint.X, H.ImpactPoint.Y) - H.ImpactPoint.Z) < 30.0)) break;
+			C = -1.f;
+		}
+		if (C < 0.f) continue;
+		if (bAny && C <= Comp) continue;
+		bAny = true;
+		Comp = C;
+		Best = H;
+	}
+	if (!bAny && Ter)
+	{
+		// so deep that every look began under the surface
+		const FVector Low = Hub - Up * R;
+		const double D = Ter->Height(Low.X, Low.Y) - Low.Z;
+		FHitResult H;
+		if (D > SpringTravel && D < 400.0 && !GetWorld()->LineTraceSingleByChannel(H, Low, Low - FVector(0, 0, 600), ECC_Visibility, Q))
+		{
+			bAny = true;
+			Comp = float(D) + SpringDroop;
+			Best = FHitResult();
+			Best.ImpactPoint = Ter->Ground(Low.X, Low.Y);
+			Best.ImpactNormal = Ter->Normal(Low.X, Low.Y);
+		}
+	}
+	return bAny;
+}
+
 void ATCVehicle::Wheels(float Dt)
 {
-	const float G = 980.f, R = Def->WheelRadius * 100.f, Rest = 13.f, Travel = 34.f;
+	const float G = 980.f, Rest = SpringRest;
 	const int32 N = Wheel.Num();
 	if (N == 0) return;
 	const float M = Def->Mass;
@@ -967,18 +1123,21 @@ void ATCVehicle::Wheels(float Dt)
 	int32 Touch = 0;
 	for (FWheel& W : Wheel)
 	{
-		const FVector A = T.TransformPosition(W.P + FVector(0, 0, Travel));
-		const float Len = Travel + R + 16.f;
 		FHitResult H;
-		FCollisionQueryParams Q(SCENE_QUERY_STAT(Wheel), false, this);
-		W.bGround = GetWorld()->LineTraceSingleByChannel(H, A, A - Up * Len, ECC_Visibility, Q);
+		float Comp = 0.f;                                                   // 0 at full droop
+		W.bGround = Probe(W, T, Comp, H);
 		if (!W.bGround) { W.Comp = FMath::FInterpTo(W.Comp, -16.f, Dt, 8.f); continue; }
 		++Touch;
-		const float Comp = Len - H.Distance;                                // 0 at full droop
 		const FVector V = Body->GetPhysicsLinearVelocityAtPoint(H.ImpactPoint);
 		const float Vn = FVector::DotProduct(V, Up);
 		const float Load = FMath::Clamp(K * (Comp - 3.f) - C * Vn, 0.f, M * G * 1.4f);
-		W.Comp = Comp - 16.f;
+		W.Comp = Comp - SpringDroop;
+		// the spring is at its end: from here on the wheel itself carries, it does not sink in
+		if (const float Deep = Comp - 33.f; Deep > 0.f)
+		{
+			const float Out = FMath::Min(Deep * 14.f, 650.f);
+			if (Vn < Out) Body->AddImpulseAtLocation(Up * (Out - Vn) * M / N * .8f, H.ImpactPoint);
+		}
 		FVector Fwd = GetActorForwardVector();
 		if (W.bSteer) Fwd = Fwd.RotateAngleAxis(SteerNow, Up);
 		Fwd = FVector::VectorPlaneProject(Fwd, H.ImpactNormal).GetSafeNormal();
@@ -1010,7 +1169,7 @@ void ATCVehicle::Wheels(float Dt)
 		Body->SetPhysicsAngularVelocityInRadians(W);
 	}
 	// put it back on its wheels when it ended up on the roof
-	if (Up.Z < .35f && Velocity.Size() < 120.f)
+	if (Up.Z < .58f && Velocity.Size() < 120.f)
 	{
 		StuckT += Dt;
 		if (StuckT > 2.2f)
@@ -1029,6 +1188,9 @@ void ATCVehicle::Fly(float Dt)
 	const bool bHover = Def->Kind == ETCVehicleKind::Hover, bDrone = Def->Kind == ETCVehicleKind::Drone;
 	const bool bPilot = Seats.Num() && Seats[0];
 	const float Alt = Altitude();
+	// the lowest it will be above the ground during the next two seconds
+	float Room = Alt;
+	if (const UTCTerrain* Ter = UTCTerrain::Get(this)) for (const float S : {.5f, 1.f, 1.5f, 2.f}) { const FVector Q = GetActorLocation() + Velocity * FVector(S, S, 0); Room = FMath::Min(Room, float(GetActorLocation().Z - Def->BoxZ * 100 - Ter->Height(Q.X, Q.Y))); }
 	RotorSpeed = FMath::FInterpConstantTo(RotorSpeed, bEngine ? 1.f : 0.f, Dt, bEngine ? .45f : .22f);
 	if (!bEngine && RotorSpeed < .05f && !bPilot) return;
 	const float Power = FMath::SmoothStep(.35f, .95f, RotorSpeed);
@@ -1041,7 +1203,7 @@ void ATCVehicle::Fly(float Dt)
 	const FVector P = GetActorLocation();
 	if (P.Z > 95000) Lift = FMath::Min(Lift, 0.f);
 	// keep a safety cushion above ground at speed
-	if (Alt < 700 && Velocity.Size2D() > 1500 && Lift <= 0) Lift = FMath::Max(Lift, (700 - Alt) * 1.4f);
+	if (Room < 700 && Velocity.Size2D() > 1500 && Lift <= 0) Lift = FMath::Clamp((700 - Room) * 1.4f, Lift, 2200.f);
 	Want.Z = Lift;
 	FVector A = (Want - Velocity) * FVector(1.1, 1.1, 2.6);
 	const FVector A2 = FVector(A.X, A.Y, 0).GetClampedToMaxSize(Acc);
@@ -1078,7 +1240,9 @@ void ATCVehicle::Physics(float Dt)
 		// nothing in this world may catapult a vehicle: a wild jump in speed is undone
 		const FVector Vn = Body->GetPhysicsLinearVelocity();
 		const double Top = FMath::Max(3000.0, Def->MaxSpeed * 100.0 * 1.5);
-		if (Vn.SizeSquared() > FMath::Square(Top) || (Vn - LastV).SizeSquared() > FMath::Square(2200.0))
+		const bool bJump = (Vn - LastV).SizeSquared() > FMath::Square(2200.0) && Vn.Size() > LastV.Size() + 700.0;      // being stopped by a tree is all right
+		if (!bJump && Vn.SizeSquared() > FMath::Square(Top)) Body->SetPhysicsLinearVelocity(Vn.GetClampedToMaxSize(Top));      // too fast is only held back; braking hard again and again shook it to pieces
+		if (bJump)
 		{
 			TArray<FOverlapResult> R;
 			GetWorld()->OverlapMultiByChannel(R, Body->GetComponentLocation(), Body->GetComponentQuat(), ECC_Vehicle, FCollisionShape::MakeBox(Body->GetScaledBoxExtent() + FVector(15)), FCollisionQueryParams(SCENE_QUERY_STAT(VehJump), false, this));
@@ -1167,23 +1331,37 @@ void ATCVehicle::Visuals(float Dt)
 	{
 		SteerNow = FMath::FInterpTo(SteerNow, Drive.Steer * FMath::Lerp(36.f, 7.f, FMath::Clamp(FMath::Abs(Fw) / (Def->MaxSpeed * 100), 0.f, 1.f)), Dt, 6.f);
 		const FTransform T = Mesh->GetComponentTransform();
+		StillT = Velocity.SizeSquared() > 100.0 ? 0.f : StillT + Dt;
+		if (StillT < 1.5f) for (FWheel& W : Wheel)                            // a parked one stands as it stands
+		{
+			FHitResult H;
+			float Comp = 0.f;
+			W.bGround = Probe(W, T, Comp, H);
+			W.Comp = W.bGround ? Comp - SpringDroop : -SpringDroop;
+		}
+	}
+	if (HasAuthority() && !bRail && Velocity.SizeSquared() > 2500.0 && Dt > 0.f)
+	{
+		// the physics moves it on before the picture is drawn: put the wheels where the ground will be then
+		const FTransform Was = Mesh->GetComponentTransform();
+		const FVector Wv = Body->GetPhysicsAngularVelocityInRadians();
+		const FVector Vn = Body->GetPhysicsLinearVelocity();
+		const FTransform Nt(FQuat(Wv.GetSafeNormal(), Wv.Size() * Dt) * Was.GetRotation(), Was.GetLocation() + Vn * Dt);
 		for (FWheel& W : Wheel)
 		{
 			FHitResult H;
-			FCollisionQueryParams Q(SCENE_QUERY_STAT(WheelVis), false, this);
-			const float R = Def->WheelRadius * 100;
-			const FVector A = T.TransformPosition(W.P + FVector(0, 0, 34));
-			W.bGround = GetWorld()->LineTraceSingleByChannel(H, A, A - GetActorUpVector() * (R + 50), ECC_Visibility, Q);
-			W.Comp = W.bGround ? 34 + R - H.Distance : -16.f;
+			float Comp = 0.f;
+			W.Shown = Probe(W, Nt, Comp, H) ? Comp - SpringDroop : W.Comp;
 		}
 	}
+	else for (FWheel& W : Wheel) W.Shown = W.Comp;
 	for (int32 i = 0; i < Wheel.Num(); ++i)
 	{
 		FWheel& W = Wheel[i];
 		W.Spin = FMath::Fmod(W.Spin + Fw * Dt / (Def->WheelRadius * 100) * 57.2958f, 360.f);
 		if (!WheelMesh[i]) continue;
 		const bool bLeft = W.P.Y < 0;
-		WheelMesh[i]->SetRelativeLocation(W.P + FVector(0, 0, FMath::Clamp(W.Comp, -16.f, 22.f)));
+		WheelMesh[i]->SetRelativeLocation(W.P + FVector(0, 0, FMath::Clamp(W.Shown, -16.f, 34.f)));
 		const FQuat St = FRotator(0, (W.bSteer ? SteerNow : 0.f) + (bLeft ? 180.f : 0.f), 0).Quaternion();
 		WheelMesh[i]->SetRelativeRotation(St * FRotator(bLeft ? W.Spin : -W.Spin, 0, 0).Quaternion());
 	}

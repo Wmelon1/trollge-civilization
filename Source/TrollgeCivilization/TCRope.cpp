@@ -188,7 +188,9 @@ ATCRope::FBody ATCRope::Body(int32 I) const
 	{
 		const ATCNpc* N = Cast<ATCNpc>(Act);
 		const ATCCharacter* C = Cast<ATCCharacter>(Act);
-		if (const ATCVehicle* V = N ? N->Vehicle.Get() : C ? C->Vehicle.Get() : nullptr) Act = V;
+		const ATCVehicle* V = N ? N->Vehicle.Get() : C ? C->Vehicle.Get() : nullptr;
+		// whoever steers a drone stands on the ground: a rope on the pilot is no rope on the drone
+		if (V && V->Id != TEXT("Drone")) Act = V;
 		else { X.bWalks = true; X.Mass = WeightOf(Act); return X; }
 	}
 	if (E.Kind == ETCRopeEnd::Troll)

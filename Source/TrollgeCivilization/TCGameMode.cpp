@@ -132,11 +132,14 @@ void ATCGameMode::StartPlay()
 	}
 	if (bLoaded)
 	{
+		if (bServer && FTCServer::Get().ChangeGrowth >= 0.f && FTCServer::Get().Change < 0) GS->Rules.Growth = FTCServer::Get().ChangeGrowth;
+		if (bServer && FTCServer::Get().ChangeCap > 0) GS->Rules.TrollCap = FMath::Max(200, FTCServer::Get().ChangeCap);
 		if (bServer && FTCServer::Get().Change >= 0)
 		{
 			const int32 Was = GS->Rules.Difficulty;
 			GS->Rules.SetDifficulty(uint8(FTCServer::Get().Change));
-			UE_LOG(LogTC, Display, TEXT("Difficulty of this world: %d, was %d (health %.2f, damage %.2f, growth %.2f)"), GS->Rules.Difficulty, Was, GS->Rules.TrollHealth, GS->Rules.TrollDamage, GS->Rules.Growth);
+			if (FTCServer::Get().ChangeGrowth >= 0.f) GS->Rules.Growth = FTCServer::Get().ChangeGrowth;
+			UE_LOG(LogTC, Display, TEXT("Difficulty of this world: %d, was %d (health %.2f, damage %.2f, growth %.2f, at most %d Trollge)"), GS->Rules.Difficulty, Was, GS->Rules.TrollHealth, GS->Rules.TrollDamage, GS->Rules.Growth, GS->Rules.TrollCap);
 		}
 		GI->SaveSlot = GI->LoadSlot;
 		GI->LoadSlot.Empty();

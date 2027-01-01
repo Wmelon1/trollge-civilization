@@ -14,6 +14,7 @@
 #include "TCProfile.h"
 #include "TCSettings.h"
 #include "TCTrollge.h"
+#include "TCTerrain.h"
 #include "TCUpdate.h"
 #include "TCVehicle.h"
 #include "Camera/CameraActor.h"
@@ -240,6 +241,156 @@ FUN(FunOpt, "tc.opt", "tc.opt <crowd|bodies|light|shadows|air|coarse|preset> <va
 	else if (K == TEXT("coarse")) S.Coarse = V;
 	else if (K == TEXT("preset")) S.Preset(V);
 	S.Apply(W);
+}));
+FUN(FunGround, "tc.groundcheck", "tc.groundcheck <n>: does the solid ground agree with the height data?")
+{
+	const UTCTerrain* T = UTCTerrain::Get(W);
+	FRandomStream R(5);
+	const int32 N = int32(FunArg(A, 0, 20000));
+	TArray<float> D[2];
+	int32 None[2] = {0, 0}, Logged = 0;
+	for (int32 i = 0; i < N; ++i)
+	{
+		const double X = R.FRandRange(-.97f, .97f) * TC::WorldHalf, Y = R.FRandRange(-.97f, .97f) * TC::WorldHalf, Z = T->Height(X, Y);
+		float V[2] = {0, 0};
+		for (int32 c = 0; c < 2; ++c)
+		{
+			FHitResult H;
+			FCollisionQueryParams Q(SCENE_QUERY_STAT(GroundCheck), c == 1);
+			if (!W->LineTraceSingleByChannel(H, FVector(X, Y, Z + 600), FVector(X, Y, Z - 600), ECC_Visibility, Q)) { ++None[c]; continue; }
+			if (!H.GetComponent() || !H.GetComponent()->GetName().Contains(TEXT("Heightfield"))) continue;
+			V[c] = float(H.ImpactPoint.Z - Z);
+			D[c].Add(V[c]);
+		}
+		if (FMath::Abs(V[0]) > 25 && Logged++ < 10) UE_LOG(LogTC, Display, TEXT("TCTEST   at %.0f %.0f: simple %.0f, exact %.0f cm off, slope %.2f"), X, Y, V[0], V[1], T->Slope(X, Y));
+	}
+	for (int32 c = 0; c < 2; ++c)
+	{
+		double S = 0;
+		float Mx = 0;
+		int32 B5 = 0, B15 = 0, B30 = 0;
+		for (const float V : D[c]) { S += FMath::Abs(V); Mx = FMath::Max(Mx, FMath::Abs(V)); B5 += FMath::Abs(V) > 5; B15 += FMath::Abs(V) > 15; B30 += FMath::Abs(V) > 30; }
+		const double K = 100.0 / FMath::Max(1, D[c].Num());
+		UE_LOG(LogTC, Display, TEXT("TCTEST ground %s: %d points, %d without any ground, %.1f cm off on average, most %.0f; over 5 cm %.1f %%, 15 cm %.1f %%, 30 cm %.1f %%"), c ? TEXT("exact") : TEXT("simple"), D[c].Num(), None[c], S / FMath::Max(1, D[c].Num()), Mx, B5 * K, B15 * K, B30 * K);
+	}
+}));
+FUN(FunBury, "tc.bury", "tc.bury <m>: every vehicle goes that far below the ground, to see whether it comes back")
+{
+	for (TActorIterator<ATCVehicle> It(W); It; ++It) { It->SetActorLocation(It->GetActorLocation() - FVector(0, 0, FunArg(A, 0, 100) * 100), false, nullptr, ETeleportType::TeleportPhysics); It->bEngine = true; }
+}));
+FUN(FunSunk, "tc.sunk", "tc.sunk <count> <seconds> [throttle]: vehicles on roads, in yards and in the wild; how deep they get into the ground")
+{
+	struct FOne { TWeakObjectPtr<ATCVehicle> V; int32 Set; float W = 0, H = 0; int32 N = 0, Bw = 0, Bh = 0; FVector Aw = FVector::ZeroVector, Ah = FVector::ZeroVector; FString S; };
+	const UTCTerrain* T = UTCTerrain::Get(W);
+	TSharedRef<TArray<FOne>> L = MakeShared<TArray<FOne>>();
+	FRandomStream R(int32(FunArg(A, 3, 7)));
+	static const TCHAR* Ids[] = {TEXT("Quad"), TEXT("Pickup"), TEXT("Humvee"), TEXT("Ambulance"), TEXT("Bus"), TEXT("Truck"), TEXT("APC"), TEXT("Tank")};
+	static const TCHAR* Air[] = {TEXT("Heli"), TEXT("Gunship"), TEXT("Hovership"), TEXT("Drone")};
+	const int32 Count = int32(FunArg(A, 0, 48));
+	const float Secs = FunArg(A, 1, 15), Gas = FunArg(A, 2, 1);
+	for (int32 i = 0; i < Count; ++i)
+	{
+		const int32 Set = i % 3;
+		FVector P;
+		float Yaw = R.FRandRange(0.f, 360.f);
+		for (int32 k = 0; k < 50; ++k)
+		{
+			if (Set == 0)
+			{
+				const FTCRoadDef& Q = T->Roads[R.RandHelper(T->Roads.Num())];
+				const int32 n = R.RandHelper(Q.Points.Num() - 1);
+				P = Q.Points[n];
+				Yaw = (Q.Points[n + 1] - P).Rotation().Yaw;
+			}
+			else if (Set == 1) P = T->Sites[R.RandHelper(T->Sites.Num())].Location + FRotator(0, R.FRandRange(0.f, 360.f), 0).Vector() * R.FRandRange(4500.f, 6500.f);
+			else P = FVector(R.FRandRange(-.85f, .85f) * TC::WorldHalf, R.FRandRange(-.85f, .85f) * TC::WorldHalf, 0);
+			bool bFree = !T->InLake(P.X, P.Y) && T->Slope(P.X, P.Y) < .7f;
+			for (const FOne& O : *L) bFree &= !O.V.IsValid() || FVector::DistSquared2D(O.V->GetActorLocation(), P) > FMath::Square(3000.0);
+			if (bFree) break;
+		}
+		ATCVehicle* V = ATCVehicle::Spawn(W, Gas < 0 ? Air[(i / 3) % 4] : Ids[(i / 3) % 8], T->Ground(P.X, P.Y, 30), Yaw);
+		if (!V) continue;
+		FOne& O = L->AddDefaulted_GetRef();
+		O.V = V;
+		O.Set = Set;
+	}
+	const double T0 = FPlatformTime::Seconds();
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([L, T0, Secs, Gas](float)
+	{
+		const double Dt = FPlatformTime::Seconds() - T0;
+		for (FOne& O : *L)
+		{
+			ATCVehicle* V = O.V.Get();
+			if (!V || Dt < 2.5) continue;                                       // let it settle first
+			V->Hp = 1e6f;
+			V->bEngine = Gas >= 0 && Dt < Secs - 2;
+			V->Drive.Throttle = Gas;
+			V->Drive.Steer = FMath::Sin(Dt * .7 + O.Set) * .4f;
+			float a, b;
+			FString What;
+			V->Sunk(a, b, What);
+			if (FMath::Max(a, b) > FMath::Max(O.W, O.H)) O.S = What;
+			++O.N;
+			if (a > 10) ++O.Bw;
+			if (b > 10) ++O.Bh;
+			if (a > O.W) { O.W = a; O.Aw = V->GetActorLocation(); }
+			if (b > O.H) { O.H = b; O.Ah = V->GetActorLocation(); }
+		}
+		if (Dt < Secs) return true;
+		static const TCHAR* Sets[] = {TEXT("road"), TEXT("yard"), TEXT("wild")};
+		for (int32 s = 0; s < 3; ++s)
+		{
+			double N = 0, Bw = 0, Bh = 0, Mw = 0, Mh = 0;
+			int32 C = 0;
+			for (const FOne& O : *L) if (O.Set == s) { ++C; N += O.N; Bw += O.Bw; Bh += O.Bh; Mw += O.W; Mh += O.H; }
+			UE_LOG(LogTC, Display, TEXT("TCTEST sunk %s: %d vehicles | wheels deeper than 10 cm %.1f %% of the time, deepest %.0f cm on average | body %.1f %%, %.0f cm"), Sets[s], C, 100 * Bw / FMath::Max(1., N), Mw / FMath::Max(1, C), 100 * Bh / FMath::Max(1., N), Mh / FMath::Max(1, C));
+		}
+		L->Sort([](const FOne& A, const FOne& B) { return FMath::Max(A.W, A.H) > FMath::Max(B.W, B.H); });
+		for (int32 i = 0; i < FMath::Min(14, L->Num()); ++i)
+		{
+			const FOne& O = (*L)[i];
+			UE_LOG(LogTC, Display, TEXT("TCTEST   %s %s: wheels %.0f cm at %.0f %.0f, body %.0f cm at %.0f %.0f, often %d/%d of %d: %s | %s"), O.V.IsValid() ? *O.V->Id.ToString() : TEXT("gone"), Sets[O.Set], O.W, O.Aw.X, O.Aw.Y, O.H, O.Ah.X, O.Ah.Y, O.Bw, O.Bh, O.N, *O.S, O.V.IsValid() ? *FString::Printf(TEXT("now %.0f %.0f, %.0f above ground, pitch %.0f roll %.0f, %.0f km/h"), O.V->GetActorLocation().X, O.V->GetActorLocation().Y, O.V->GetActorLocation().Z - UTCTerrain::Get(O.V.Get())->Height(O.V->GetActorLocation().X, O.V->GetActorLocation().Y), O.V->GetActorRotation().Pitch, O.V->GetActorRotation().Roll, O.V->Velocity.Size() * .036) : TEXT("gone"));
+		}
+		return false;
+	}));
+}));
+FUN(FunShake, "tc.shake", "tc.shake <seconds>: how restless the vehicle I sit in and its camera are, every 10 seconds")
+{
+	struct FS { double T0 = 0, Next = 0; FVector V = FVector::ZeroVector, Cp = FVector::ZeroVector, Cv = FVector::ZeroVector; FRotator R = FRotator::ZeroRotator, Cr = FRotator::ZeroRotator; double Sa = 0, Sr = 0, Sc = 0, Scp = 0, Ma = 0, Mr = 0; int32 N = 0; };
+	TSharedRef<FS> S = MakeShared<FS>();
+	S->T0 = S->Next = FPlatformTime::Seconds();
+	const float Secs = FunArg(A, 0, 60);
+	TWeakObjectPtr<UWorld> Ww = W;
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S, Secs, Ww](float Dt)
+	{
+		const APlayerController* PC = Ww.IsValid() ? Ww->GetFirstPlayerController() : nullptr;
+		const ATCCharacter* C = PC ? Cast<ATCCharacter>(PC->GetPawn()) : nullptr;
+		const ATCVehicle* V = C ? C->Vehicle.Get() : nullptr;
+		const double T = FPlatformTime::Seconds();
+		if (!V || Dt <= 0.f) return T - S->T0 < Secs;
+		const FRotator R = V->GetActorRotation();
+		FVector Cp;
+		FRotator Cr;
+		PC->GetPlayerViewPoint(Cp, Cr);
+		const FVector Cv = (Cp - S->Cp) / Dt;
+		if (S->N++ > 2)
+		{
+			const double a = (V->Velocity - S->V).Size() / Dt, r = (FMath::Abs(FRotator::NormalizeAxis(R.Pitch - S->R.Pitch)) + FMath::Abs(FRotator::NormalizeAxis(R.Roll - S->R.Roll)) + FMath::Abs(FRotator::NormalizeAxis(R.Yaw - S->R.Yaw))) / Dt;
+			S->Sa += a; S->Sr += r; S->Ma = FMath::Max(S->Ma, a); S->Mr = FMath::Max(S->Mr, r);
+			S->Sc += (FMath::Abs(FRotator::NormalizeAxis(Cr.Pitch - S->Cr.Pitch)) + FMath::Abs(FRotator::NormalizeAxis(Cr.Roll - S->Cr.Roll))) / Dt;
+			S->Scp += (Cv - S->Cv).Size();
+		}
+		S->V = V->Velocity; S->R = R; S->Cp = Cp; S->Cr = Cr; S->Cv = Cv;
+		if (T > S->Next + 10)
+		{
+			const int32 N = FMath::Max(1, S->N - 3);
+			UE_LOG(LogTC, Display, TEXT("TCTEST shake %3.0f s: push %.0f (most %.0f) cm/s2, turning %.1f (most %.0f) deg/s, camera %.1f deg/s, jerks %.0f cm/s | pitch %.0f roll %.0f, %.0f km/h, %.0f m up, at %.0f %.0f %.0f, from my body %.0f m, hp %.0f, %.0f fps"), T - S->T0, S->Sa / N, S->Ma, S->Sr / N, S->Mr, S->Sc / N, S->Scp / N, R.Pitch, R.Roll, V->Velocity.Size() * .036, V->Altitude() / 100, V->GetActorLocation().X / 100, V->GetActorLocation().Y / 100, V->GetActorLocation().Z / 100, FVector::Dist(C->GetActorLocation(), V->GetActorLocation()) / 100, V->Hp, N / (T - S->Next));
+			const double T0 = S->T0;
+			const FVector Kv = S->V, Kp = S->Cp, Kc = S->Cv; const FRotator Kr = S->R, Kcr = S->Cr;
+			*S = FS(); S->T0 = T0; S->Next = T; S->V = Kv; S->R = Kr; S->Cp = Kp; S->Cr = Kcr; S->Cv = Kc; S->N = 3;
+		}
+		return T - S->T0 < Secs;
+	}));
 }));
 extern double GTCPeopleSeconds;
 FUN(FunPerf, "tc.cost", "tc.cost <label>: milliseconds over the next 3 seconds: frame, game, render thread, graphics card")

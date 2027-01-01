@@ -36,6 +36,9 @@ RestAfter = 60
 
 ; changes the difficulty of the world that is already there: 0 Calm, 1 Normal, 2 Hard, 3 Nightmare. Empty = it stays as it is
 WorldDifficulty =
+; the same for how fast the Trollge multiply (0 to 4; Normal is 1, Nightmare 2) and for how many there can be (200 to 6000)
+WorldGrowth =
+WorldTrollCap =
 
 ; ---- everything below only counts when a new world is made
 
@@ -94,6 +97,8 @@ const FTCServer& FTCServer::Get()
 	S.TickRate = int32(Num(TEXT("TickRate"), 30, 10, 60));
 	S.RestAfter = float(Num(TEXT("RestAfter"), 60, 5, 86400));
 	S.Change = int32(Num(TEXT("WorldDifficulty"), -1, -1, 3));
+	S.ChangeGrowth = float(Num(TEXT("WorldGrowth"), -1, -1, 4));
+	S.ChangeCap = int32(Num(TEXT("WorldTrollCap"), -1, -1, 6000));
 	S.Rules.SetDifficulty(uint8(Num(TEXT("Difficulty"), 2, 0, 3)));
 	S.Rules.StartTrolls = int32(Num(TEXT("StartTrolls"), 36, 4, 400));
 	S.Rules.TrollCap = int32(Num(TEXT("TrollCap"), 3000, 200, 6000));

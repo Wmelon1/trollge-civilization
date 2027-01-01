@@ -17,6 +17,9 @@ struct FTCServer
 	/** Only for a world that does not exist yet. */
 	/** Difficulty for a world that already exists; -1 = it keeps its own. */
 	int32 Change = -1;
+	/** The same for how fast they multiply and how many there can be; -1 = as it is. */
+	float ChangeGrowth = -1.f;
+	int32 ChangeCap = -1;
 	FTCRules Rules;
 
 	static bool Is();

@@ -23,13 +23,28 @@ private:
 	{
 		FVector3f P;
 		float R;
+		/** Rocks, logs and stumps have their true shape: index into Shaped; trees are trunks. */
+		int32 Shape = INDEX_NONE;
+	};
+	struct FShaped
+	{
+		FTransform X;
+		int32 Kind = 0;
 	};
 	UInstancedStaticMeshComponent* Layer(const TCHAR* Mesh, bool bShadow, float WpoDist, float CullEnd);
 	void Build();
+	UPrimitiveComponent* Take(const FSolid& S);
 
 	UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> Dressing;
 	UPROPERTY() TArray<TObjectPtr<UCapsuleComponent>> Pool;
-	TMap<uint32, TArray<FSolid>> Solids;
+	TArray<FSolid> All;
+	TArray<FShaped> Shaped;
+	TMap<uint32, TArray<int32>> Solids;
+	/** What is solid right now; everything keeps its own body for as long as somebody is near. */
+	TMap<int32, TWeakObjectPtr<UPrimitiveComponent>> Active;
+	UPROPERTY() TArray<TObjectPtr<UStaticMesh>> ShapeMesh;
+	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> ShapePool;
 	TArray<FVector> LastFocus;
+	bool bWaiting = false;
 	float Timer = 0.f;
 };

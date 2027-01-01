@@ -1,6 +1,8 @@
 #include "TCScatter.h"
 #include "TrollgeCivilization.h"
 #include "TCTerrain.h"
+#include "TCVehicle.h"
+#include "TCCatalog.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -54,7 +56,7 @@ void ATCScatter::BeginPlay()
 {
 	Super::BeginPlay();
 	Build();
-	for (int32 i = 0; i < 180; ++i)
+	for (int32 i = 0; i < 220; ++i)
 	{
 		UCapsuleComponent* C = NewObject<UCapsuleComponent>(this);
 		C->InitCapsuleSize(30.f, 400.f);
@@ -108,9 +110,17 @@ void ATCScatter::Build()
 		}
 		const FVector P(X, Y, T->Height(X, Y) - Sink * S);
 		Q.X.Add(FTransform(Rot, P, FVector(S)));
-		if (Q.Trunk > 0)
+		if (Q.Trunk > 0 || K == LogA)
 		{
-			Solids.FindOrAdd(SolidKey(X, Y)).Add({FVector3f(P), Q.Trunk * S});
+			FSolid& N = All.AddDefaulted_GetRef();
+			N.P = FVector3f(P);
+			N.R = (K == LogA ? 215.f : Q.Trunk) * S;
+			if (K >= RockA)
+			{
+				N.Shape = Shaped.Num();
+				Shaped.Add({Q.X.Last(), K});
+			}
+			Solids.FindOrAdd(SolidKey(X, Y)).Add(All.Num() - 1);
 		}
 	};
 	const double Step = 1050.0;
@@ -167,6 +177,7 @@ void ATCScatter::Build()
 	int32 Total = 0;
 	for (FKind& K : Kinds)
 	{
+		ShapeMesh.Add(LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Meshes/Nature/%s.%s"), K.Mesh, K.Mesh)));
 		if (K.X.Num())
 		{
 			Layer(K.Mesh, K.bShadow, K.Wpo, K.Cull)->AddInstances(K.X, false, true, false);
@@ -196,39 +207,73 @@ void ATCScatter::Build()
 	UE_LOG(LogTC, Display, TEXT("Scatter: %d instances in %.0f ms"), Total, (FPlatformTime::Seconds() - T0) * 1000.0);
 }
 
+UPrimitiveComponent* ATCScatter::Take(const FSolid& S)
+{
+	if (S.Shape == INDEX_NONE)
+	{
+		for (UCapsuleComponent* C : Pool)
+		{
+			if (C->GetComponentLocation().Z > -800000) continue;
+			C->SetCapsuleSize(S.R, 420.f, false);
+			// put there, not moved there: a body that arrives from far below at once throws whatever touches it
+			C->SetWorldLocation(FVector(S.P) + FVector(0, 0, 380), false, nullptr, ETeleportType::TeleportPhysics);
+			return C;
+		}
+		return nullptr;
+	}
+	const FShaped& Q = Shaped[S.Shape];
+	UStaticMesh* M = ShapeMesh[Q.Kind];
+	UStaticMeshComponent* Free = nullptr;
+	for (UStaticMeshComponent* C : ShapePool) if (C->GetComponentLocation().Z < -800000 && C->GetStaticMesh() == M) { Free = C; break; }
+	if (!Free)
+	{
+		if (ShapePool.Num() >= 160) return nullptr;
+		Free = NewObject<UStaticMeshComponent>(this);
+		Free->SetCanEverAffectNavigation(false);
+		Free->SetMobility(EComponentMobility::Movable);
+		Free->SetStaticMesh(M);
+		Free->SetVisibility(false);
+		Free->SetHiddenInGame(true);
+		Free->SetCastShadow(false);
+		Free->bAffectDistanceFieldLighting = false;
+		Free->SetVisibleInRayTracing(false);
+		Free->SetCollisionObjectType(ECC_WorldStatic);
+		Free->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		Free->SetCollisionResponseToAllChannels(ECR_Block);
+		Free->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+		Free->SetUsingAbsoluteLocation(true);
+		Free->SetUsingAbsoluteRotation(true);
+		Free->SetUsingAbsoluteScale(true);
+		Free->SetupAttachment(RootComponent);
+		Free->RegisterComponent();
+		ShapePool.Add(Free);
+	}
+	Free->SetWorldTransform(Q.X, false, nullptr, ETeleportType::TeleportPhysics);
+	return Free;
+}
+
 void ATCScatter::Tick(float Dt)
 {
 	Super::Tick(Dt);
 	Timer -= Dt;
-	if (Timer > 0.f)
-	{
-		return;
-	}
+	if (Timer > 0.f) return;
 	Timer = 0.2f;
+	// people first, then whatever drives; a full car park needs no solid trees
 	TArray<FVector> Focus;
-	for (TActorIterator<APawn> It(GetWorld()); It && Focus.Num() < 24; ++It)
+	TArray<const ATCVehicle*> Cars;
+	for (TActorIterator<APawn> It(GetWorld()); It; ++It)
 	{
-		if (!It->IsHidden())
-		{
-			Focus.Add(It->GetActorLocation());
-		}
+		const ATCVehicle* V = Cast<ATCVehicle>(*It);
+		if (!V) { if (!It->IsHidden() && Focus.Num() < 24) Focus.Add(It->GetActorLocation()); }
+		else if (!V->bRail && V->Def && (V->NumRiders() > 0 || V->bEngine || V->Velocity.SizeSquared() > 900.0)) Cars.Add(V);
 	}
-	bool bMoved = Focus.Num() != LastFocus.Num();
-	for (int32 i = 0; !bMoved && i < Focus.Num(); ++i)
-	{
-		bMoved = FVector::DistSquared(Focus[i], LastFocus[i]) > FMath::Square(350.0);
-	}
-	if (!bMoved)
-	{
-		return;
-	}
+	for (const ATCVehicle* V : Cars) if (Focus.Num() < 60) Focus.Add(V->GetActorLocation());
+	bool bMoved = bWaiting || Focus.Num() != LastFocus.Num();
+	for (int32 i = 0; !bMoved && i < Focus.Num(); ++i) bMoved = FVector::DistSquared(Focus[i], LastFocus[i]) > FMath::Square(350.0);
+	if (!bMoved) return;
 	LastFocus = Focus;
-	struct FNear
-	{
-		double D;
-		FSolid S;
-	};
-	TArray<FNear> Near;
+	bWaiting = false;
+	TMap<int32, double> Near;
 	const double Reach = 2600.0;
 	for (const FVector& F : Focus)
 	{
@@ -236,31 +281,37 @@ void ATCScatter::Tick(float Dt)
 		{
 			for (int32 ox = -1; ox <= 1; ++ox)
 			{
-				if (const TArray<FSolid>* L = Solids.Find(SolidKey(F.X + ox * SolidCell, F.Y + oy * SolidCell)))
+				const TArray<int32>* L = Solids.Find(SolidKey(F.X + ox * SolidCell, F.Y + oy * SolidCell));
+				if (!L) continue;
+				for (const int32 I : *L)
 				{
-					for (const FSolid& S : *L)
-					{
-						const double D = FVector::DistSquaredXY(F, FVector(S.P));
-						if (D < Reach * Reach)
-						{
-							Near.Add({D, S});
-						}
-					}
+					const double D = FVector::DistSquaredXY(F, FVector(All[I].P));
+					if (D > Reach * Reach) continue;
+					double& Q = Near.FindOrAdd(I, D);
+					Q = FMath::Min(Q, D);
 				}
 			}
 		}
 	}
-	Near.Sort([](const FNear& A, const FNear& B) { return A.D < B.D; });
-	for (int32 i = 0; i < Pool.Num(); ++i)
+	for (auto It = Active.CreateIterator(); It; ++It)
 	{
-		if (Near.IsValidIndex(i))
+		if (Near.Contains(It.Key())) continue;
+		if (UPrimitiveComponent* C = It.Value().Get()) C->SetWorldLocation(FVector(0, 0, -900000), false, nullptr, ETeleportType::TeleportPhysics);
+		It.RemoveCurrent();
+	}
+	Near.ValueSort([](double A, double B) { return A < B; });
+	for (const TPair<int32, double>& X : Near)
+	{
+		if (Active.Contains(X.Key)) continue;
+		const FSolid& S = All[X.Key];
+		// never inside a vehicle: that would throw it across the map. It becomes solid once the vehicle has left
+		bool bInside = false;
+		for (const ATCVehicle* V : Cars)
 		{
-			Pool[i]->SetCapsuleSize(Near[i].S.R, FMath::Max(Near[i].S.R, Near[i].S.R > 50 ? Near[i].S.R : 420.f), false);
-			Pool[i]->SetWorldLocation(FVector(Near[i].S.P) + FVector(0, 0, Near[i].S.R > 50 ? Near[i].S.R * 0.25f : 380.f));
+			const FVector L = V->GetActorTransform().InverseTransformPositionNoScale(FVector(S.P));
+			if (FMath::Abs(L.X) < V->Def->Box.X * 50.0 + S.R + 15.0 && FMath::Abs(L.Y) < V->Def->Box.Y * 50.0 + S.R + 15.0 && FMath::Abs(L.Z) < 900.0) { bInside = true; break; }
 		}
-		else if (Pool[i]->GetComponentLocation().Z > -800000)
-		{
-			Pool[i]->SetWorldLocation(FVector(0, 0, -900000));
-		}
+		if (bInside) { bWaiting = true; continue; }
+		if (UPrimitiveComponent* C = Take(S)) Active.Add(X.Key, C);
 	}
 }

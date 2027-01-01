@@ -214,6 +214,15 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - `StepMove` never goes past the next corner, or long steps would overshoot.
 - Tests: `tc.opt <crowd|bodies|light|shadows|air|coarse|preset> <value>` (not stored), `tc.cost <label>` (3 s average: frame, game, render, gpu, people, Trollge).
 
+## Vehicles and the ground (0.6.1)
+- `ATCVehicle::Probe`: five rays along the rim, started 1.4 m above the hub so that they never begin below the surface; a second try from just above the wheel if something hangs over it. Past the end of the spring (33 cm) the wheel pushes the body up by speed, not by force. The host draws the wheels one step ahead (`FWheel::Shown`), because the physics moves the body after the actor's tick.
+- `Skid`: a second, slippery box from the bumpers down to the axles (landing gear for aircraft), welded to `Body`. The old body box ended 55-85 cm above the ground.
+- `ATCScatter`: solid trees and rocks belong to whoever walks or drives; parked vehicles do not count (they used up all 24 places). Rocks, logs and stumps use the collision of their mesh. Bodies are **teleported** into place: moved there, the physics gave them that speed and threw vehicles at up to 190,000 km/h. Nothing becomes solid inside a vehicle.
+- `Rescue`: whatever is more than 2.5 m below the ground without a floor under it comes back up at the same place or on the nearest road.
+- Drone: a rope on the pilot used to pull at the drone, with a lever as long as the distance between them. Its ground cushion now looks two seconds ahead.
+- Too fast is clamped; the 40 % brake is only for sudden jumps in speed.
+- Tests: `tc.sunk <count> <seconds> [throttle, -1 = aircraft] [seed]` (wheels deeper than 10 cm: 5 % of the time before, .1 % now), `tc.shake <seconds>`, `tc.bury <m>`, `tc.groundcheck`. They also run with `-nullrhi`.
+
 ## The walking mesh
 - The size of the tiles is chosen on purpose: all offices stand on multiples of 8 m, so with tiles of 8 m a border always runs through the middle of the stairs. With bigger tiles the engine sometimes puts two flights above each other into one layer, and the upper one wipes out the lower one: a whole floor is cut off. Moving an office or changing `TileSizeUU` / `CellSize` needs `tc.stairs` and `tc.spots` in several random worlds.
 - `CellSize` and `AgentMaxStepHeight` are only read from `NavMeshResolutionParams`. The old single settings do nothing.

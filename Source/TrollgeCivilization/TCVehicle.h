@@ -93,6 +93,8 @@ public:
 	bool IsAir() const;
 	float Speed() const { return Velocity.Size(); }
 	float Altitude() const;
+	/** For tests: how deep wheels and bodywork are in the ground right now, cm. */
+	void Sunk(float& Wheels, float& Hull, FString& What) const;
 	FVector Velocity = FVector::ZeroVector;
 
 	UFUNCTION(NetMulticast, Unreliable) void MulticastFire(uint8 Gun, FVector_NetQuantize End);
@@ -165,8 +167,17 @@ private:
 	{
 		FVector P = FVector::ZeroVector;
 		float Comp = 0.f, Spin = 0.f;
+		/** Where the picture shows it. */
+		float Shown = 0.f;
 		bool bGround = false, bSteer = false;
 	};
+	/** Feels the ground along the whole rim; Comp = how far the spring is pressed in. */
+	bool Probe(const FWheel& W, const FTransform& T, float& Comp, FHitResult& H) const;
+	/** Whatever fell through the ground is put back on top of it. */
+	void Rescue();
+	UPROPERTY() TObjectPtr<UBoxComponent> Skid;
+	float StillT = 0.f;
+
 	TArray<FWheel> Wheel;
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> WheelMesh;
 	UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> TurretMesh;
