@@ -221,6 +221,7 @@ public:
 	/** The new colleague: 0 not here yet, 1 on the staff, 2 gone. The day he comes, and the day he came. */
 	uint8 Troy = 0;
 	int32 TroyDay = 0, TroySince = 0;
+	bool bTroyBack = false;
 	/** One day he is on the staff list. False: no room for him yet. */
 	bool Hire();
 	/** Adds what only this part of the office knows to the morning report. */

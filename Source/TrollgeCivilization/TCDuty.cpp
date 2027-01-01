@@ -1474,6 +1474,11 @@ void UTCDuty::TickFate(const TArray<ATCCharacter*>& Here)
 {
 	ATCGameState* GS = GetWorld()->GetGameState<ATCGameState>();
 	ATCOffice* HQ = GS->HQ();
+	if (bTroyBack && HQ->IsReady())
+	{
+		bTroyBack = false;
+		if (Troy == 2 && Hire()) GS->Alert(ETCAlert::Good, TEXT("Troy is back at his desk. Nobody remembers that he was gone."));
+	}
 	// the new colleague is simply there one morning
 	if (Troy == 0)
 	{

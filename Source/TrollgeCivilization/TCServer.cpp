@@ -39,6 +39,8 @@ WorldDifficulty =
 ; the same for how fast the Trollge multiply (0 to 4; Normal is 1, Nightmare 2) and for how many there can be (200 to 6000)
 WorldGrowth =
 WorldTrollCap =
+; 1 = the colleague who was fired is back at his desk the next time the world is loaded. Set it back to 0 afterwards
+RehireTroy = 0
 
 ; ---- everything below only counts when a new world is made
 
@@ -98,6 +100,7 @@ const FTCServer& FTCServer::Get()
 	S.RestAfter = float(Num(TEXT("RestAfter"), 60, 5, 86400));
 	S.Change = int32(Num(TEXT("WorldDifficulty"), -1, -1, 3));
 	S.ChangeGrowth = float(Num(TEXT("WorldGrowth"), -1, -1, 4));
+	S.bRehire = Num(TEXT("RehireTroy"), 0, 0, 1) > 0;
 	S.ChangeCap = int32(Num(TEXT("WorldTrollCap"), -1, -1, 6000));
 	S.Rules.SetDifficulty(uint8(Num(TEXT("Difficulty"), 2, 0, 3)));
 	S.Rules.StartTrolls = int32(Num(TEXT("StartTrolls"), 36, 4, 400));

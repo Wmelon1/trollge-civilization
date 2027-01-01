@@ -22,6 +22,7 @@ The first start writes `Saved/Server.ini`. Restart the server after a change.
 | RestAfter | Seconds without a Director before the world rests |
 | WorldDifficulty | Changes the difficulty of the world that is already there: 0 Calm, 1 Normal, 2 Hard, 3 Nightmare. Empty = it stays as it is |
 | WorldGrowth, WorldTrollCap | The same for how fast the Trollge multiply (0 to 4) and how many there can be (200 to 6000) |
+| RehireTroy | 1 = the colleague who was fired is back the next time the world is loaded. Set it back to 0 afterwards |
 | Difficulty, StartTrolls, TrollCap, DayMinutes, OfflineHours, Infection, Sandbox, OriginalNames | Only for a new world, as in the menu |
 
 ## A world that is not new

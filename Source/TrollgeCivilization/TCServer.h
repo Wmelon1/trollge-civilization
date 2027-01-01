@@ -20,6 +20,8 @@ struct FTCServer
 	/** The same for how fast they multiply and how many there can be; -1 = as it is. */
 	float ChangeGrowth = -1.f;
 	int32 ChangeCap = -1;
+	/** Troy was fired and is wanted back. */
+	bool bRehire = false;
 	FTCRules Rules;
 
 	static bool Is();

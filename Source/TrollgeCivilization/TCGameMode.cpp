@@ -15,6 +15,7 @@
 #include "TCTerrain.h"
 #include "TCTrollge.h"
 #include "TCVehicle.h"
+#include "TCDuty.h"
 #include "Engine/NetDriver.h"
 #include "Engine/World.h"
 #include "GameFramework/GameSession.h"
@@ -133,6 +134,7 @@ void ATCGameMode::StartPlay()
 	if (bLoaded)
 	{
 		if (bServer && FTCServer::Get().ChangeGrowth >= 0.f && FTCServer::Get().Change < 0) GS->Rules.Growth = FTCServer::Get().ChangeGrowth;
+		if (UTCDuty* Du = bServer && FTCServer::Get().bRehire ? UTCDuty::Get(this) : nullptr) Du->bTroyBack = true;
 		if (bServer && FTCServer::Get().ChangeCap > 0) GS->Rules.TrollCap = FMath::Max(200, FTCServer::Get().ChangeCap);
 		if (bServer && FTCServer::Get().Change >= 0)
 		{
