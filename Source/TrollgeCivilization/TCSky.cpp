@@ -136,12 +136,12 @@ void ATCSky::BeginPlay()
 	Tick(0.f);
 }
 
-void ATCSky::ApplyQuality(int32 Level)
+void ATCSky::ApplyQuality(int32 Level, bool bPlain, bool bClear)
 {
-	Clouds->SetVisibility(Level >= 1);
-	Fog->SetVolumetricFog(Level >= 1);
+	Clouds->SetVisibility(Level >= 1 && !bClear);
+	Fog->SetVolumetricFog(Level >= 1 && !bClear);
 	Post->Settings.LumenFinalGatherQuality = Level >= 3 ? 1.5f : 1.f;
-	if (Level == 0)
+	if (Level == 0 || bPlain)
 	{
 		Post->Settings.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::ScreenSpace;
 		Post->Settings.ReflectionMethod = EReflectionMethod::ScreenSpace;

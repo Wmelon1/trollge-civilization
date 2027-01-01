@@ -93,6 +93,21 @@ void UTCSettings::Watch()
 	TCNv::Apply(*this, UsesDlss());
 }
 
+void UTCSettings::Preset(int32 K)
+{
+	bCalmCrowd = K >= 1;
+	bFewBodies = K >= 1;
+	bPlainShadows = K >= 1;
+	Coarse = FMath::Clamp(K, 0, 2);
+	bPlainLight = bClearAir = K >= 2;
+}
+
+int32 UTCSettings::PresetNow() const
+{
+	const int32 Mask = (bCalmCrowd ? 1 : 0) + (bFewBodies ? 2 : 0) + (bPlainShadows ? 4 : 0) + (bPlainLight ? 8 : 0) + (bClearAir ? 16 : 0);
+	return Mask == 0 && Coarse == 0 ? 0 : Mask == 7 && Coarse == 1 ? 1 : Mask == 31 && Coarse == 2 ? 2 : -1;
+}
+
 bool GTCNumberFrames = false;
 
 FString TCFpsLine()
@@ -156,12 +171,18 @@ void UTCSettings::Apply(UWorld* W)
 	}
 	SetVar(TEXT("r.ScreenPercentage"), RenderScaleNow());
 	TCNv::Apply(*this, UsesDlss());
-	SetVar(TEXT("grass.densityScale"), Quality >= 3 ? 1.f : Quality == 2 ? .7f : Quality == 1 ? .45f : .2f);
-	SetVar(TEXT("grass.CullDistanceScale"), Quality >= 3 ? 1.f : Quality == 2 ? .8f : .55f);
+	const int32 Cr = FMath::Clamp(Coarse, 0, 2);
+	static const float Thin[] = {1.f, .7f, .4f}, Near[] = {1.f, .7f, .45f}, Edge[] = {1.f, 2.f, 4.f}, Far[] = {.4f, .6f, .8f, 1.f, 1.f};
+	SetVar(TEXT("grass.densityScale"), (Quality >= 3 ? 1.f : Quality == 2 ? .7f : Quality == 1 ? .45f : .2f) * Thin[Cr]);
+	SetVar(TEXT("grass.CullDistanceScale"), (Quality >= 3 ? 1.f : Quality == 2 ? .8f : .55f) * Near[Cr]);
+	SetVar(TEXT("r.ViewDistanceScale"), Far[FMath::Clamp(Quality, 0, 4)] * Near[Cr]);
+	SetVar(TEXT("r.Nanite.MaxPixelsPerEdge"), Edge[Cr]);
+	SetVar(TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"), bPlainShadows ? 1.f : -.5f);
+	SetVar(TEXT("r.Shadow.Virtual.ResolutionLodBiasLocal"), bPlainShadows ? 1.5f : 0.f);
 	SetVar(TEXT("r.SSS.Quality"), Quality >= 2 ? 1.f : 0.f);
 	if (W)
 	{
 		if (UTCFx* Fx = UTCFx::Get(W)) Fx->MasterVolume = Volume;
-		if (const ATCGameState* GS = W->GetGameState<ATCGameState>()) if (GS->Sky) GS->Sky->ApplyQuality(Quality);
+		if (const ATCGameState* GS = W->GetGameState<ATCGameState>()) if (GS->Sky) GS->Sky->ApplyQuality(Quality, bPlainLight, bClearAir);
 	}
 }

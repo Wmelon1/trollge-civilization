@@ -208,6 +208,12 @@ Unreal Engine 5.9 C++ project. The player is a Director of the last human office
 - No cap on people any more (was 260), only beds and food at the headquarters; same rates (owner, 2026-12-31). The list of people travels in pieces of 60, because one array in a message may not be larger than 64 KB. 600 people: about 35 fps with a server and a second game on the same PC.
 - Release zips: file names must not start with `./` (tar does that), Windows Explorer then shows an empty zip. Extract with Explorer before publishing.
 
+## Performance options (0.6.0)
+- `UTCSettings`: `bCalmCrowd`, `bFewBodies`, `bPlainLight`, `bPlainShadows`, `bClearAir`, `Coarse` (0-2); `Preset(0-2)` sets all of them. Everything off = the picture as before.
+- `ATCNpc::Ease` sets the tick interval of a person and the mesh: unseen .06 s (up to 12 m), .14 s, beyond 60 m .25 s; seen beyond 35 m .04 s; on the screen but behind a wall (three traces) .06 s. Whoever is busy (fight, squad, follower, hurt, vehicle, rope, talk, a weapon in the hand during an alarm) is never slowed; without that last one, attackers lasted 11 s instead of 8 s and people died. Seen means on the screen (`GetLastRenderTimeOnScreen`): `WasRecentlyRendered` also counts shadows, which kept half of an office awake. Distances count to every player, so a listen server stays right. A dedicated server never does it.
+- `StepMove` never goes past the next corner, or long steps would overshoot.
+- Tests: `tc.opt <crowd|bodies|light|shadows|air|coarse|preset> <value>` (not stored), `tc.cost <label>` (3 s average: frame, game, render, gpu, people, Trollge).
+
 ## The walking mesh
 - The size of the tiles is chosen on purpose: all offices stand on multiples of 8 m, so with tiles of 8 m a border always runs through the middle of the stairs. With bigger tiles the engine sometimes puts two flights above each other into one layer, and the upper one wipes out the lower one: a whole floor is cut off. Moving an office or changing `TileSizeUU` / `CellSize` needs `tc.stairs` and `tc.spots` in several random worlds.
 - `CellSize` and `AgentMaxStepHeight` are only read from `NavMeshResolutionParams`. The old single settings do nothing.

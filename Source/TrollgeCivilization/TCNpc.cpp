@@ -10,6 +10,7 @@
 #include "TCLab.h"
 #include "TCOffice.h"
 #include "TCProjectile.h"
+#include "TCSettings.h"
 #include "TCRope.h"
 #include "TCSoldier.h"
 #include "TCTerrain.h"
@@ -920,7 +921,7 @@ void ATCNpc::StepMove(float Dt)
 	const FVector Dir = (D + Push * .55).GetSafeNormal2D();
 	const float Speed = bLast ? FMath::Min(WantSpeed, float(L) * 3.f + 60.f) : WantSpeed;
 	Vel = FMath::VInterpTo(Vel, Dir * Speed, Dt, 7.f);
-	FVector N = P + Vel * Dt;
+	FVector N = P + (Vel * Dt).GetClampedToMaxSize2D(L);                // never past the corner, however long the step
 	const UTCTerrain* Ter = UTCTerrain::Get(this);
 	FHitResult H;
 	FCollisionQueryParams QP(SCENE_QUERY_STAT(NpcFloor), false, this);
@@ -1669,8 +1670,80 @@ void ATCNpc::Think(float Dt)
 }
 
 // ------------------------------------------------------------------ frame
+double GTCPeopleSeconds = 0.0;
+
+void ATCNpc::Ease(float Dt)
+{
+	const UTCSettings& S = UTCSettings::Get();
+	EaseWait -= Dt;
+	if (EaseWait > 0.f && EaseNow <= 0.f) return;                       // whoever runs slowly looks every time whether that is still all right
+	EaseWait = .4f + .2f * FMath::FRand();
+	const bool bAny = S.bCalmCrowd || S.bFewBodies;
+	if (!bAny && EaseNow <= 0.f && !bFewNow && bShade) return;
+	double D2 = 1e18, Mine = 1e18;
+	FVector Cam = FVector::ZeroVector;
+	const AActor* Eyes = nullptr;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* PC = It->Get();
+		if (!PC) continue;
+		const double Q = PC->GetPawn() ? FVector::DistSquared(PC->GetPawn()->GetActorLocation(), GetActorLocation()) : 1e18;
+		D2 = FMath::Min(D2, Q);
+		if (PC->IsLocalController())
+		{
+			Cam = PC->PlayerCameraManager ? PC->PlayerCameraManager->GetCameraLocation() : PC->GetPawn() ? PC->GetPawn()->GetActorLocation() : Cam;
+			Mine = FVector::DistSquared(Cam, GetActorLocation());
+			Eyes = PC->GetPawn();
+		}
+	}
+	D2 = FMath::Min(D2, Mine);
+	// ---- thinking and walking
+	float Want = 0.f;
+	EaseWhy = bDead ? TEXT('D') : bFallen || CarriedBy ? TEXT('F') : Vehicle ? TEXT('V') : bLimp ? TEXT('L') : Sup ? TEXT('U') : TalkTo.IsValid() ? TEXT('T') : SquadId ? TEXT('Q') : bAsks ? TEXT('A') : bAiming || IsBusyFighting() || (Home && Home->bAlarm && TCCat::Weapon(Look.Weapon)) ? TEXT('B') : D2 <= FMath::Square(500.0) ? TEXT('N') : TEXT('S');
+	const bool bBusy = bDead || bFallen || CarriedBy || Vehicle || bLimp || Sup || RopeTight > 0.f || TalkTo.IsValid() || SquadId || bAsks || bAiming || IsBusyFighting()
+		|| (Home && Home->bAlarm && TCCat::Weapon(Look.Weapon));          // whoever has to defend the place reacts at once
+	if (S.bCalmCrowd && !bBusy && D2 > FMath::Square(500.0))
+	{
+		// on the screen, that is: a shadow behind a wall does not count
+		const float Then = GetWorld()->GetTimeSeconds() - .4f;
+		const bool bSeen = Mesh->GetLastRenderTimeOnScreen() > Then || (Ink1 && Ink1->GetLastRenderTimeOnScreen() > Then);
+		if (!bSeen) Want = D2 > FMath::Square(6000.0) ? .25f : D2 > FMath::Square(1200.0) ? .14f : .06f;
+		else if (D2 > FMath::Square(3500.0)) Want = .04f;
+		else
+		{
+			// the picture only knows roughly who is hidden: behind a wall or on another floor is enough
+			auto Blocked = [&](const FVector& At)
+			{
+				FHitResult H;
+				FCollisionQueryParams Qp(SCENE_QUERY_STAT(NpcEase), false, this);
+				if (Eyes) Qp.AddIgnoredActor(Eyes);
+				return GetWorld()->LineTraceSingleByChannel(H, Cam, At, TC::Shot, Qp) && H.Distance < FVector::Dist(Cam, At) - 60.0;
+			};
+			const FVector Side = FVector::CrossProduct(GetActorLocation() - Cam, FVector::UpVector).GetSafeNormal() * 45.0;
+			if (Blocked(GetActorLocation() + FVector(0, 0, 165)) && Blocked(GetActorLocation() + FVector(0, 0, 90) + Side) && Blocked(GetActorLocation() + FVector(0, 0, 90) - Side)) Want = .06f;
+		}
+	}
+	if (Want != EaseNow)
+	{
+		EaseNow = Want;
+		SetActorTickInterval(Want);
+		Mesh->SetComponentTickInterval(Want);
+	}
+	// ---- bodies and shadows
+	if (bFewNow != S.bFewBodies)
+	{
+		bFewNow = S.bFewBodies;
+		Mesh->SetCullDistance(bFewNow ? 6500.f : 16000.f);
+		Gun->SetCullDistance(bFewNow ? 3000.f : 9000.f);
+	}
+	const bool b = !bFewNow || Mine < FMath::Square(bShade ? 1100.0 : 900.0);
+	if (b != bShade) { bShade = b; Mesh->SetCastShadow(b); Gun->SetCastShadow(b); }
+}
+
 void ATCNpc::Tick(float Dt)
 {
+	struct FClock { double T = FPlatformTime::Seconds(); ~FClock() { GTCPeopleSeconds += FPlatformTime::Seconds() - T; } } Clock;
+	if (GetNetMode() != NM_DedicatedServer) Ease(Dt);
 	Super::Tick(Dt);
 	const float Now = GetWorld()->GetTimeSeconds();
 	if (HasAuthority())

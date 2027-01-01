@@ -368,6 +368,28 @@ All keys can be changed in the settings.
 
 Everything solid is Nanite. Lighting is Lumen with virtual shadow maps. If the game is slow, lower *Quality* first; the highest Trollge population can be lowered when you create a world.
 
+### Performance options
+
+*Settings > Performance* holds options for slower computers and big offices. All of them are off at first. *Balanced* and *Fastest* set them all at once.
+
+| | |
+|---|---|
+| Calm crowd | People you cannot see are computed 4 to 16 times a second instead of in every frame. They do the same work. It helps if the world runs on your computer. Anybody who fights, follows you, belongs to a squad or is hurt is always computed in full, and so is everybody with a weapon during an alarm. |
+| Fewer distant people | People are drawn up to 65 m instead of 160 m, and only those within 10 m cast a shadow. |
+| Simple light | Light no longer bounces off walls. Rooms get darker and flatter. |
+| Softer shadows | Shadows with fewer details. |
+| Clear air | No light shafts in the haze and no clouds. |
+| Distant detail | *Less* and *Least* make shapes coarser with distance, thin out the grass and hide small things sooner. |
+
+Measured on an RTX 5070 Ti Laptop at 1920 x 1080, *Epic*, DLSS Auto without Frame Generation, hosting a world with 311 people at the headquarters (frames per second):
+
+| | Full picture | Balanced | Fastest |
+|---|---|---|---|
+| Inside the office | 52 | 82 | 129 |
+| In front of the office | 79 | 83 | 141 |
+
+People outside the picture are never drawn, with or without these options.
+
 On an NVIDIA RTX card the settings also offer DLSS, Frame Generation and more. They come from NVIDIA's plugin for Unreal 5.9, which is still a **beta**. If the picture looks wrong or the game crashes, switch off Frame Generation first, then DLSS.
 
 | | |

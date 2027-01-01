@@ -66,6 +66,22 @@ public:
 	UPROPERTY(Config) bool bLampFound = false;
 	/** Small counter in the top right corner. */
 	UPROPERTY(Config) bool bShowFps = false;
+
+	// ---- performance: everything off = the full picture
+	/** People nobody looks at are computed less often. */
+	UPROPERTY(Config) bool bCalmCrowd = false;
+	/** People far away disappear sooner, and only those close by cast a shadow. */
+	UPROPERTY(Config) bool bFewBodies = false;
+	/** Light that bounces is guessed from the picture instead of traced. */
+	UPROPERTY(Config) bool bPlainLight = false;
+	UPROPERTY(Config) bool bPlainShadows = false;
+	/** No light shafts in the haze, no moving clouds. */
+	UPROPERTY(Config) bool bClearAir = false;
+	/** Shapes get coarser with distance and small things end sooner: 0 full, 1 less, 2 least. */
+	UPROPERTY(Config) int32 Coarse = 0;
+	/** 0 everything off, 1 balanced, 2 fastest. */
+	void Preset(int32 K);
+	int32 PresetNow() const;
 	UPROPERTY(Config) TMap<FName, FString> Keys;
 
 	/** Actions the player can rebind, with their default keys. */

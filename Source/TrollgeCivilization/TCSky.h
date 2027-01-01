@@ -37,7 +37,7 @@ public:
 	/** Camera is inside or below ground: exposure and fog adapt. */
 	bool bIndoors = false;
 	void Flash(float Strength) { Lightning = FMath::Max(Lightning, Strength); }
-	void ApplyQuality(int32 Level);
+	void ApplyQuality(int32 Level, bool bPlain = false, bool bClear = false);
 
 private:
 	void UpdateRain(float Dt, const FVector& Cam);

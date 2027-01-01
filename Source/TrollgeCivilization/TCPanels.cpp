@@ -1471,6 +1471,24 @@ TSharedRef<SWidget> TCSettingsPage(TFunction<void()> Back, UWorld* World)
 	}
 	Add(Row(TEXT("Outside distance"), Sld(&S->ViewDistance, .6f, 1.8f, [](float V) { return FString::Printf(TEXT("%.0f%%"), V * 100); })));
 	Add(HBOX HFILL[Toggle(TEXT("Fullscreen"), [S] { return S->bFullscreen; }, [S](bool b) { S->bFullscreen = b; })] HFILL[Toggle(TEXT("V-Sync"), [S] { return S->bVSync; }, [S](bool b) { S->bVSync = b; })] HFILL[Toggle(TEXT("Hints"), [S] { return S->bHints; }, [S](bool b) { S->bHints = b; })] HFILL[Toggle(TEXT("FPS counter"), [S] { return S->bShowFps; }, [S](bool b) { S->bShowFps = b; S->Store(); }, TEXT("Shows the frames per second in the top right corner."))]);
+	// ---- what can be given up for speed
+	Add(Title(TEXT("Performance")));
+	{
+		TSharedRef<SHorizontalBox> Q = HBOX;
+		static const TCHAR* N[] = {TEXT("Full picture"), TEXT("Balanced"), TEXT("Fastest")};
+		for (int32 i = 0; i < 3; ++i) Q->AddSlot().FillWidth(1.f).Padding(i ? 4 : 0, 0, 0, 0)[SNew(SButton).ButtonStyle(&Button()).ContentPadding(FMargin(2, 6)).HAlign(HAlign_Center).IsFocusable(false).OnClicked_Lambda([S, i, W] { Sound(); S->Preset(i); S->Apply(W.Get()); S->Store(); return FReply::Handled(); })[LiveColor([i] { return FString(N[i]); }, [S, i] { return S->PresetNow() == i ? Accent : White; }, 12, true)]];
+		Add(Row(TEXT("Set all at once"), Q));
+		auto Sw = [S, W](const FString& T, bool UTCSettings::* M, const FString& Tip) { return Toggle(T, [S, M] { return S->*M; }, [S, M, W](bool b) { S->*M = b; S->Apply(W.Get()); S->Store(); }, Tip); };
+		Add(HBOX HFILL[Sw(TEXT("Calm crowd"), &UTCSettings::bCalmCrowd, TEXT("People you cannot see are computed 4 to 16 times a second instead of in every frame. They do the same work. Helps most in big offices, and only if the world runs on this computer."))]
+			HFILL[Sw(TEXT("Fewer distant people"), &UTCSettings::bFewBodies, TEXT("People are drawn up to 65 m instead of 160 m, and only those within 10 m cast a shadow."))]);
+		Add(HBOX HFILL[Sw(TEXT("Simple light"), &UTCSettings::bPlainLight, TEXT("Light does not bounce off walls any more. Rooms get darker and flatter."))]
+			HFILL[Sw(TEXT("Softer shadows"), &UTCSettings::bPlainShadows, TEXT("Shadows with fewer details."))]
+			HFILL[Sw(TEXT("Clear air"), &UTCSettings::bClearAir, TEXT("No light shafts in the haze and no clouds."))]);
+		TSharedRef<SHorizontalBox> Q2 = HBOX;
+		static const TCHAR* N2[] = {TEXT("Full"), TEXT("Less"), TEXT("Least")};
+		for (int32 i = 0; i < 3; ++i) Q2->AddSlot().FillWidth(1.f).Padding(i ? 4 : 0, 0, 0, 0)[SNew(SButton).ButtonStyle(&Button()).ContentPadding(FMargin(2, 6)).HAlign(HAlign_Center).IsFocusable(false).ToolTipText(FText::FromString(TEXT("Shapes get coarser with distance, grass thins out and small things end sooner."))).OnClicked_Lambda([S, i, W] { Sound(); S->Coarse = i; S->Apply(W.Get()); S->Store(); return FReply::Handled(); })[LiveColor([i] { return FString(N2[i]); }, [S, i] { return S->Coarse == i ? Accent : White; }, 12, true)]];
+		Add(Row(TEXT("Distant detail"), Q2));
+	}
 	Add(Title(TEXT("Hands")));
 	Add(Row(TEXT("Mouse sensitivity"), Sld(&S->Sensitivity, .1f, 4.f, [](float V) { return FString::Printf(TEXT("%.2f"), V); })));
 	Add(Row(TEXT("While aiming"), Sld(&S->AimSensitivity, .1f, 2.f, [](float V) { return FString::Printf(TEXT("%.2f"), V); })));

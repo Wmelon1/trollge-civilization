@@ -12,6 +12,8 @@
 #include "TCPlay.h"
 #include "TCPlayerController.h"
 #include "TCProfile.h"
+#include "TCSettings.h"
+#include "TCTrollge.h"
 #include "TCUpdate.h"
 #include "TCVehicle.h"
 #include "Camera/CameraActor.h"
@@ -19,6 +21,10 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
+#include "Containers/Ticker.h"
+#include "DynamicRHI.h"
+#include "RenderTimer.h"
+#include "RenderingThread.h"
 
 /** Commands for the scripted tests of everything that is not work. */
 namespace
@@ -220,6 +226,46 @@ FUN(FunWords, "tc.words", "every room has to be understood by its own name")
 		}
 	}
 	UE_LOG(LogTC, Display, TEXT("TCTEST words: %d misunderstood"), Bad1);
+}));
+FUN(FunOpt, "tc.opt", "tc.opt <crowd|bodies|light|shadows|air|coarse|preset> <value>: a performance option, not stored")
+{
+	UTCSettings& S = UTCSettings::Get();
+	const FString K = A.Num() ? A[0] : FString();
+	const int32 V = int32(FunArg(A, 1, 1));
+	if (K == TEXT("crowd")) S.bCalmCrowd = V > 0;
+	else if (K == TEXT("bodies")) S.bFewBodies = V > 0;
+	else if (K == TEXT("light")) S.bPlainLight = V > 0;
+	else if (K == TEXT("shadows")) S.bPlainShadows = V > 0;
+	else if (K == TEXT("air")) S.bClearAir = V > 0;
+	else if (K == TEXT("coarse")) S.Coarse = V;
+	else if (K == TEXT("preset")) S.Preset(V);
+	S.Apply(W);
+}));
+extern double GTCPeopleSeconds;
+FUN(FunPerf, "tc.cost", "tc.cost <label>: milliseconds over the next 3 seconds: frame, game, render thread, graphics card")
+{
+	struct FSum { double T0 = 0, G = 0, R = 0, P = 0; int32 N = 0; FString L; };
+	TSharedRef<FSum> S = MakeShared<FSum>();
+	S->T0 = FPlatformTime::Seconds();
+	const double P0 = GTCPeopleSeconds;
+	TWeakObjectPtr<UWorld> Ww = W;
+	S->L = A.Num() ? A[0] : TEXT("");
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S, P0, Ww](float)
+	{
+		S->G += FPlatformTime::ToMilliseconds(GGameThreadTime);
+		S->R += FPlatformTime::ToMilliseconds(GRenderThreadTime);
+		S->P += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+		++S->N;
+		const double T = FPlatformTime::Seconds() - S->T0;
+		if (T < 3.0) return true;
+		int32 Slow = 0;
+		TMap<TCHAR, int32> Why;
+		if (const ATCGameState* GS = Ww.IsValid() ? ATCGameState::Get(Ww.Get()) : nullptr) for (const TWeakObjectPtr<ATCNpc>& Q : GS->Npcs) if (Q.IsValid()) { if (Q->GetActorTickInterval() > 0.f) ++Slow; else ++Why.FindOrAdd(Q->EaseWhy); }
+		FString Ws;
+		for (const auto& X : Why) Ws += FString::Printf(TEXT(" %c%d"), X.Key, X.Value);
+		UE_LOG(LogTC, Display, TEXT("TCTEST perf %-22s %5.1f fps  frame %5.2f  game %5.2f  render %5.2f  gpu %5.2f  people %5.2f  trollge %5.2f  slowed %d, full:%s"), *S->L, S->N / T, T * 1000 / S->N, S->G / S->N, S->R / S->N, S->P / S->N, (GTCPeopleSeconds - P0) * 1000 / S->N, Ww.IsValid() && ATCGameState::Get(Ww.Get())->Trolls ? ATCGameState::Get(Ww.Get())->Trolls->LastMs : 0.f, Slow, *Ws);
+		return false;
+	}));
 }));
 FUN(FunScores, "tc.scores", "the lists of the best")
 {

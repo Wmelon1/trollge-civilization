@@ -106,6 +106,8 @@ public:
 	bool OrderNeed(ETCTask T);
 	void BeginTalk(ATCCharacter* With);
 	void EndTalk();
+	/** For tests: why this one runs at full speed. */
+	TCHAR EaseWhy = TEXT('-');
 	bool IsBusyFighting() const { return Task == ETCTask::Fight || Task == ETCTask::Flee; }
 	void Board(ATCVehicle* V, int32 InSeat);
 	void Unboard(const FVector& At);
@@ -238,6 +240,10 @@ private:
 	/** Flames, rockets, plasma and rails; only soldiers from the lab carry them. */
 	void FireHeavy(const FTCWeaponDef& W, FTCPerson& P, int32 Foe, const FVector& Eye, const FVector& Aim);
 	void PoseBody(float Dt);
+	/** Performance options: how often, how far, with a shadow or not. */
+	void Ease(float Dt);
+	float EaseWait = 0.f, EaseNow = 0.f;
+	bool bFewNow = false, bShade = true;
 	void Needs(float Dt, FTCPerson& P);
 	void Chatter(float Dt, const FTCPerson& P);
 	void Die(const FTCHit& Hit);
